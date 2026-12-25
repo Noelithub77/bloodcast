@@ -40,8 +40,8 @@ pub bundle TrayNeeds = { bloodcast.sys.BusNeeds, std.sys.Fs }
 
 /// Every program in the tray. Those that take longer than a moment are left out.
 pub fn tray(mut bus: bloodcast.sys.Bus) -> Vec<TrayApp> needs { TrayNeeds } {
-    if std.os.target() is .Windows {
-        // Windows does not let programs read each other's tray menus.
+    if !(std.os.target() is .Linux) {
+        // The others do not let programs read each other's tray menus.
         return []
     }
     let until = std.sys.Clock.now() + 250_000_000

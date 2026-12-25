@@ -1,7 +1,7 @@
 /// Draws the main screen. Sizes are logical units, turned into whole pixels here.
 namespace bloodcast.draw
 
-priv const RADIUS: i32 = 12
+pub const RADIUS: i32 = 12
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
@@ -110,6 +110,14 @@ pub fn Painter.text(mut p: Painter, s: str, x: f32, cy: i32, size: f32, weight: 
     p.fonts.draw(mut p.canvas, s, left, base, size * p.scale, weight, color, most * p.scale)
 }
 
+/// What a key is called on its cap. On macOS those have signs, and Command does what Ctrl does elsewhere.
+priv fn cap(key: str) -> str {
+    if !(std.os.target() is .MacOs) {
+        return key.clone()
+    }
+    match key { "Ctrl" => "⌘", "Alt" => "⌥", "Shift" => "⇧", "Super" => "⌃", _ => key.clone() }
+}
+
 /// A key cap for each word, the last one ending at `right`. Returns where the first one starts.
 pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs { Disk } {
     let x = right
@@ -118,7 +126,7 @@ pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs
     }
     let words: Vec<str> = keys.split(" ")
     for i in 0..words.len() {
-        let key = words[words.len() - 1 - i].clone()
+        let key = cap(words[words.len() - 1 - i])
         let w = p.width(key, 11.5, 500)
         let wide = if w + 12.0 < 22.0 { 22.0 } else { w + 12.0 }
         x = (x - wide).to_i32().to_f32()
@@ -509,7 +517,7 @@ priv fn Painter.button(mut p: Painter, label: str, keys: str, right: f32, cy: i3
     let w = p.width(label, 13.5, 500)
     let caps: f32 = 0.0
     for key in keys.split(" ") {
-        let wide = p.width(key, 11.5, 500) + 12.0
+        let wide = p.width(cap(key), 11.5, 500) + 12.0
         caps += (if wide < 22.0 { 22.0 } else { wide }) + 4.0
     }
     let left = right - caps - w - 20.0

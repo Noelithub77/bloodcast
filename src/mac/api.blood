@@ -1,0 +1,249 @@
+/// The macOS functions and Objective-C messages we call. The compiler cannot check these signatures,
+/// so this file is as trusted as `sys/descriptors.blood`. An address or object is a `Ref` when we
+/// send it messages and a plain number when we only pass it on; both stay inside this namespace.
+namespace bloodcast.mac
+
+/// An object or class. Sending a message to nothing stops the program.
+@derive(Copy)
+@repr(transparent) pub struct Ref { priv raw: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+/// Measured from the lower left corner, as everything on the screen is here.
+@repr(C) @derive(Copy)
+pub struct Rect { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+/// `EventHotKeyID`
+@repr(C) @derive(Copy)
+pub struct KeyId { pub sign: u32 = 0x626c6f64, pub id: u32 = 0 }
+
+pub extern service Mac {
+    fn pool() -> u64 = "objc_autoreleasePoolPush";
+    fn drain(pool: u64) = "objc_autoreleasePoolPop";
+    @objc("alloc") fn alloc(class: Ref) -> Ref
+    @objc("init") fn init(o: Ref) -> Ref
+    @objc("retain") fn keep(o: Ref) -> Ref
+    @objc("release") fn drop(o: Ref)
+
+    @objc_class("NSString") fn strings() -> Ref
+    @objc("stringWithUTF8String:") fn string(class: Ref, @ptr text: [u8]) -> Option<Ref>
+    @objc("dataUsingEncoding:") fn encoded(s: Ref, encoding: u64) -> Option<Ref>
+    @objc_class("NSData") fn datas() -> Ref
+    @objc("dataWithBytes:length:") fn data(class: Ref, @ptr bytes: [u8], size: u64) -> Ref
+    @objc("bytes") fn bytes(data: Ref) -> u64
+    @objc("length") fn length(data: Ref) -> u64
+    fn take(@ptr mut out: [u8], from: u64, size: u64) -> u64 = "memcpy";
+    @objc_class("NSArray") fn arrays() -> Ref
+    @objc("arrayWithObject:") fn list_of(class: Ref, one: Ref) -> Ref
+    @objc("arrayByAddingObject:") fn list_with(list: Ref, one: Ref) -> Ref
+    @objc("count") fn count(list: Ref) -> u64
+    @objc("objectAtIndex:") fn at(list: Ref, i: u64) -> Ref
+    @objc("containsObject:") fn holds(list: Ref, one: Ref) -> bool
+    @objc_class("NSMutableDictionary") fn maps() -> Ref
+    @objc("dictionary") fn map(class: Ref) -> Ref
+    @objc("setObject:forKey:") fn enter(map: Ref, value: Ref, key: Ref)
+    @objc_class("NSNumber") fn numbers() -> Ref
+    @objc("numberWithLongLong:") fn boxed(class: Ref, n: i64) -> Ref
+    @objc("objectForKey:") fn value(map: Ref, key: Ref) -> Option<Ref>
+    @objc("longLongValue") fn number(n: Ref) -> i64
+    @objc("path") fn path(link: Ref) -> Option<Ref>
+    @objc_class("NSDate") fn dates() -> Ref
+    @objc("dateWithTimeIntervalSinceNow:") fn later(class: Ref, seconds: f64) -> Ref
+
+    @objc_class("NSApplication") fn apps() -> Ref
+    @objc("sharedApplication") fn app(class: Ref) -> Ref
+    @objc("setActivationPolicy:") fn policy(app: Ref, how: i64) -> bool
+    @objc("finishLaunching") fn launched(app: Ref)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn event(app: Ref, which: u64, until: Ref, mode: Ref, take: bool) -> Option<Ref>
+    @objc("sendEvent:") fn dispatch(app: Ref, event: Ref)
+    @objc("postEvent:atStart:") fn post(app: Ref, event: Ref, first: bool)
+    @objc_class("NSEvent") fn events() -> Ref
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn made_event(class: Ref, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: u64, subtype: i16, one: i64, two: i64) -> Option<Ref>
+    @objc("type") fn kind(event: Ref) -> u64
+    @objc("subtype") fn subtype(event: Ref) -> i16
+    @objc("data1") fn data1(event: Ref) -> i64
+    @objc("windowNumber") fn number_of(thing: Ref) -> i64
+    @objc("keyCode") fn key_code(event: Ref) -> u16
+    @objc("modifierFlags") fn flags(event: Ref) -> u64
+    @objc("characters") fn typed(event: Ref) -> Option<Ref>
+    @objc("charactersByApplyingModifiers:") fn typed_with(event: Ref, flags: u64) -> Option<Ref>
+    @objc("locationInWindow") fn spot(event: Ref) -> Point
+    @objc("scrollingDeltaY") fn scrolled(event: Ref) -> f64
+    @objc("hasPreciseScrollingDeltas") fn smooth(event: Ref) -> bool
+    @objc("mouseLocation") fn mouse(class: Ref) -> Point
+
+    @objc_class("NSPanel") fn panels() -> Ref
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window(panel: Ref, move at: Rect, style: u64, backing: u64, later: bool) -> Ref
+    @objc("setLevel:") fn level(window: Ref, level: i64)
+    @objc("setCollectionBehavior:") fn spaces(window: Ref, how: u64)
+    @objc("setOpaque:") fn solid(window: Ref, on: bool)
+    @objc("setBackgroundColor:") fn ground(window: Ref, color: Ref)
+    @objc("setHasShadow:") fn shadow(window: Ref, on: bool)
+    @objc("setTitlebarAppearsTransparent:") fn clear_title(window: Ref, on: bool)
+    @objc("setTitleVisibility:") fn show_title(window: Ref, how: i64)
+    @objc("setMovable:") fn movable(window: Ref, on: bool)
+    @objc("setHidesOnDeactivate:") fn hides(window: Ref, on: bool)
+    @objc("setAnimationBehavior:") fn animates(window: Ref, how: i64)
+    @objc("setAcceptsMouseMovedEvents:") fn hears_moves(window: Ref, on: bool)
+    @objc("setFrame:display:") fn place(window: Ref, move at: Rect, now: bool)
+    @objc("makeKeyAndOrderFront:") fn show(window: Ref, from: u64)
+    @objc("orderOut:") fn hide(window: Ref, from: u64)
+    @objc("isKeyWindow") fn has_keys(window: Ref) -> bool
+    @objc("contentView") fn content(window: Ref) -> Ref
+    @objc_class("NSColor") fn colors() -> Ref
+    @objc("clearColor") fn no_color(class: Ref) -> Ref
+
+    @objc_class("NSScreen") fn screens() -> Ref
+    @objc("screens") fn all_screens(class: Ref) -> Ref
+    @objc("frame") fn frame(thing: Ref) -> Rect
+    @objc("visibleFrame") fn free_frame(screen: Ref) -> Rect
+    @objc("backingScaleFactor") fn scale(screen: Ref) -> f64
+
+    @objc_class("NSView") fn views() -> Ref
+    @objc("initWithFrame:") fn view(made: Ref, move at: Rect) -> Ref
+    @objc("setFrame:") fn place_view(view: Ref, move at: Rect)
+    @objc("addSubview:") fn put_in(view: Ref, child: Ref)
+    @objc("setWantsLayer:") fn layered(view: Ref, on: bool)
+    @objc("layer") fn layer(view: Ref) -> Ref
+    @objc("setContents:") fn contents(layer: Ref, picture: u64)
+    @objc_class("CATransaction") fn changes() -> Ref
+    @objc("begin") fn begin(class: Ref)
+    @objc("setDisableActions:") fn at_once(class: Ref, on: bool)
+    @objc("commit") fn commit(class: Ref)
+    @objc("flush") fn flush(class: Ref)
+
+    @objc("displayLinkWithTarget:selector:") fn link_of(window: Ref, target: Ref, message: u64) -> Ref
+    @objc("addToRunLoop:forMode:") fn run(link: Ref, run_loop: Ref, mode: Ref)
+    @objc("setPaused:") fn pause(link: Ref, on: bool)
+    @objc_class("NSRunLoop") fn loops() -> Ref
+    @objc("currentRunLoop") fn this_loop(class: Ref) -> Ref
+    fn message(@ptr name: [u8]) -> u64 = "sel_registerName";
+    @objc("methodSignatureForSelector:") fn signature(o: Ref, message: u64) -> Ref
+    @objc_class("NSInvocation") fn invocations() -> Ref
+    @objc("invocationWithMethodSignature:") fn invocation(class: Ref, signature: Ref) -> Ref
+    @objc("setTarget:") fn aim(invocation: Ref, target: Ref)
+    @objc("setSelector:") fn say(invocation: Ref, message: u64)
+    @objc("setArgument:atIndex:") fn with(invocation: Ref, @ptr value: [Ref], i: i64)
+    @objc("retainArguments") fn keep_all(invocation: Ref)
+
+    @objc_class("NSVisualEffectView") fn blurs() -> Ref
+    @objc("setMaterial:") fn material(blur: Ref, kind: i64)
+    @objc("setState:") fn state(blur: Ref, how: i64)
+    @objc("setAppearance:") fn dress(view: Ref, appearance: Option<Ref>)
+    @objc_class("NSAppearance") fn looks() -> Ref
+    @objc("appearanceNamed:") fn look(class: Ref, name: Ref) -> Option<Ref>
+    @objc("setHidden:") fn conceal(view: Ref, on: bool)
+    @objc("setCornerRadius:") fn round(layer: Ref, by: f64)
+    @objc("setMasksToBounds:") fn cut(layer: Ref, on: bool)
+
+    fn surface(how: Ref) -> u64 = "IOSurfaceCreate";
+    fn lock(surface: u64, how: u32, seed: u64) -> i32 = "IOSurfaceLock";
+    fn unlock(surface: u64, how: u32, seed: u64) -> i32 = "IOSurfaceUnlock";
+    fn base(surface: u64) -> u64 = "IOSurfaceGetBaseAddress";
+    fn row(surface: u64) -> u64 = "IOSurfaceGetBytesPerRow";
+    fn busy(surface: u64) -> bool = "IOSurfaceIsInUse";
+    fn mark(surface: u64, key: Ref, value: u64) = "IOSurfaceSetValue";
+    fn space_list(space: u64) -> u64 = "CGColorSpaceCopyPropertyList";
+    fn put(to: u64, @ptr from: [u32], size: u64) -> u64 = "memmove";
+    fn cf_drop(thing: u64) = "CFRelease";
+    fn color_space(name: Ref) -> u64 = "CGColorSpaceCreateWithName";
+
+    fn watch(allocator: u64, fd: i32, close: bool, call: std.ffi.CFn<fn(u64, u64, u64) -> ()>, context: u64) -> u64 = "CFFileDescriptorCreate";
+    fn rearm(watched: u64, kinds: u64) = "CFFileDescriptorEnableCallBacks";
+    fn source(allocator: u64, watched: u64, order: i64) -> u64 = "CFFileDescriptorCreateRunLoopSource";
+    fn loop_here() -> u64 = "CFRunLoopGetCurrent";
+    fn attach(run_loop: u64, source: u64, mode: Ref) = "CFRunLoopAddSource";
+    @c_symbol("bloodcast_mac_called") fn called() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
+    fn hotkey(key: u32, held: u32, move id: KeyId, target: u64, options: u32, mut made: u64) -> i32 = "RegisterEventHotKey";
+    fn no_hotkey(made: u64) -> i32 = "UnregisterEventHotKey";
+    fn target() -> u64 = "GetApplicationEventTarget";
+
+    fn may_press() -> bool = "CGPreflightPostEventAccess";
+    fn ask_to_press() -> bool = "CGRequestPostEventAccess";
+    fn press(source: u64, key: u16, down: bool) -> u64 = "CGEventCreateKeyboardEvent";
+    fn hold(event: u64, flags: u64) = "CGEventSetFlags";
+    fn send(where: u32, event: u64) = "CGEventPost";
+
+    @objc_class("NSPasteboard") fn boards() -> Ref
+    @objc("generalPasteboard") fn board(class: Ref) -> Ref
+    @objc("changeCount") fn changes_of(board: Ref) -> i64
+    @objc("types") fn forms(board: Ref) -> Option<Ref>
+    @objc("dataForType:") fn copied(board: Ref, form: Ref) -> Option<Ref>
+    @objc("propertyListForType:") fn copied_list(board: Ref, form: Ref) -> Option<Ref>
+    @objc("clearContents") fn empty(board: Ref) -> i64
+    @objc("setData:forType:") fn copy(board: Ref, data: Ref, form: Ref) -> bool
+    @objc("setPropertyList:forType:") fn copy_list(board: Ref, list: Ref, form: Ref) -> bool
+    @objc_class("NSBitmapImageRep") fn bitmaps() -> Ref
+    @objc("imageRepWithData:") fn bitmap(class: Ref, data: Ref) -> Option<Ref>
+    @objc("representationUsingType:properties:") fn encoded_as(bitmap: Ref, kind: u64, how: Ref) -> Option<Ref>
+
+    @objc_class("NSWorkspace") fn workspaces() -> Ref
+    @objc("sharedWorkspace") fn workspace(class: Ref) -> Ref
+    @objc("frontmostApplication") fn front(workspace: Ref) -> Option<Ref>
+    @objc("iconForFile:") fn icon(workspace: Ref, path: Ref) -> Option<Ref>
+    @objc("openURL:") fn open(workspace: Ref, link: Ref) -> bool
+    @objc("desktopImageURLForScreen:") fn wallpaper(workspace: Ref, screen: Ref) -> Option<Ref>
+    @objc_class("NSRunningApplication") fn running() -> Ref
+    @objc("runningApplicationWithProcessIdentifier:") fn running_as(class: Ref, pid: i32) -> Option<Ref>
+    @objc("processIdentifier") fn pid(app: Ref) -> i32
+    @objc("localizedName") fn name(app: Ref) -> Option<Ref>
+    @objc("bundleURL") fn bundle(app: Ref) -> Option<Ref>
+    @objc("activationPolicy") fn policy_of(app: Ref) -> i64
+    @objc("terminate") fn quit(app: Ref) -> bool
+    fn windows(which: u32, near: u32) -> Option<Ref> = "CGWindowListCopyWindowInfo";
+
+    fn canvas(memory: u64, w: u64, h: u64, part_bits: u64, row: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate";
+    fn canvas_bytes(canvas: u64) -> u64 = "CGBitmapContextGetData";
+    @objc_class("NSGraphicsContext") fn contexts() -> Ref
+    @objc("graphicsContextWithCGContext:flipped:") fn context(class: Ref, canvas: u64, flipped: bool) -> Ref
+    @objc("setCurrentContext:") fn draw_on(class: Ref, context: Option<Ref>)
+    @objc("drawInRect:") fn draw(image: Ref, move at: Rect)
+
+    fn processes(@ptr mut out: [u32], size: i32) -> i32 = "proc_listallpids";
+    fn process(pid: i32, what: i32, arg: u64, @ptr mut out: [u64], size: i32) -> i32 = "proc_pidinfo";
+    fn usage(pid: i32, what: i32, @ptr mut out: [u64]) -> i32 = "proc_pid_rusage";
+    fn program(pid: i32, @ptr mut out: [u8], size: u32) -> i32 = "proc_pidpath";
+    fn place_of(pid: i32, what: i32, arg: u64, @ptr mut out: [u8], size: i32) -> i32 = "proc_pidinfo";
+    fn ask(@ptr what: [i32], count: u32, @ptr mut out: [u8], mut size: u64, set: u64, set_size: u64) -> i32 = "sysctl";
+    fn ticks(@ptr mut out: [u32]) -> i32 = "mach_timebase_info";
+    fn me() -> u32 = "getuid";
+    fn relieve(zone: u64, goal: u64) -> u64 = "malloc_zone_pressure_relief";
+}
+
+/// Everything macOS hands out for a moment is let go of when `f` is done.
+@inline
+pub fn briefly<R>(f: || -> R from { f }) -> R needs { Mac } {
+    let pool = Mac.pool()
+    defer Mac.drain(pool)
+    f()
+}
+
+pub fn string(s: str) -> Ref needs { Mac } {
+    let bytes = std.bytes.of_str(s).clone()
+    bytes.push(0)
+    // Only broken text gives nothing, and ours never is.
+    Mac.string(Mac.strings(), bytes) ?? Mac.init(Mac.alloc(Mac.strings()))
+}
+
+pub fn data_of(bytes: Vec<u8>) -> Ref needs { Mac } { Mac.data(Mac.datas(), bytes, bytes.len()) }
+
+/// The bytes of an `NSData`; nothing when there are more than `most`.
+pub fn bytes_of(data: Ref, most: u64) -> Vec<u8> needs { Mac } {
+    let size = Mac.length(data)
+    if size == 0 || size > most {
+        return []
+    }
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    let _ = Mac.take(mut out, Mac.bytes(data), size)
+    out
+}
+
+/// What an `NSString` says.
+pub fn text_of(s: Option<Ref>) -> str needs { Mac } {
+    let .Some(there) = s else { return "" }
+    // 4: UTF-8.
+    let .Some(data) = Mac.encoded(there, 4) else { return "" }
+    std.text.from_utf8_lossy(bytes_of(data, 1 << 26))
+}

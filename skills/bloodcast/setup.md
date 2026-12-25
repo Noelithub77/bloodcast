@@ -6,12 +6,10 @@ You were asked to set up Bloodcast on a person's computer. Do the work yourself,
 
 Look at the system first, then confirm in one question with your guess filled in:
 
-- **Which system:** Linux (Hyprland, another Wayland desktop, GNOME or X11) or Windows. If you run somewhere else than their computer, ask.
+- **Which system:** Linux (Hyprland, another Wayland desktop, GNOME or X11), macOS on Apple silicon, or Windows. If you run somewhere else than their computer, ask.
 - **Ready-made or built:** the finished program is the default. Build from source if they want to change Bloodcast itself.
 - **Which key opens it:** suggest `Alt Space`. Look at what the key does now and say so.
 - **What it replaces:** another launcher or clipboard manager may stay. Two clipboard managers at once get in each other's way, so ask before turning one off, and tell them how to turn it back on.
-
-There is no macOS version. Say so. If they want to help make one, read "macOS" at the end.
 
 ## 2. Install
 
@@ -64,6 +62,21 @@ Start-Process "$to\bloodcast\bloodcast.exe"
 - The program is not signed, so Windows may warn about it. Tell the person; do not switch protection off.
 - It runs on ARM computers too, through Windows' own translation.
 
+### macOS
+
+Needs Apple silicon. This version is new and has only been tried on macOS 15 and 26 on GitHub's Macs, so say so and check each step.
+
+```sh
+curl -fL https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-macos-arm64.tar.gz | tar -xz -C /tmp
+mkdir -p ~/.local/bin && install -m755 /tmp/bloodcast/bloodcast ~/.local/bin/bloodcast
+```
+
+- It opens with `Option Space` by itself, unless another program holds that key. Raycast often does.
+- To start it at login, write a launch agent to `~/Library/LaunchAgents/in.allpyq.bloodcast.plist` with `ProgramArguments`, `RunAtLoad` and `KeepAlive`, and load it with `launchctl bootstrap gui/$(id -u)`. Ask first.
+- Pasting into other programs needs Accessibility, in System Settings, Privacy & Security. The person has to allow it. Without it, entries land on the clipboard and `Cmd V` works. It has to be allowed again after each new version, because the program is not signed.
+- Downloaded with a browser, macOS will probably refuse to open it at first. The person can allow it in Privacy & Security. Do not switch Gatekeeper off.
+- There are no tray menus, notes or input methods there yet.
+
 ### From source
 
 Install Blood 0.0.23 from <https://github.com/anomalyco/blood> and read its skill, then follow "Build and run" in [`SKILL.md`](SKILL.md). Windows also needs LLVM and the Visual Studio Build Tools. Keep the person's copy in a folder of its own, or in a fork.
@@ -82,14 +95,10 @@ If you know nothing about them, use the questions in `ideas.md` and suggest from
 
 Coming from Raycast, its snippet and quicklink exports work as they are. For other programs, convert as "Write or port snippets" says.
 
-The files are `snippets.json`, `quicklinks.json` and `settings.json`, in `~/.config/bloodcast` on Linux and `%APPDATA%\bloodcast` on Windows. Add to what is there, never replace it. [`SKILL.md`](SKILL.md) has the formats.
+The files are `snippets.json`, `quicklinks.json` and `settings.json`, in `~/.config/bloodcast` on Linux and macOS, and `%APPDATA%\bloodcast` on Windows. Add to what is there, never replace it. [`SKILL.md`](SKILL.md) has the formats.
 
 ## 4. Check and hand over
 
 1. Run `bloodcast toggle` and make sure it opens. Ask the person to press their key.
 2. Tell them in a few lines: the key, `Ctrl K` for actions on anything, what you added, what you turned off and how to undo it.
 3. Say that they can ask you for more. A new command or source is usually one file, and a rebuild takes about a second.
-
-## macOS
-
-Bloodcast has one layer for each system: `src/wayland`, `src/x11` and `src/win32`. Search, snippets, clipboard history and drawing are shared. A Mac needs a fourth layer for the window, the key, the clipboard, the list of applications and pasting. Blood builds for Apple silicon and has a package for Objective-C. Open an issue before starting, so that two people do not make the same thing.

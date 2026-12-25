@@ -2,11 +2,11 @@
 
 <p align="center">
   <img alt="Made with Blood" src="https://img.shields.io/badge/100%25-Blood-c4122f?style=flat&amp;labelColor=0b0b0c">
-  <img alt="Runs on Linux and Windows" src="https://img.shields.io/badge/runs_on-Linux_and_Windows-c4122f?style=flat&amp;labelColor=0b0b0c">
+  <img alt="Runs on Linux, macOS and Windows" src="https://img.shields.io/badge/runs_on-Linux%2C_macOS_and_Windows-c4122f?style=flat&amp;labelColor=0b0b0c">
   <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-f5f2f2?style=flat&amp;labelColor=0b0b0c"></a>
 </p>
 
-**Raycast in pure [Blood](https://github.com/anomalyco/blood)**, for Linux and Windows, in one 4 MB program. Think Piercing Blood: compress, aim, release.
+**Raycast in pure [Blood](https://github.com/anomalyco/blood)**, for Linux, macOS and Windows, in one 4 MB program. Think Piercing Blood: compress, aim, release.
 
 Paste this to your coding agent, or [get it yourself](#install):
 
@@ -79,9 +79,10 @@ Search forgives typos, knows what you use at which time of day, and finds a file
 | System | Download |
 | --- | --- |
 | Linux, x86-64 | [bloodcast-linux-x86_64.tar.gz](https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-linux-x86_64.tar.gz) |
+| macOS, Apple silicon | [bloodcast-macos-arm64.tar.gz](https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-macos-arm64.tar.gz) |
 | Windows, x86-64 and ARM | [bloodcast-windows-x86_64.zip](https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-windows-x86_64.zip) |
 
-On Windows, start it and press `Alt Space`. On Linux, start `bloodcast` with your session and bind a key to `bloodcast toggle`. [`setup.md`](skills/bloodcast/setup.md) has every step, for you or your agent.
+On Windows and macOS, start it and press `Alt Space`, which a Mac calls `Option Space`. On Linux, start `bloodcast` with your session and bind a key to `bloodcast toggle`. [`setup.md`](skills/bloodcast/setup.md) has every step, for you or your agent.
 
 | Runs on | |
 | --- | --- |
@@ -89,7 +90,7 @@ On Windows, start it and press `Alt Space`. On Linux, start `bloodcast` with you
 | GNOME | Tried on GNOME 50. No window switching or notes, and glass does not blur |
 | Other Linux desktops | Should work through Wayland's layer shell or X11. Not tried |
 | Windows 11 | Tried on ARM. No tray menus or notes. Not signed, so Windows may warn |
-| macOS | Not yet |
+| macOS 15 and 26 | New, and tried only on GitHub's Macs. No tray menus, notes, dead keys or input methods. Not signed, so macOS asks before it opens |
 
 To build it yourself you need Blood 0.0.23 and Clang:
 
@@ -104,7 +105,7 @@ There is no extension store. Point your coding agent at [the skill](skills/blood
 
 ## Not there yet
 
-Expanding snippets while you type, window layouts, joined scripts such as Arabic and Malayalam, and macOS. The [plan](plan/launcher/plan.md) has the order.
+Expanding snippets while you type, window layouts, joined scripts such as Arabic and Malayalam, and a signed Mac app. The [plan](plan/launcher/plan.md) has the order.
 
 [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md) · [Code of conduct](.github/CODE_OF_CONDUCT.md)
 

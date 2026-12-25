@@ -1,0 +1,179 @@
+/// Programs, their windows, icons and processes.
+namespace bloodcast.mac
+
+priv fn described(app: Ref, order: i64) -> bloodcast.sys.HyprWindow needs { Mac } {
+    let name = text_of(Mac.name(app))
+    bloodcast.sys.HyprWindow { address: "${Mac.pid(app)}", class: name.clone(), title: name, order }
+}
+
+pub fn front_window() -> Option<bloodcast.sys.HyprWindow> needs { Mac } {
+    briefly() {
+        match Mac.front(Mac.workspace(Mac.workspaces())) {
+            .Some(app) => .Some(described(app, 0))
+            .None => .None
+        }
+    }
+}
+
+/// The programs with a window on the screen, the last used first. What their single windows are
+/// called is only told to programs that may record the screen, so each is here once.
+pub fn all_windows() -> Vec<bloodcast.sys.HyprWindow> needs { Mac } {
+    briefly() {
+        let out: Vec<bloodcast.sys.HyprWindow> = []
+        let seen: Vec<i64> = []
+        // 17: on the screen, without the desktop itself.
+        let .Some(list) = Mac.windows(17, 0) else { return [] }
+        let (owner, layer) = (string("kCGWindowOwnerPID"), string("kCGWindowLayer"))
+        for i in 0..Mac.count(list) {
+            let w = Mac.at(list, i)
+            let high = if Mac.value(w, layer) is .Some(n) { Mac.number(n) } else { 1 }
+            let pid = if Mac.value(w, owner) is .Some(n) { Mac.number(n) } else { 0 }
+            if high != 0 || seen.contains(pid) {
+                continue
+            }
+            seen.push(pid)
+            if Mac.running_as(Mac.running(), pid.to_i32()) is .Some(app) {
+                if Mac.policy_of(app) == 0 { out.push(described(app, out.len().to_i64())) }
+            }
+        }
+        Mac.drop(list)
+        out
+    }
+}
+
+/// Opening a program that runs brings it to the front; asking it directly is only for the one in use.
+pub fn focus(address: str) needs { Mac } {
+    briefly() {
+        if Mac.running_as(Mac.running(), (std.num.parse_u64(address) ?? 0).to_i32()) is .Some(app) {
+            if Mac.bundle(app) is .Some(link) { let _ = Mac.open(Mac.workspace(Mac.workspaces()), link) }
+        }
+    }
+}
+
+/// Ask a program to quit, as its own menu does.
+pub fn close_window(address: str) needs { Mac } {
+    briefly() {
+        if Mac.running_as(Mac.running(), (std.num.parse_u64(address) ?? 0).to_i32()) is .Some(app) { let _ = Mac.quit(app) }
+    }
+}
+
+pub fn wallpaper() -> str needs { Mac } {
+    briefly() {
+        let all = Mac.all_screens(Mac.screens())
+        if Mac.count(all) == 0 {
+            return ""
+        }
+        match Mac.wallpaper(Mac.workspace(Mac.workspaces()), Mac.at(all, 0)) {
+            .Some(link) => text_of(Mac.path(link))
+            .None => ""
+        }
+    }
+}
+
+priv const ICON: u64 = 128
+
+/// The icon Finder shows for a file: wide, high, and its pixels with transparency first.
+pub fn icon_of(path: str) -> (u64, u64, Vec<u8>) needs { Mac } {
+    briefly() {
+        let .Some(icon) = Mac.icon(Mac.workspace(Mac.workspaces()), string(path)) else { return (0, 0, []) }
+        let colors = Mac.color_space(string("kCGColorSpaceSRGB"))
+        // 0x4002: transparency first, and multiplied into the colours.
+        let canvas = Mac.canvas(0, ICON, ICON, 8, ICON * 4, colors, 0x4002)
+        Mac.cf_drop(colors)
+        if canvas == 0 {
+            return (0, 0, [])
+        }
+        Mac.draw_on(Mac.contexts(), .Some(Mac.context(Mac.contexts(), canvas, false)))
+        Mac.draw(icon, Rect { w: ICON.to_f64(), h: ICON.to_f64() })
+        Mac.draw_on(Mac.contexts(), .None)
+        let out: Vec<u8> = Vec.filled(ICON * ICON * 4, 0u8)
+        let _ = Mac.take(mut out, Mac.canvas_bytes(canvas), ICON * ICON * 4)
+        Mac.cf_drop(canvas)
+        for i in 0..ICON * ICON {
+            let a = out[i * 4].to_u32()
+            if a > 0 && a < 255 {
+                for k in 1u64..4 {
+                    let v = out[i * 4 + k].to_u32() * 255 / a
+                    out[i * 4 + k] = if v > 255 { 255 } else { v.to_u8() }
+                }
+            }
+        }
+        (ICON, ICON, out)
+    }
+}
+
+/// The program of a process, or empty.
+pub fn program_of(pid: u64) -> str needs { Mac } {
+    let out: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = Mac.program(pid.to_i32(), mut out, 4096)
+    if n <= 0 { "" } else { std.text.from_utf8_lossy(out.slice(0, n.to_u64())) }
+}
+
+/// The program of a process and what it was started with, or nothing.
+pub fn command_of(pid: u64) -> Vec<str> needs { Mac } {
+    let out: Vec<u8> = Vec.filled(262144, 0u8)
+    let size: u64 = 262144
+    // KERN_PROCARGS2
+    if Mac.ask([1, 49, pid.to_i32()], 3, mut out, mut size, 0, 0) != 0 || size > 262144 {
+        return []
+    }
+    words_in(out.slice(0, size))
+}
+
+/// How many words there are, the program with zeros behind it, then the words with one zero each.
+pub fn words_in(b: Vec<u8>) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.len() < 4 {
+        return out
+    }
+    let count = b[0].to_u64() | (b[1].to_u64() << 8)
+    let at: u64 = 4
+    while at < b.len() && b[at] != 0 { at += 1 }
+    while at < b.len() && b[at] == 0 { at += 1 }
+    while at < b.len() && out.len() < count {
+        let from = at
+        while at < b.len() && b[at] != 0 { at += 1 }
+        out.push(std.text.from_utf8_lossy(b.slice(from, at)))
+        at += 1
+    }
+    out
+}
+
+/// The folder a process works in.
+pub fn folder_of(pid: u64) -> str needs { Mac } {
+    // `proc_vnodepathinfo`: the path follows 152 bytes about the folder.
+    let out: Vec<u8> = Vec.filled(2352, 0u8)
+    if Mac.place_of(pid.to_i32(), 9, 0, mut out, 2352) != 2352 {
+        return "/"
+    }
+    let end: u64 = 152
+    while end < 1176 && out[end] != 0 { end += 1 }
+    if end == 152 { "/" } else { std.text.from_utf8_lossy(out.slice(152, end)) }
+}
+
+@derive(Copy)
+pub struct Running { pub pid: u64, pub parent: u64, pub ticks: u64, pub memory: u64, pub moved: u64 }
+
+/// This person's processes, with their programs. Times are in hundredths of a second.
+pub fn processes() -> Vec<(Running, str)> needs { Mac } {
+    let out: Vec<(Running, str)> = []
+    let pids: Vec<u32> = Vec.filled(8192, 0u32)
+    let n = Mac.processes(mut pids, 32768)
+    let base: Vec<u32> = [1, 1]
+    let _ = Mac.ticks(mut base)
+    for i in 0..std.num.clamp(n, 0, 8192).to_u64() {
+        let pid = pids[i].to_i32()
+        // `proc_bsdinfo` and `rusage_info_v2`, eight bytes at a time.
+        let info: Vec<u64> = Vec.filled(17, 0u64)
+        let used: Vec<u64> = Vec.filled(20, 0u64)
+        if Mac.process(pid, 3, 0, mut info, 136) != 136 || (info[2] >> 32).to_u32() != Mac.me() || Mac.usage(pid, 2, mut used) != 0 {
+            continue
+        }
+        let name = program_of(pids[i].to_u64())
+        if !name.is_empty() {
+            let ns = (used[2] + used[3]) / base[1].to_u64() * base[0].to_u64()
+            out.push((Running { pid: pids[i].to_u64(), parent: info[2] & 0xffffffff, ticks: ns / 10_000_000, memory: used[9], moved: used[18] + used[19] }, name))
+        }
+    }
+    out
+}

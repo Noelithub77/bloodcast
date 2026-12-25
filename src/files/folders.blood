@@ -8,6 +8,8 @@ pub fn useful_folders(more: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.En
     let all: Vec<str> = []
     if std.os.target() is .Windows {
         for name in ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music", "OneDrive"] { all.push("$home/$name") }
+    } else if std.os.target() is .MacOs {
+        for name in ["Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music"] { all.push("$home/$name") }
     } else {
         all = user_dirs(std.sys.Fs.read_text("${bloodcast.sys.config_dir()}/user-dirs.dirs") ?? "", home)
     }

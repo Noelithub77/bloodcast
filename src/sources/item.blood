@@ -82,8 +82,8 @@ priv fn commands() -> Vec<Item> {
         // Found only as the answer to a sum, which then fills it in.
         Item { id: CALCULATOR, title: "", kind: "", section: "", verb: "Copy Answer", page_only: true }
     ]
-    // Windows does not let us read the menus of other programs.
-    list.retain(|i| i.id != "tray" || !(std.os.target() is .Windows))
+    // Only Linux lets us read the menus of other programs.
+    list.retain(|i| i.id != "tray" || std.os.target() is .Linux)
     list
 }
 

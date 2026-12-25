@@ -75,6 +75,8 @@ pub struct Window {
     pub clipboard: Clipboard = Clipboard {}
     /// Does all the work on Windows, where the rest of this stays unused.
     priv panel_win: bloodcast.win32.Panel = bloodcast.win32.Panel {}
+    /// The same on macOS.
+    priv panel_mac: bloodcast.mac.Panel = bloodcast.mac.Panel.none()
     /// The same for desktops that only talk X11.
     pub panel_x: bloodcast.x11.Panel
     /// When to send `.Frame` there, in nanoseconds; 0 for never.
@@ -172,6 +174,15 @@ priv fn open_here(control: i32) -> Result<Window, str> needs { System } {
             .Err(why) => .Err(why)
         }
     }
+    if std.os.target() is .MacOs {
+        let watched: Option<std.sys.Poller> = try {
+            let p = std.sys.Poll.open()?
+            std.sys.Poll.register(mut p, control, CONTROL, std.sys.Interest.of(.Readable))?
+            .Some(move p)
+        } catch { _ => .None }
+        let .Some(poller) = move watched else { return .Err("macOS refused to watch for events") }
+        return .Ok(Window { socket: Socket.none(), control, poller: move poller, panel_mac: bloodcast.mac.Panel.open(control), panel_x: bloodcast.x11.Panel.none() })
+    }
     let name = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-0"
     let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
     let .Some(socket) = Socket.open(if name.starts_with("/") { name } else { "$dir/$name" }) else {
@@ -199,7 +210,7 @@ priv fn open_here(control: i32) -> Result<Window, str> needs { System } {
 
 /// Wait until the compositor has answered everything sent so far.
 pub fn Window.settle(mut w: Window) -> bool needs { System } {
-    if std.os.target() is .Windows {
+    if !(std.os.target() is .Linux) {
         return true
     }
     if w.panel_x.on() {
@@ -512,6 +523,11 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         w.scale120 = w.panel_win.scale120
         return shown
     }
+    if std.os.target() is .MacOs {
+        let shown = w.panel_mac.show(wide, high)
+        w.scale120 = w.panel_mac.scale120
+        return shown
+    }
     if w.panel_x.on() {
         w.last = []
         let shown = w.panel_x.show(wide, high, margin)
@@ -592,6 +608,11 @@ pub fn Window.hide(mut w: Window) needs { System } {
         w.panel_win.hide()
         return
     }
+    if std.os.target() is .MacOs {
+        w.panel_mac.hide()
+        w.frame = 0
+        return
+    }
     if w.panel_x.on() {
         w.panel_x.hide()
         w.panel_x.unshare()
@@ -641,6 +662,11 @@ priv fn Window.buffer(mut w: Window, wide: i32, high: i32) -> Option<Buffer> nee
     .Some(Buffer { id, fd, w: wide, h: high, old_to: high.to_u64() })
 }
 
+/// Say whether what is behind the panel should be blurred. Hyprland is told in its own way.
+pub fn Window.glass(mut w: Window, on: bool, dark: bool, margin: i32) needs { System } {
+    if std.os.target() is .MacOs { w.panel_mac.glass(on, dark, margin) }
+}
+
 /// Show a finished frame. When no buffer is free, `.Redraw` follows as soon as one is.
 ///
 /// Only rows that changed are written and announced. Buffers come back at different times, so each
@@ -649,6 +675,12 @@ pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) nee
     if std.os.target() is .Windows {
         w.panel_win.present(pixels, wide, high)
         w.pace = true
+        return
+    }
+    if std.os.target() is .MacOs {
+        w.panel_mac.present(pixels, wide, high)
+        // The screen says when; this is for one that is asleep.
+        w.frame = std.sys.Clock.now() + 50_000_000
         return
     }
     if w.panel.surface == 0 && !w.panel_x.on() {
@@ -731,6 +763,10 @@ pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) nee
 pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
     if std.os.target() is .Windows {
         w.wait_windows()
+        return .Some(std.mem.take(mut w.events))
+    }
+    if std.os.target() is .MacOs {
+        w.wait_mac()
         return .Some(std.mem.take(mut w.events))
     }
     w.hear_x()
@@ -833,6 +869,29 @@ priv fn Window.wait_windows(mut w: Window) needs { System } {
     w.ring()
 }
 
+priv fn Window.wait_mac(mut w: Window) needs { System } {
+    let now = std.sys.Clock.now()
+    let next = sooner(sooner(if w.expecting { now + 3_000_000 } else { 0 }, w.frame), sooner(w.alarm, w.tick))
+    w.panel_mac.secrets = w.clipboard.secrets
+    w.panel_mac.wait(if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) })
+    if w.panel_mac.called {
+        // Whoever connected says at once what they want.
+        for limit in [0u64, 100_000_000] {
+            let ready: Vec<std.sys.PollEvent> = []
+            let _ = std.sys.Poll.wait(mut w.poller, mut ready, .Some(limit)) ?? 0
+            for e in ready {
+                if e.token == CONTROL { w.answer() } else if e.token == CALLER { w.hear_caller() }
+            }
+        }
+        w.panel_mac.answered()
+    }
+    for e in std.mem.take(mut w.panel_mac.news) {
+        if e is .Frame { w.frame = 0 }
+        w.events.push(e.clone())
+    }
+    w.ring()
+}
+
 /// The earlier of two times, where 0 means never.
 priv fn sooner(a: u64, b: u64) -> u64 { if a == 0 || (b != 0 && b < a) { b } else { a } }
 
@@ -872,4 +931,6 @@ priv fn Window.hear_caller(mut w: Window) needs { System } {
 }
 
 /// Listen for hotkeys ourselves, where no compositor does it for us.
-pub fn Window.hotkeys(mut w: Window, list: Vec<(str, str)>) needs { bloodcast.win32.Win } { w.panel_win.hotkeys(list) }
+pub fn Window.hotkeys(mut w: Window, list: Vec<(str, str)>) needs { bloodcast.win32.Win, bloodcast.mac.Mac } {
+    if std.os.target() is .MacOs { w.panel_mac.hotkeys(list) } else { w.panel_win.hotkeys(list) }
+}

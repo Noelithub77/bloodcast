@@ -21,13 +21,25 @@ logout|Log Out|logout|shutdown.exe /l|Log out and close everything?
 reboot|Restart|reset|shutdown.exe /r /t 0|Restart the computer now?
 shutdown|Shut Down|power|shutdown.exe /s /t 0|Shut the computer down now?"
 
+/// `osascript` gets everything after "-e" as one word, see `launch`.
+priv const MAC_ONES: str = "mute|Toggle Mute|speaker|osascript -e set volume output muted (not (output muted of (get volume settings)))|
+volume-up|Turn Volume Up|speaker|osascript -e set volume output volume ((output volume of (get volume settings)) + 6)|
+volume-down|Turn Volume Down|speaker|osascript -e set volume output volume ((output volume of (get volume settings)) - 6)|
+trash|Empty Trash|trash|osascript -e tell application \"Finder\" to empty trash|Everything in the trash is deleted and cannot be brought back.
+lock|Turn Screen Off|lock|pmset displaysleepnow|
+suspend|Sleep|moon|pmset sleepnow|
+logout|Log Out|logout|osascript -e tell application \"System Events\" to log out|Log out and close everything?
+reboot|Restart|reset|osascript -e tell application \"System Events\" to restart|Restart the computer now?
+shutdown|Shut Down|power|osascript -e tell application \"System Events\" to shut down|Shut the computer down now?"
+
 /// What Omarchy does better, such as closing programs first.
 priv const OMARCHY: str = " lock logout reboot shutdown "
 
 pub fn system(commands: Map<str, str>) -> Vec<Item> needs { Disk } {
     let omarchy = std.sys.Fs.exists("/usr/bin/omarchy") ?? false
     let out: Vec<Item> = []
-    for line in (if std.os.target() is .Windows { WINDOWS_ONES } else { PLAIN }).split("\n") {
+    let list = match std.os.target() { .Windows => WINDOWS_ONES, .MacOs => MAC_ONES, _ => PLAIN }
+    for line in list.split("\n") {
         let p: Vec<str> = line.split("|")
         let run = if omarchy && OMARCHY.contains(" ${p[0]} ") { "omarchy system ${p[0]}" } else { p[3].clone() }
         let own = commands.get(p[0]) ?? ""

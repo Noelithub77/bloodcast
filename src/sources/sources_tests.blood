@@ -34,7 +34,7 @@ test "only a service of the user's own counts, not the manager around everything
 }
 
 test "interpreters are known by name with any version, and by what they run" {
-    assert interprets("python3.14") && interprets("node") && interprets("bash")
+    assert interprets("python3.14") && interprets("Python") && interprets("node") && interprets("bash")
     assert !interprets("chrome") && !interprets("nodemon")
     assert script_of(["node", "--inspect", "/srv/app/server.js", "x"]) == "server.js"
     assert script_of(["bash"]) == ""
@@ -45,4 +45,9 @@ test "a tray program without a title is named from its id" {
     assert tray_name("", "Slack: 3 new", "slack") == "Slack"
     assert tray_name("", "", "org.example.Notes") == "Notes"
     assert clean_label("_Save a__b") == "Save a_b"
+}
+
+test "each address lsof prints belongs to the process above it" {
+    assert listed_ports("p501\nf12\nn*:5173\nn[::1]:5173\np77\nf3\nn127.0.0.1:8080\n") == [(5173, 501), (8080, 77)]
+    assert listed_ports("p1\nnlocalhost\n").is_empty()
 }

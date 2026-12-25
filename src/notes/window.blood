@@ -73,7 +73,7 @@ pub fn serve(which: str) -> u8 needs { Desktop } {
             return 1
         }
     }
-    if std.os.target() is .Windows || window.panel_x.on() {
+    if !(std.os.target() is .Linux) || window.panel_x.on() {
         std.sys.Stdio.eprintln("bloodcast: the notes window needs a Wayland desktop with layers")
         return 1
     }

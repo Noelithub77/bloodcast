@@ -2,7 +2,7 @@ name: Check
 
 on:
   push:
-    branches: [master]
+    branches: [master, macos]
     tags: ["v*"]
     paths-ignore: ["**.md", "assets/**", "site/**", ".github/workflows/site.yml"]
   pull_request:
@@ -85,10 +85,48 @@ jobs:
           name: bloodcast-windows-x86_64
           path: out
 
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-26]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    env:
+      BLOOD_SHA256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood.tar.gz
+          key: blood-${{ env.BLOOD_VERSION }}-macos-arm64
+      - name: Install Blood
+        run: |
+          file=~/blood.tar.gz
+          [ -f "$file" ] || curl -fsSL -o "$file" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $file" | shasum -a 256 -c -
+          mkdir -p ~/blood && tar -xzf "$file" -C ~/blood
+          dirname "$(find ~/blood -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood build bloodcast.main --release -o out/bloodcast
+      - run: blood test
+        if: always() && matrix.system == 'macos-15'
+      - name: Try it on a desktop
+        if: always()
+        timeout-minutes: 4
+        run: tools/macos/smoke.sh "$PWD/out/bloodcast" "$PWD/out/pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bloodcast-${{ matrix.system }}-arm64
+          path: out
+
   # A tag such as v0.1.0 becomes a release, with the programs that were just checked.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -103,11 +141,13 @@ jobs:
       - run: gh run download "$GITHUB_RUN_ID" -D made
       - name: Pack
         run: |
-          for system in linux windows; do
+          for system in linux windows macos; do
             mkdir -p "$system/bloodcast" && cp LICENSE NOTICE "$system/bloodcast/"
           done
           install -m755 made/bloodcast-linux-x86_64/bloodcast linux/bloodcast/
           cp made/bloodcast-windows-x86_64/bloodcast.exe windows/bloodcast/
+          install -m755 made/bloodcast-macos-15-arm64/bloodcast macos/bloodcast/
+          tar -C macos -czf bloodcast-macos-arm64.tar.gz bloodcast
           tar -C linux -czf bloodcast-linux-x86_64.tar.gz bloodcast
           (cd windows && zip -qr ../bloodcast-windows-x86_64.zip bloodcast)
           sha256sum bloodcast-*.tar.gz bloodcast-*.zip > SHA256SUMS

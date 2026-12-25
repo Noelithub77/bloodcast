@@ -1,6 +1,6 @@
 # Bloodcast
 
-A launcher for Linux and Windows with Raycast's layout and keys, written in Blood. GPL-3.0-only.
+A launcher for Linux, macOS and Windows with Raycast's layout and keys, written in Blood. GPL-3.0-only.
 
 - Set it up for someone: https://raw.githubusercontent.com/Noelithub77/bloodcast/master/skills/bloodcast/setup.md
 - What it can become: https://raw.githubusercontent.com/Noelithub77/bloodcast/master/skills/bloodcast/ideas.md
