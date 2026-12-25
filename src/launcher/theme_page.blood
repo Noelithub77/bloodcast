@@ -6,13 +6,15 @@ pub fn Launcher.show_themes(mut l: Launcher) {
     l.enter_page(.Themes, "Switch Theme", "Search themes...")
     l.choose_from(["All Themes", "Dark", "Light"])
     l.search()
+    let worn = l.name_or_usual(l.worn)
     for row in 0..l.found.len() {
-        if l.themes[l.found[row]].name == l.worn { l.pick(row) }
+        if l.themes[l.found[row]].name == worn { l.pick(row) }
     }
 }
 
 pub fn Launcher.search_themes(mut l: Launcher, want: str) {
     let last = ""
+    let worn = l.name_or_usual(l.worn)
     for i in 0..l.themes.len() {
         let t = l.themes[i].clone()
         if (l.choice > 0 && t.appearance != l.choices[l.choice].lower()) || (fit(t.name.lower(), want) == 0 && fit(t.author.lower(), want) == 0) {
@@ -26,7 +28,7 @@ pub fn Launcher.search_themes(mut l: Launcher, want: str) {
             icon: "theme:${t.colors.background.replace("#", "")}:${t.colors.text.replace("#", "")}:${(if t.colors.accent.is_empty() { t.colors.red } else { t.colors.accent }).replace("#", "")}"
             title: t.name.clone()
             subtitle: if group == "Community" { t.author.clone() } else { "" }
-            kind: if t.name == l.worn { "Current" } else if t.appearance == "light" { "Light" } else { "Dark" }
+            kind: if t.name == worn { "Current" } else if t.appearance == "light" { "Light" } else { "Dark" }
         })
         last = group
     }
@@ -40,10 +42,34 @@ pub fn Launcher.try_theme(mut l: Launcher) {
 
 /// The theme to draw in now.
 pub fn Launcher.theme(l: Launcher) -> bloodcast.themes.Theme {
+    let name = l.theme_name()
     for t in l.themes {
-        if t.name == l.settings.theme { return t.clone() }
+        if t.name == name { return t.clone() }
     }
     bloodcast.themes.Theme {}
+}
+
+/// On Omarchy, whoever chose nothing gets the look of their desktop.
+priv fn Launcher.on_omarchy(l: Launcher) -> bool {
+    for t in l.themes {
+        if t.name == "Omarchy" { return true }
+    }
+    false
+}
+
+pub fn Launcher.theme_name(l: Launcher) -> str { l.name_or_usual(l.settings.theme) }
+
+priv fn Launcher.name_or_usual(l: Launcher, name: str) -> str {
+    if !name.is_empty() { name.clone() } else if l.on_omarchy() { "Omarchy" } else { "Raycast Dark" }
+}
+
+pub fn Launcher.material(l: Launcher) -> str {
+    if !l.settings.material.is_empty() { l.settings.material.clone() } else if l.on_omarchy() { "glass" } else { "solid" }
+}
+
+/// Icons from the desktop's icon theme instead of each app's own.
+pub fn Launcher.themed_icons(l: Launcher) -> bool {
+    if l.settings.icons.is_empty() { l.on_omarchy() } else { l.settings.icons == "themed" }
 }
 
 pub fn theme_actions() -> Vec<Action> {

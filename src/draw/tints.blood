@@ -1,0 +1,54 @@
+/// The coloured tiles behind our own icons. Commands of one kind share a colour, so they can be told
+/// apart at a glance; what belongs to the computer itself is grey or red.
+namespace bloodcast.draw
+
+/// Icons, then their colour at the top and at the bottom of the tile.
+priv const TINTS: str = "paste text|ff7a6b d92d3a
+snippet import export|ffa24a e8630c
+smile|ffd04d f09a0a
+folder|4fb0ff 1470e0
+search file|7aa2ff 3f5bea
+window|4ccdf5 0c8fc7
+plug play|3fd8c2 0b9484
+pulse|5fdc8c 169a50
+image|c58bff 8439e0
+link|ff86bb dc3b85
+globe open|5cb8ff 2370ec
+drop|ff6f91 a51dc4
+menu command|a493ff 6246e8
+moon|8f93f5 4a43c9
+speaker|ffb35c e07a10
+lock check|62d6a4 1d9468
+reset|ffb04f dd6c0a
+power logout trash|ff7070 c81e32
+gear info|a2a9b8 5d6473"
+
+/// The colours of an icon's tile, top and bottom.
+pub fn tint_of(name: str) -> (u32, u32) {
+    for line in TINTS.split("\n") {
+        let p: Vec<str> = line.split("|")
+        for n in p[0].split(" ") {
+            if n == name {
+                let c: Vec<str> = p[1].split(" ")
+                return (hex_color(c[0]), hex_color(c[1]))
+            }
+        }
+    }
+    (0xffa2a9b8, 0xff5d6473)
+}
+
+/// "glyph:plus", or "glyph:plus:snippet" for the colour of another icon.
+pub fn Painter.tile(mut p: Painter, icon: str, x: i32, y: i32) {
+    let c: Vec<str> = icon.split(":")
+    if !p.tints.contains(icon) {
+        p.tints.insert(icon.clone(), tint_of(if c.len() > 2 { c[2] } else { c[1] }))
+    }
+    let (top, below) = p.tints.get(icon) ?? (0, 0)
+    let (x0, y0) = (p.at(x), p.down(y))
+    let size = (24.0 * p.scale + 0.5).to_i32()
+    let r = 6.5 * p.scale
+    p.canvas.shaded(x0, y0, x0 + size, y0 + size, r, top, below)
+    // Light from above.
+    p.canvas.outline(x0, y0, x0 + size, y0 + size, r, p.scale, 0x24ffffff)
+    p.glyph(c[1], x + 4, y + 4, 16, 0xffffffff)
+}

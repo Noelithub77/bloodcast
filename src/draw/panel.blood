@@ -5,7 +5,10 @@ priv const RADIUS: i32 = 12
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
-    priv scale: f32 = 0.0
+    pub scale: f32 = 0.0
+    /// Everything is drawn this many real pixels further down.
+    pub lift: i32 = 0
+    pub moves: Moves = Moves {}
     priv theme: bloodcast.themes.Theme = bloodcast.themes.Theme {}
     pub look: Look = Look {}
     priv material: str = ""
@@ -16,6 +19,8 @@ pub struct Painter {
     pub fonts: Fonts = Fonts {}
     pub icons: Icons = Icons {}
     pub canvas: Canvas = Canvas {}
+    /// The colours of tiles looked up so far.
+    pub tints: Map<str, (u32, u32)> = Map.new()
 }
 
 pub fn Painter.new() -> Painter { Painter {} }
@@ -36,28 +41,32 @@ pub fn Painter.wear(mut p: Painter, t: bloodcast.themes.Theme, material: str, bl
         p.material = made
         p.look = look_of(t)
         p.scale = 0.0
+        p.moves.recoloured = true
     }
 }
 
-priv fn Painter.at(p: Painter, v: i32) -> i32 {
+pub fn Painter.at(p: Painter, v: i32) -> i32 {
     ((v + MARGIN).to_f32() * p.scale + 0.5).to_i32()
 }
 
+/// The same for a height.
+pub fn Painter.down(p: Painter, v: i32) -> i32 { p.at(v) + p.lift }
+
 pub fn Painter.box(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
-    let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
+    let (x0, y0, x1, y1) = (p.at(x), p.down(y), p.at(x + w), p.down(y + h))
     p.canvas.fill(x0, y0, x1, y1, r.to_f32() * p.scale, color)
 }
 
 /// A field: a faint ground with a line around it.
 pub fn Painter.frame(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
     p.box(x, y, w, h, r, p.look.field)
-    let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
+    let (x0, y0, x1, y1) = (p.at(x), p.down(y), p.at(x + w), p.down(y + h))
     p.canvas.outline(x0, y0, x1, y1, r.to_f32() * p.scale, p.scale, color)
 }
 
 /// One real pixel high at any scale.
 pub fn Painter.rule(mut p: Painter, x: i32, y: i32, wide: i32) {
-    let (x0, y0, x1) = (p.at(x), p.at(y), p.at(x + wide))
+    let (x0, y0, x1) = (p.at(x), p.down(y), p.at(x + wide))
     p.canvas.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0.0, if x > 0 { p.look.edge } else { p.look.line })
 }
 
@@ -74,12 +83,12 @@ pub fn Painter.float(mut p: Painter, x: i32, y: i32, w: i32, h: i32) {
         p.box(x - i * 2, y - i * 2 + 4, w + i * 4, h + i * 4, 10 + i * 2, 0x0d000000)
     }
     p.box(x, y, w, h, 10, p.look.float)
-    let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
+    let (x0, y0, x1, y1) = (p.at(x), p.down(y), p.at(x + w), p.down(y + h))
     p.canvas.outline(x0, y0, x1, y1, 10.0 * p.scale, 1.0, p.look.line)
 }
 
 pub fn Painter.glyph(mut p: Painter, name: str, x: i32, y: i32, size: i32, color: u32) {
-    let (x0, y0) = (p.at(x), p.at(y))
+    let (x0, y0) = (p.at(x), p.down(y))
     let picture = p.icons.glyph(name, (size.to_f32() * p.scale + 0.5).to_u64())
     p.canvas.tint(x0, y0, picture, color)
 }
@@ -91,7 +100,7 @@ pub fn Painter.width(mut p: Painter, s: str, size: f32, weight: i32) -> f32 need
 /// Text centred on `cy`, from `x` on, at most `most` wide (0: no limit).
 pub fn Painter.text(mut p: Painter, s: str, x: f32, cy: i32, size: f32, weight: i32, color: u32, most: f32) needs { Disk } {
     let left = (x + MARGIN.to_f32()) * p.scale
-    let base = ((cy + MARGIN).to_f32() + size * 0.36) * p.scale
+    let base = ((cy + MARGIN).to_f32() + size * 0.36) * p.scale + p.lift.to_f32()
     p.fonts.draw(mut p.canvas, s, left, base, size * p.scale, weight, color, most * p.scale)
 }
 
@@ -130,7 +139,7 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
         let start = if a > from { p.width(f.text[from..a].clone(), size, 400) } else { 0.0 }
         let stop = p.width(f.text[from..b].clone(), size, 400)
         let (x0, x1) = (p.real(x + start), p.real(x + (if stop > room { room } else { stop })))
-        let (y0, y1) = (p.at(cy - high), p.at(cy + high))
+        let (y0, y1) = (p.down(cy - high), p.down(cy + high))
         p.canvas.fill(x0, y0, x1, y1, 2.0, p.look.marked)
     }
     p.text(f.text[from..f.text.len()].clone(), x, cy, size, 400, p.look.text, room + 1.0)
@@ -141,7 +150,7 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
 }
 
 pub fn Painter.caret(mut p: Painter, x: f32, cy: i32, high: i32) {
-    let (x0, y0, y1) = (p.real(x), p.at(cy - high), p.at(cy + high))
+    let (x0, y0, y1) = (p.real(x), p.down(cy - high), p.down(cy + high))
     let wide = (1.5 * p.scale + 0.5).to_i32()
     p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, p.look.text)
 }
@@ -208,11 +217,14 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
         if !v.tabs.is_empty() {
             let x = v.tabs_left()
             p.frame(x, HEADER / 2 - 16, WIDTH - 18 - x, 32, 8, p.look.edge)
+            let (x0, w) = (p.at(x + 2) + (p.moves.tab.x * p.scale + 0.5).to_i32(), (TAB_WIDE.to_f32() * p.scale + 0.5).to_i32())
+            let (y0, y1) = (p.at(HEADER / 2 - 14), p.at(HEADER / 2 + 14))
+            p.canvas.fill(x0, y0, x0 + w, y1, 6.0 * p.scale, p.look.edge)
             for i in 0..v.tabs.len() {
                 let left = x + 2 + i.to_i32() * TAB_WIDE
                 let on = i == v.tab
-                if on || v.hover == .Tab(i) {
-                    p.box(left, HEADER / 2 - 14, TAB_WIDE, 28, 6, if on { p.look.edge } else { p.look.field })
+                if !on && v.hover == .Tab(i) {
+                    p.box(left, HEADER / 2 - 14, TAB_WIDE, 28, 6, p.look.field)
                 }
                 let w = p.width(v.tabs[i], 13.0, 500)
                 p.text(v.tabs[i], left.to_f32() + (TAB_WIDE.to_f32() - w) / 2.0, HEADER / 2, 13.0, 500, if on { p.look.text } else { p.look.muted }, 0.0)
@@ -236,6 +248,7 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
     if v.confirm is .Some(c) {
         p.confirm(c)
     }
+    p.blend()
     buttons
 }
 
@@ -248,26 +261,27 @@ priv fn Painter.tiles(mut p: Painter, v: View) needs { Disk } {
     }
     p.clip(HEADER, HEIGHT - FOOTER)
     p.canvas.top += 1
+    let scroll = p.moves.scroll.x.to_i32()
+    p.lift = 0 - (p.moves.scroll.x * p.scale + 0.5).to_i32()
     let all = v.tiles()
     for i in 0..all.len() {
-        let (x, y) = (all[i].0, all[i].1 + HEADER - v.scroll)
-        if y > HEIGHT - FOOTER + SECTION {
+        let (x, y) = (all[i].0, all[i].1 + HEADER)
+        if y - scroll > HEIGHT - FOOTER + SECTION {
             break
         }
-        if y + TILE < HEADER {
+        if y - scroll + TILE < HEADER {
             continue
         }
         p.heading(v.rows[i], y, WIDTH)
-        p.box(x, y, TILE, TILE, 8, if i == v.selected { p.look.selected } else { p.look.field })
-        if i == v.selected {
-            let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + TILE), p.at(y + TILE))
-            p.canvas.outline(x0, y0, x1, y1, 8.0 * p.scale, 2.0 * p.scale, p.look.text)
-        }
+        p.box(x, y, TILE, TILE, 8, p.look.field)
         // Colour letters fill their square, signs are small in theirs.
         let size: f32 = 40.0
         let w = p.width(v.rows[i].title, size, 400)
         p.text(v.rows[i].title, x.to_f32() + (TILE.to_f32() - w) / 2.0, y + TILE / 2, size, 400, p.look.text, 0.0)
     }
+    let (x0, y0, x1, y1) = p.marked()
+    p.canvas.outline(x0, y0, x1, y1, 8.0 * p.scale, 2.0 * p.scale, p.look.text)
+    p.lift = 0
     p.clip(0, 0)
 }
 
@@ -279,32 +293,33 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     }
     p.clip(HEADER, HEIGHT - FOOTER)
     p.canvas.top += 1
-    let y = HEADER - v.scroll
+    let scroll = p.moves.scroll.x.to_i32()
+    p.lift = 0 - (p.moves.scroll.x * p.scale + 0.5).to_i32()
+    p.mark(6, p.look.selected)
+    let y = HEADER
     for i in 0..v.rows.len() {
         let top = y + (if i == 0 { v.row_top(0) } else { v.rows[i - 1].high() })
         if i > 0 && !v.rows[i].heading.is_empty() {
             top += SECTION + EDGE
         }
         y = top
-        if top > HEIGHT - FOOTER + SECTION {
+        if top - scroll > HEIGHT - FOOTER + SECTION {
             break
         }
         if v.rows[i].card is .Some(c) {
             p.heading(v.rows[i], top, v.list_width())
             p.card(c, top, i == v.selected)
-        } else if top + ROW > HEADER {
-            p.row(v.rows[i], top, i == v.selected, v.list_width())
+        } else if top - scroll + ROW > HEADER {
+            p.row(v.rows[i], top, v.list_width())
         }
     }
+    p.lift = 0
     p.clip(0, 0)
 }
 
-priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32) needs { Disk } {
+priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
     let cy = top + ROW / 2
     p.heading(r, top, wide)
-    if selected {
-        p.box(INSET, top, wide - 2 * INSET, ROW, 6, p.look.selected)
-    }
     p.icon(r, 18, cy - 12)
     if r.live {
         p.box(28, cy + 14, 4, 4, 2, p.look.muted)
@@ -334,7 +349,7 @@ priv fn Painter.heading(mut p: Painter, r: Row, top: i32, wide: i32) needs { Dis
 
 /// A question and its answer side by side.
 priv fn Painter.card(mut p: Painter, c: Card, top: i32, selected: bool) needs { Disk } {
-    p.box(INSET, top, WIDTH - 2 * INSET, CARD, 6, if selected { p.look.selected } else { p.look.field })
+    if !selected { p.box(INSET, top, WIDTH - 2 * INSET, CARD, 6, p.look.field) }
     p.box(WIDTH / 2, top + 1, 1, 48, 0, p.look.edge)
     p.box(WIDTH / 2, top + CARD - 49, 1, 48, 0, p.look.edge)
     p.glyph("arrow", WIDTH / 2 - 9, top + CARD / 2 - 9, 18, p.look.muted)
@@ -353,7 +368,7 @@ priv fn Painter.card(mut p: Painter, c: Card, top: i32, selected: bool) needs { 
 }
 
 /// "fa0" and "ffaa00" alike; see-through digits are ignored.
-priv fn hex_color(digits: str) -> u32 {
+pub fn hex_color(digits: str) -> u32 {
     let v: u32 = 0
     let short = digits.len() < 6
     for i in 0..(if short { 3u64 } else { 6 }) {
@@ -377,7 +392,7 @@ pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high:
 
 /// 24 units square. Without a usable icon, the first letter on a tile stands in.
 pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
-    let (x0, y0) = (p.at(x), p.at(y))
+    let (x0, y0) = (p.at(x), p.down(y))
     let size = (24.0 * p.scale + 0.5).to_i32()
     if r.icon.starts_with("color:") {
         let c = hex_color(r.icon[7..r.icon.len()].clone())
@@ -394,8 +409,7 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         return
     }
     if r.icon.starts_with("glyph:") {
-        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, p.look.accent)
-        p.glyph(r.icon[6..r.icon.len()].clone(), x + 4, y + 4, 16, p.look.on_accent)
+        p.tile(r.icon, x, y)
         return
     }
     let picture = p.icons.get(r.icon, size.to_u64())

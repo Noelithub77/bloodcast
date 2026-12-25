@@ -679,6 +679,9 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     if l.view.menu.is_some() {
         return l.menu_key(sym, mods, typed)
     }
+    if held == 0 && l.sidebar_key(sym) {
+        return .Redraw
+    }
     match sym {
         // Escape clears first and closes second.
         ESCAPE => {
@@ -718,6 +721,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         return .None
     }
     let done = line_key(mut l.view.field, sym, mods, typed)
+    if !typed.is_empty() { l.to_sidebar(false) }
     l.edited(done)
 }
 
@@ -779,6 +783,7 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
             .Redraw
         }
         .Setting { at, part } => {
+            l.to_sidebar(false)
             let scroll = match l.view.prefs { .Some(f) => f.scroll, .None => 0 }
             l.pick(at)
             if l.view.prefs.clone() is .Some(f) {

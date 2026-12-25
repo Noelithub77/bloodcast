@@ -6,6 +6,8 @@ namespace bloodcast.launcher
 /// names with the numbers they stand for.
 priv const SETTINGS: str = "0|theme|Appearance|Theme|Colours for everything, also your own|theme
 0|material||Material|Glass and acrylic need a desktop that can blur|Solid:solid,Glass:glass,Acrylic:acrylic,Mica:mica
+0|icons||Themed Icons|Off shows the icons apps bring themselves|on-off
+0|animations||Animations||on-off
 0|search_seconds|Search|Keep the Search|How long what you typed stays after closing|Right Away:0,30 Seconds:30,90 Seconds:90,3 Minutes:180
 0|web||Search the Web With||Google:0,DuckDuckGo:1,Bing:2,Brave:3,Kagi:4
 0|skin_tone|Emoji|Skin Tone||Yellow:0,Light:1,Medium Light:2,Medium:3,Medium Dark:4,Dark:5
@@ -45,8 +47,10 @@ priv fn Launcher.setting(l: Launcher, id: str) -> str {
     let s = l.settings.clone()
     let c = s.clipboard.clone()
     match id {
-        "theme" => s.theme
-        "material" => s.material
+        "theme" => l.theme_name()
+        "material" => l.material()
+        "icons" => flag(l.themed_icons())
+        "animations" => flag(s.animations)
         "search_seconds" => "${s.search_seconds}"
         "web" => {
             let at: u64 = 0
@@ -79,6 +83,8 @@ pub fn Launcher.set(mut l: Launcher, id: str, value: str) {
     let on = value == "1"
     match id {
         "material" => l.settings.material = value.clone()
+        "icons" => l.settings.icons = if on { "themed" } else { "own" }
+        "animations" => l.settings.animations = on
         "search_seconds" => l.settings.search_seconds = number
         "web" => {
             let all: Vec<str> = ENGINES.split(" ")
@@ -147,6 +153,35 @@ pub fn Launcher.turn_tab(mut l: Launcher, to: u64) {
     l.view.prefs = .Some(n)
     l.view.field.set("")
     l.search()
+}
+
+/// Hand the arrow keys to the sidebar, or back to the rows.
+pub fn Launcher.to_sidebar(mut l: Launcher, side: bool) {
+    let .Some(f) = l.view.prefs.clone() else { return }
+    if f.side == side {
+        return
+    }
+    let n = f
+    n.side = side
+    l.view.prefs = .Some(n)
+    if side { l.view.primary = "Open" } else if l.view.selected < l.found.len() { l.pick(l.view.selected) }
+}
+
+/// Left goes to the sidebar, up and down through its pages, right and Enter back to the rows.
+/// `false` when the key means what it always does.
+pub fn Launcher.sidebar_key(mut l: Launcher, sym: u32) -> bool {
+    let .Some(f) = l.view.prefs.clone() else { return false }
+    match sym {
+        LEFT if !f.side && l.view.field.text.is_empty() => l.to_sidebar(true)
+        LEFT if f.side => {}
+        RIGHT | RETURN | KEYPAD_ENTER if f.side => l.to_sidebar(false)
+        UP | DOWN if f.side => {
+            l.turn_tab(if sym == DOWN { f.tab + 1 } else { f.tab + f.tabs.len() - 1 })
+            l.view.primary = "Open"
+        }
+        _ => return false
+    }
+    true
 }
 
 /// One page, or whatever fits on all of them.

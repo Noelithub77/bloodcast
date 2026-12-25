@@ -12,6 +12,8 @@ pub enum Event {
     Dismiss
     /// The scale changed, or a buffer is free again.
     Redraw
+    /// The desktop is ready for the next picture.
+    Frame
     /// The time set with `Window.wake_in` is over.
     Alarm
     /// The time set with `Window.tick_in` is over.
@@ -26,7 +28,7 @@ pub enum Event {
     Run(str)
 }
 
-pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process }
+pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio }
 
 /// One memory file the compositor reads pixels from.
 priv struct Buffer {
@@ -35,6 +37,9 @@ priv struct Buffer {
     w: i32
     h: i32
     busy: bool = false
+    /// The rows in which it differs from the last picture.
+    old_from: u64 = 0
+    old_to: u64 = 0
 }
 
 @derive(Copy)
@@ -85,7 +90,13 @@ pub struct Window {
     priv buffers: Vec<Buffer> = []
     /// One transparent pixel, stretched over the screen.
     priv clear: u32 = 0
+    /// The last picture that was sent.
+    priv last: Vec<u32> = []
     priv starved: bool = false
+    /// Says when the last picture was shown; 0 when we were told already.
+    priv shown: u32 = 0
+    /// Say so with a `.Frame` on Windows too, where we have to ask.
+    priv pace: bool = false
     pub scale120: u32 = 120
 
     priv under: u32 = 0
@@ -192,7 +203,7 @@ priv fn Window.hear(mut w: Window, mut m: Message) -> bool needs { System } {
         if m.code == 0 {
             let object = m.u()
             let code = m.u()
-            dbg("wayland error $code on object $object: ${m.s()}")
+            std.sys.Stdio.eprintln("bloodcast: the compositor refused what we asked of object $object, error $code: ${m.s()}")
             return false
         }
         w.free_ids.push(m.u())
@@ -202,6 +213,9 @@ priv fn Window.hear(mut w: Window, mut m: Message) -> bool needs { System } {
         }
     } else if from == w.sync {
         w.sync = 0
+    } else if from == w.shown && from != 0 {
+        w.shown = 0
+        w.events.push(.Frame)
     } else if from == w.seat {
         if m.code == 0 {
             w.devices(m.u())
@@ -430,9 +444,9 @@ priv fn Window.layer_drop(mut w: Window, l: Layer) {
     }
 }
 
-priv fn Window.commit(mut w: Window, l: Layer, buffer: u32, wide: i32, high: i32) {
+priv fn Window.commit(mut w: Window, l: Layer, buffer: u32, top: i32, wide: i32, high: i32) {
     w.socket.request(l.surface, 1, [.U(buffer), .I(0), .I(0)])
-    w.socket.request(l.surface, 9, [.I(0), .I(0), .I(wide), .I(high)])
+    w.socket.request(l.surface, 9, [.I(0), .I(top), .I(wide), .I(high)])
     w.socket.request(l.surface, 6, [])
 }
 
@@ -471,7 +485,7 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         bloodcast.sys.close(b.fd)
     }
     if w.outside.configured && w.clear != 0 {
-        w.commit(w.outside, w.clear, 1, 1)
+        w.commit(w.outside, w.clear, 0, 1, 1)
     }
     true
 }
@@ -498,9 +512,11 @@ pub fn Window.hide(mut w: Window) needs { System } {
     w.buffers.clear()
     w.panel = Layer {}
     w.outside = Layer {}
+    w.last = []
     w.panel_scale = 0
     w.under = 0
     w.starved = false
+    w.shown = 0
     let _ = w.socket.flush()
 }
 
@@ -516,21 +532,24 @@ priv fn Window.buffer(mut w: Window, wide: i32, high: i32) -> Option<Buffer> nee
     w.socket.request(pool, 1, [])
     // Sent now, because the caller may close `fd`.
     let _ = w.socket.flush()
-    .Some(Buffer { id, fd, w: wide, h: high })
+    .Some(Buffer { id, fd, w: wide, h: high, old_to: high.to_u64() })
 }
 
 /// Show a finished frame. When no buffer is free, `.Redraw` follows as soon as one is.
 ///
-/// Every frame is sent whole: compositors give buffers back at different times, so what a buffer
-/// still holds says nothing about what is on screen.
+/// Only rows that changed are written and announced. Buffers come back at different times, so each
+/// one remembers which rows it missed.
 pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) needs { System } {
     if std.os.target() is .Windows {
         w.panel_win.present(pixels, wide, high)
+        w.pace = true
         return
     }
     if w.panel.surface == 0 {
         return
     }
+    let across = wide.to_u64()
+    let (from, to): (u64, u64) = if w.last.len() != pixels.len() { (0, high.to_u64()) } else { bloodcast.draw.changed_rows(pixels, w.last, across) ?? (0, 1) }
     let at = w.buffers.len()
     for i in 0..w.buffers.len() {
         if !w.buffers[i].busy {
@@ -554,14 +573,23 @@ pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) nee
         }
         w.buffers[at] = b
     }
-    let bytes = std.bytes.Bytes.with_capacity(pixels.len() * 4)
-    for p in pixels {
-        bytes.push_u32_le(p)
+    if w.last.len() != pixels.len() {
+        w.last = pixels.clone()
+    } else {
+        bloodcast.draw.copy_row(mut w.last, pixels, from * across, (to - from) * across)
     }
+    for i in 0..w.buffers.len() {
+        if w.buffers[i].old_to == 0 || from < w.buffers[i].old_from { w.buffers[i].old_from = from }
+        if to > w.buffers[i].old_to { w.buffers[i].old_to = to }
+    }
+    let start = w.buffers[at].old_from * across
+    let bytes = std.bytes.Bytes.from_vec(bloodcast.draw.bytes_of(pixels, start, w.buffers[at].old_to * across))
+    w.buffers[at].old_from = 0
+    w.buffers[at].old_to = 0
     let file = std.os.from_raw(w.buffers[at].fd)
     let done: u64 = 0
     while done < bytes.len() {
-        let n = std.sys.Fs.write_at(file, done, bytes.view_range(done, bytes.len())) ?? 0
+        let n = std.sys.Fs.write_at(file, start * 4 + done, bytes.view_range(done, bytes.len())) ?? 0
         if n == 0 {
             break
         }
@@ -570,7 +598,11 @@ pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) nee
     let _ = std.os.into_raw(move file)
     w.buffers[at].busy = true
     let id = w.buffers[at].id
-    w.commit(w.panel, id, wide, high)
+    if w.shown == 0 {
+        w.shown = w.id()
+        w.socket.request(w.panel.surface, 3, [.U(w.shown)])
+    }
+    w.commit(w.panel, id, from.to_i32(), wide, (to - from).to_i32())
     let _ = w.socket.flush()
 }
 
@@ -628,9 +660,15 @@ priv fn Window.ring(mut w: Window) needs { std.sys.Clock } {
 }
 
 priv fn Window.wait_windows(mut w: Window) needs { System } {
+    // Sleeps until the screen has the last picture; without a compositor a short wait has to do.
+    let paced = w.pace
+    if paced && !bloodcast.win32.wait_for_screen() {
+        w.panel_win.wait(8)
+    }
+    w.pace = false
     let next = sooner(w.alarm, w.tick)
     let now = std.sys.Clock.now()
-    w.panel_win.wait(if next == 0 { 0xffffffff } else if next <= now { 0 } else { ((next - now) / 1_000_000 + 1).to_u32() })
+    w.panel_win.wait(if paced { 0 } else if next == 0 { 0xffffffff } else if next <= now { 0 } else { ((next - now) / 1_000_000 + 1).to_u32() })
     for n in std.mem.take(mut w.panel_win.news) {
         w.events.push(match n {
             .Key { sym, mods, typed } => .Key { sym, mods, typed: typed.clone() }
@@ -645,6 +683,7 @@ priv fn Window.wait_windows(mut w: Window) needs { System } {
             }
         })
     }
+    if paced { w.events.push(.Frame) }
     w.ring()
 }
 

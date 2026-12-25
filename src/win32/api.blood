@@ -151,6 +151,7 @@ pub extern service Win {
     fn style(window: u64, which: i32) -> i64 = "GetWindowLongPtrW";
     fn title(window: u64, @ptr mut out: [u16], most: i32) -> i32 = "GetWindowTextW";
     fn owner(window: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    fn flush() -> i32 = "DwmFlush";
     fn attribute(window: u64, which: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute";
 
     fn pointer(mut p: Point) -> i32 = "GetCursorPos";

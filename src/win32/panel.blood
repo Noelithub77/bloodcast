@@ -165,6 +165,9 @@ pub fn Panel.hide(mut p: Panel) needs { Win } {
     }
 }
 
+/// Sleep until the screen shows the last picture. `false` when nothing composes the desktop.
+pub fn wait_for_screen() -> bool needs { Win } { Win.flush() == 0 }
+
 /// Sleep until there is news or `ms` are over; no limit at 0xffffffff.
 pub fn Panel.wait(mut p: Panel, ms: u32) needs { Win, std.sys.Clock } {
     // Losing the keyboard is never announced in the queue, so an open panel looks now and then.

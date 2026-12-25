@@ -1,0 +1,198 @@
+/// What moves on the panel. Places glide on the springs of Blood's own `motion` package, which can
+/// change their mind halfway; a new screen is blended with the picture of the one before.
+/// What typing finds never moves, so nobody waits for it.
+namespace bloodcast.draw
+
+/// The highlight and the list share one spring, so the highlight stays put while a list scrolls.
+priv const GLIDE: motion.Spring = motion.Spring { duration: 0.14, bounce: 0.0 }
+priv const TURN: motion.Spring = motion.Spring { duration: 0.26, bounce: 0.0 }
+priv const FADE: motion.Spring = motion.Spring { duration: 0.17, bounce: 0.0 }
+/// How far a new screen comes in from the side, and an Actions panel from below.
+priv const SLIDE: f32 = 18.0
+priv const RISE: f32 = 7.0
+/// Longer ways start this close to their end instead.
+priv const FAR: f32 = 500.0
+
+pub struct Moves {
+    pub on: bool = true
+    pub scroll: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// The highlight in the unscrolled list.
+    pub x: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub y: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub w: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub h: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// The highlight of the open tab, counted from the first one.
+    pub tab: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub menu_scroll: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub menu_y: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    /// The switch that was changed last, and how far on it is.
+    pub flip: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
+    pub flipped: str = ""
+    /// From the picture before, 0, to the one now, 1.
+    pub turn: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
+    pub before: Canvas = Canvas {}
+    /// Which side the new screen comes from: 1 for the right, -1 for the left, 0 for neither.
+    pub side: f32 = 0.0
+    /// An Actions panel or a question is coming up.
+    pub rising: bool = false
+    /// The panel itself has to fade in, because the desktop does not do it.
+    pub arriving: bool = false
+    /// Other colours since the last picture.
+    pub recoloured: bool = false
+    pub seen: Seen = Seen {}
+}
+
+/// What the last picture showed, as far as it decides what moves next.
+pub struct Seen {
+    pub screen: str = ""
+    pub depth: i32 = 0
+    /// The page of the settings, the tab in the header, or the filter.
+    pub part: str = ""
+    pub typed: str = ""
+    pub menu: bool = false
+    pub menu_typed: str = ""
+    pub question: bool = false
+    pub toast: bool = false
+    pub switches: Vec<(str, bool)> = []
+}
+
+priv fn seen_of(v: View) -> Seen {
+    let s = Seen { screen: v.screen.clone(), depth: v.depth, part: "${v.tab} ${v.choice}", typed: v.field.text.clone(), question: v.confirm.is_some(), toast: !v.toast.is_empty() }
+    if v.menu is .Some(m) {
+        s.menu = true
+        s.menu_typed = m.field.text.clone()
+    }
+    if v.prefs is .Some(f) {
+        s.part = "${f.tab}"
+        for r in f.rows {
+            match r.value {
+                .Switch(on) => s.switches.push((r.id.clone(), on))
+                .Command { on, .. } => s.switches.push((r.id.clone(), on))
+                _ => {}
+            }
+        }
+    }
+    s
+}
+
+priv fn glide(mut m: motion.Value, to: f32, now: bool) {
+    if now {
+        m = motion.rest(to)
+        return
+    }
+    motion.retarget(mut m, to)
+    if m.x < to - FAR { m.x = to - FAR }
+    if m.x > to + FAR { m.x = to + FAR }
+}
+
+/// Decide what moves on the way from the last picture to `v`.
+pub fn Painter.follow(mut p: Painter, v: View) {
+    let old = p.moves.seen.clone()
+    let new = seen_of(v)
+    // Nothing to come from: the first picture since the panel opened.
+    let first = p.canvas.w == 0
+    let still = first || !p.moves.on
+    let turned = new.screen != old.screen
+    let parted = new.part != old.part
+    let other = still || turned || parted || new.typed != old.typed
+
+    let (x, y, w, h) = v.mark()
+    glide(mut p.moves.x, x, other)
+    glide(mut p.moves.y, y, other)
+    glide(mut p.moves.w, w, other)
+    glide(mut p.moves.h, h, other)
+    glide(mut p.moves.scroll, (match v.prefs { .Some(f) => f.scroll, .None => v.scroll }).to_f32(), other)
+    glide(mut p.moves.tab, (match v.prefs { .Some(f) => f.tab.to_i32() * TAB_HIGH, .None => v.tab.to_i32() * TAB_WIDE }).to_f32(), still || turned)
+    if v.menu is .Some(m) {
+        let fresh = still || !old.menu || new.menu_typed != old.menu_typed
+        glide(mut p.moves.menu_y, m.row_top(m.selected).to_f32(), fresh)
+        glide(mut p.moves.menu_scroll, m.scroll.to_f32(), fresh)
+    }
+
+    if turned || parted || still { p.moves.flipped = "" }
+    if !turned && !parted && !still {
+        for (id, on) in new.switches {
+            for (was, set) in old.switches {
+                if was == id && set != on {
+                    if p.moves.flipped != id { p.moves.flip = motion.rest(if set { 1.0 } else { 0.0 }) }
+                    p.moves.flipped = id.clone()
+                    motion.retarget(mut p.moves.flip, if on { 1.0 } else { 0.0 })
+                }
+            }
+        }
+    }
+
+    if first && p.moves.on && p.moves.arriving {
+        p.moves.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+        p.moves.side = 0.0
+        p.moves.rising = false
+    } else if still {
+        p.moves.turn = motion.rest(1.0)
+        p.moves.before = Canvas {}
+    } else if turned || parted || new.menu != old.menu || new.question != old.question || new.toast != old.toast || p.moves.recoloured {
+        p.moves.before = std.mem.take(mut p.canvas)
+        p.moves.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
+        p.moves.side = if !turned || new.depth == old.depth { 0.0 } else if new.depth > old.depth { 1.0 } else { -1.0 }
+        p.moves.rising = !turned && ((new.menu && !old.menu) || (new.question && !old.question))
+    }
+    p.moves.arriving = p.moves.arriving && !first
+    p.moves.recoloured = false
+    p.moves.seen = new
+}
+
+/// Move everything on by `seconds`. `false` when all of it has arrived.
+pub fn Painter.advance(mut p: Painter, seconds: f32) -> bool {
+    let busy = false
+    // A third of a unit is less than a pixel.
+    busy = motion.advance(mut p.moves.scroll, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.x, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.y, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.w, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.h, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.tab, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.menu_scroll, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.menu_y, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.flip, FADE, seconds, 0.01) || busy
+    busy = motion.advance(mut p.moves.turn, if p.moves.side == 0.0 { FADE } else { TURN }, seconds, 0.02) || busy
+    if !motion.moving(p.moves.turn) { p.moves.before = Canvas {} }
+    busy
+}
+
+/// How far below its place something that comes up still is, in real pixels.
+pub fn Painter.rise(p: Painter) -> i32 {
+    if p.moves.rising { ((1.0 - p.moves.turn.x) * RISE * p.scale + 0.5).to_i32() } else { 0 }
+}
+
+/// The highlight. It lies below the rows' words and icons.
+pub fn Painter.mark(mut p: Painter, r: i32, color: u32) {
+    let (x0, y0, x1, y1) = p.marked()
+    p.canvas.fill(x0, y0, x1, y1, r.to_f32() * p.scale, color)
+}
+
+/// Where the highlight is, in real pixels.
+pub fn Painter.marked(p: Painter) -> (i32, i32, i32, i32) {
+    let (x, y) = (p.spring(p.moves.x.x), p.spring(p.moves.y.x + HEADER.to_f32()) + p.lift)
+    (x, y, x + (p.moves.w.x * p.scale + 0.5).to_i32(), y + (p.moves.h.x * p.scale + 0.5).to_i32())
+}
+
+priv fn Painter.spring(p: Painter, v: f32) -> i32 { ((v + MARGIN.to_f32()) * p.scale + 0.5).to_i32() }
+
+/// Mix the picture from before into the finished one, as long as a turn lasts.
+pub fn Painter.blend(mut p: Painter) {
+    if !motion.moving(p.moves.turn) {
+        return
+    }
+    if p.moves.before.w == 0 {
+        p.moves.before = Canvas.new(p.canvas.w, p.canvas.h)
+    }
+    if p.moves.before.w != p.canvas.w || p.moves.before.h != p.canvas.h {
+        return
+    }
+    let done = p.moves.turn.x
+    let way = p.moves.side * SLIDE * p.scale
+    let before = std.mem.take(mut p.moves.before)
+    // Only what lies between the round corners slides.
+    let (x0, y0, x1, y1) = (p.at(1), p.at(RADIUS), p.at(WIDTH - 1), p.at(HEIGHT - RADIUS))
+    p.canvas.blend(before, (done * 256.0).to_u32(), (way * (1.0 - done)).to_i32(), (way * done).to_i32(), x0, y0, x1, y1)
+    p.moves.before = move before
+}

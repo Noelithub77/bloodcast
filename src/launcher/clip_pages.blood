@@ -187,6 +187,16 @@ pub fn Launcher.search_section(mut l: Launcher, section: str, want: str) {
     }
 }
 
+/// How many steps the open page is away from the main search, and what tells it from others.
+pub fn Launcher.place(l: Launcher) -> (i32, str) {
+    let depth: i32 = match l.page {
+        .Root => 0
+        .Form { .. } | .TrayMenu => 2
+        _ => 1
+    }
+    (depth, "$depth ${l.letter()} ${l.view.page}")
+}
+
 /// Which page is open, by the letter that opens it.
 pub fn Launcher.letter(l: Launcher) -> u8 {
     match l.page {

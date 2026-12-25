@@ -21,9 +21,8 @@ pub struct Look {
     pub float: u32 = 0xff363636
     pub danger: u32 = 0xffff6363
     pub good: u32 = 0xff59d499
-    /// Behind our own icons, and what is drawn on it.
+    /// Switches that are on.
     pub accent: u32 = 0xffb3202f
-    pub on_accent: u32 = 0xffffffff
     pub marked: u32 = 0x55ff6363
 }
 
@@ -55,7 +54,6 @@ pub fn look_of(t: bloodcast.themes.Theme) -> Look {
         danger: red
         good: bloodcast.themes.color(c.green, 0xff59d499)
         accent
-        on_accent: if bright(accent) > 150 { 0xff101010 } else { 0xffffffff }
         marked: clear(red, 0x55)
     }
 }

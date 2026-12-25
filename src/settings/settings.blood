@@ -34,9 +34,13 @@ pub struct Settings {
     pub show_projects: bool = true
     /// Where "Search the Web" goes; `{query}` becomes what was typed.
     pub web: str = "https://www.google.com/search?q={query}"
-    /// The name of a theme, and what the panel is made of: solid, glass, acrylic or mica.
-    pub theme: str = "Raycast Dark"
-    pub material: str = "solid"
+    /// The name of a theme, and what the panel is made of: solid, glass, acrylic or mica. Empty for
+    /// Raycast's look, or the desktop's own on Omarchy.
+    pub theme: str = ""
+    pub material: str = ""
+    /// "themed" for the desktop's icon theme, "own" for the icons apps bring; empty goes with the look.
+    pub icons: str = ""
+    pub animations: bool = true
     /// 0 is yellow, 1 to 5 go from light to dark.
     pub skin_tone: u64 = 0
     /// Short words and keys for anything in the main search, by its id, such as

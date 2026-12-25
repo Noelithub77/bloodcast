@@ -27,6 +27,8 @@ pub struct Prefs {
     /// A glyph and a name for each page.
     pub tabs: Vec<(str, str)> = []
     pub tab: u64 = 0
+    /// The arrow keys move through the sidebar instead of the rows.
+    pub side: bool = false
     pub rows: Vec<Setting> = []
     pub selected: u64 = 0
     pub scroll: i32 = 0
@@ -64,6 +66,14 @@ priv fn Prefs.tops(f: Prefs) -> Vec<i32> {
     }
     out.push(y + 14)
     out
+}
+
+/// The box of the selected row in the unscrolled list.
+pub fn Prefs.mark(f: Prefs) -> (f32, f32, f32, f32) {
+    if f.selected >= f.rows.len() {
+        return (0.0, 0.0, 0.0, 0.0)
+    }
+    (P_LEFT.to_f32(), f.tops()[f.selected].to_f32(), (P_RIGHT - P_LEFT).to_f32(), f.rows[f.selected].high().to_f32())
 }
 
 pub fn Prefs.scroll_most(f: Prefs) -> i32 {
@@ -106,10 +116,15 @@ pub fn Prefs.spot(f: Prefs, x: i32, y: i32) -> Spot {
     .Nothing
 }
 
-priv fn Painter.switch(mut p: Painter, on: bool, cy: i32) {
+priv fn Painter.switch(mut p: Painter, id: str, on: bool, cy: i32) {
     let x = P_RIGHT - 14 - 34
-    p.box(x, cy - 10, 34, 20, 10, if on { p.look.accent } else { p.look.edge })
-    p.box(if on { x + 16 } else { x + 2 }, cy - 8, 16, 16, 8, 0xfff2f2f3)
+    let part: f32 = if p.moves.flipped == id { p.moves.flip.x } else if on { 1.0 } else { 0.0 }
+    if part < 1.0 { p.box(x, cy - 10, 34, 20, 10, p.look.edge) }
+    let shown = (part * (p.look.accent >> 24).to_f32()).to_u32()
+    if shown > 0 { p.box(x, cy - 10, 34, 20, 10, (p.look.accent & 0xffffff) | (shown << 24)) }
+    let (left, top) = (p.at(x + 2) + (part * 14.0 * p.scale + 0.5).to_i32(), p.down(cy - 8))
+    let size = (16.0 * p.scale + 0.5).to_i32()
+    p.canvas.fill(left, top, left + size, top + size, 8.0 * p.scale, 0xfff2f2f3)
 }
 
 /// A field that is only shown here; it opens when it is used.
@@ -119,11 +134,16 @@ priv fn Painter.slot(mut p: Painter, x: i32, cy: i32, w: i32, text: str, hint: s
 }
 
 pub fn Painter.prefs(mut p: Painter, f: Prefs, hover: Spot) needs { Disk } {
+    let (x0, x1) = (p.at(INSET), p.at(SIDE - INSET))
+    let y0 = p.at(HEADER + 9) + (p.moves.tab.x * p.scale + 0.5).to_i32()
+    let y1 = y0 + ((TAB_HIGH - 2).to_f32() * p.scale + 0.5).to_i32()
+    p.canvas.fill(x0, y0, x1, y1, 7.0 * p.scale, p.look.selected)
+    if f.side { p.canvas.outline(x0, y0, x1, y1, 7.0 * p.scale, 1.5 * p.scale, p.look.focus) }
     for i in 0..f.tabs.len() {
         let y = HEADER + 9 + i.to_i32() * TAB_HIGH
         let on = i == f.tab
-        if on || hover == .Tab(i) {
-            p.box(INSET, y, SIDE - 2 * INSET, TAB_HIGH - 2, 7, if on { p.look.selected } else { p.look.field })
+        if !on && hover == .Tab(i) {
+            p.box(INSET, y, SIDE - 2 * INSET, TAB_HIGH - 2, 7, p.look.field)
         }
         p.glyph(f.tabs[i].0, INSET + 11, y + 9, 16, if on { p.look.danger } else { p.look.muted })
         p.text(f.tabs[i].1, (INSET + 37).to_f32(), y + 17, 13.5, 500, if on { p.look.text } else { p.look.soft }, (SIDE - 60).to_f32())
@@ -136,38 +156,40 @@ pub fn Painter.prefs(mut p: Painter, f: Prefs, hover: Spot) needs { Disk } {
     }
     p.clip(HEADER, HEIGHT - FOOTER)
     p.canvas.top += 1
+    let scroll = p.moves.scroll.x.to_i32()
+    p.lift = 0 - (p.moves.scroll.x * p.scale + 0.5).to_i32()
     let tops = f.tops()
     // The grounds first: one for each group.
     let from: u64 = 0
     for i in 1..f.rows.len() + 1 {
         if i == f.rows.len() || !f.rows[i].heading.is_empty() {
-            let top = HEADER - f.scroll + tops[from]
-            let end = HEADER - f.scroll + tops[i - 1] + f.rows[i - 1].high()
-            if end > HEADER && top < HEIGHT - FOOTER {
+            let top = HEADER + tops[from]
+            let end = HEADER + tops[i - 1] + f.rows[i - 1].high()
+            if end - scroll > HEADER && top - scroll < HEIGHT - FOOTER {
                 p.box(P_LEFT, top, P_RIGHT - P_LEFT, end - top, 9, p.look.field)
             }
             from = i
         }
     }
+    if !f.side { p.mark(9, p.look.selected) }
     for i in 0..f.rows.len() {
-        let top = HEADER - f.scroll + tops[i]
+        let top = HEADER + tops[i]
         let s = f.rows[i].clone()
-        if top - P_HEAD > HEIGHT - FOOTER {
+        if top - scroll - P_HEAD > HEIGHT - FOOTER {
             break
         }
-        if top + s.high() < HEADER {
+        if top - scroll + s.high() < HEADER {
             continue
         }
         if !s.heading.is_empty() {
             p.text(s.heading, (P_LEFT + 2).to_f32(), top - 14, 12.5, 600, p.look.muted, 0.0)
         }
-        if i == f.selected {
-            p.box(P_LEFT, top, P_RIGHT - P_LEFT, s.high(), 9, p.look.selected)
-        } else if s.heading.is_empty() && i != f.selected + 1 {
+        if s.heading.is_empty() && (f.side || (i != f.selected && i != f.selected + 1)) {
             p.box(P_LEFT + 14, top, P_RIGHT - P_LEFT - 28, 1, 0, p.look.line)
         }
-        p.setting(s, top, i == f.selected)
+        p.setting(s, top, i == f.selected && !f.side)
     }
+    p.lift = 0
     p.clip(0, 0)
 }
 
@@ -190,7 +212,7 @@ priv fn Painter.setting(mut p: Painter, s: Setting, top: i32, on: bool) needs { 
         p.text(s.note, left.to_f32(), cy + 10, 12.0, 400, p.look.muted, room)
     }
     match s.value {
-        .Switch(v) => p.switch(v, cy)
+        .Switch(v) => p.switch(s.id, v, cy)
         .Pick(v) => {
             p.slot(P_RIGHT - 14 - 190, cy, 190, v, "", on)
             p.glyph("choose", P_RIGHT - 14 - 24, cy - 8, 16, p.look.muted)
@@ -203,7 +225,7 @@ priv fn Painter.setting(mut p: Painter, s: Setting, top: i32, on: bool) needs { 
             } else {
                 let _ = p.caps(keys, (KEYS_X + 126).to_f32(), cy)
             }
-            p.switch(used, cy)
+            p.switch(s.id, used, cy)
         }
         .Fact(v) => {
             let w = p.width(v, 13.0, 400)

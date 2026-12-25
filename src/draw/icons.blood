@@ -3,6 +3,8 @@ namespace bloodcast.draw
 
 pub struct Icons {
     priv themes: Vec<str> = []
+    /// Show the icons apps bring themselves, whatever the theme has.
+    priv plain: bool = false
     priv drawn: Map<str, Canvas> = Map.new()
     /// The last photo and what it was asked for as.
     /// Pictures that programs in the tray bring themselves: wide, high, alpha first.
@@ -52,9 +54,39 @@ priv fn icon_dirs() -> Vec<str> needs { std.sys.Env } {
 
 priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
+pub fn Icons.prefer_own(mut i: Icons, own: bool) {
+    if i.plain != own {
+        i.plain = own
+        i.drawn = Map.new()
+    }
+}
+
+/// The icon an app came with. Omarchy puts recoloured ones in the same folder, as links.
+priv fn own_icon(name: str) -> str needs { Disk } {
+    for dir in icon_dirs() {
+        for place in PLACES.split(" ") {
+            for kind in ["svg", "png"] {
+                let path = "$dir/hicolor/$place/$name.$kind"
+                if there(path) && !(std.sys.Fs.read_link(path) ?? "").contains("omarchy/current/icons") && (kind == "png" || !loses_parts(path)) {
+                    return path
+                }
+            }
+        }
+    }
+    for kind in ["svg", "png"] {
+        let path = "/usr/share/pixmaps/$name.$kind"
+        if there(path) { return path }
+    }
+    ""
+}
+
 priv fn Icons.find(i: Icons, name: str) -> str needs { Disk } {
     if name.starts_with("/") {
         return name.clone()
+    }
+    if i.plain {
+        let own = own_icon(name)
+        if !own.is_empty() { return own }
     }
     let dirs = icon_dirs()
     let wrapped = ""

@@ -162,6 +162,7 @@ pub fn confirm_at(x: i32, y: i32) -> Option<bool> {
 
 pub fn Painter.confirm(mut p: Painter, c: Confirm) needs { Disk } {
     p.box(0, 0, WIDTH, HEIGHT, RADIUS, 0x80000000)
+    p.lift = p.rise()
     p.float(ASK_LEFT, ASK_TOP, ASK_WIDE, ASK_HIGH)
     let middle = (WIDTH / 2).to_f32()
     p.glyph("trash", WIDTH / 2 - 13, ASK_TOP + 20, 26, p.look.danger)
@@ -185,4 +186,5 @@ pub fn Painter.confirm(mut p: Painter, c: Confirm) needs { Disk } {
         let wide = p.width(label, 13.5, 500)
         p.text(label, (x + ASK_BUTTON / 2).to_f32() - wide / 2.0, top + 19, 13.5, 500, p.look.text, 0.0)
     }
+    p.lift = 0
 }

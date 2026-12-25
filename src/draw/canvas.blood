@@ -1,6 +1,7 @@
 /// Shapes on premultiplied ARGB pixels. Colours passed in are straight ARGB.
 namespace bloodcast.draw
 
+@derive(std.Default)
 pub struct Canvas {
     pub w: i32 = 0
     pub h: i32 = 0
@@ -15,17 +16,11 @@ pub fn Canvas.new(w: i32, h: i32) -> Canvas {
 }
 
 /// Lay `color` over `below`; `cover` is 0 to 255.
+@inline
 pub fn over(below: u32, color: u32, cover: u32) -> u32 {
     let a = (color >> 24) * cover / 255
-    if a == 255 {
-        return color
-    }
-    let keep = 255 - a
-    let r = (((color >> 16) & 255) * a + ((below >> 16) & 255) * keep + 127) / 255
-    let g = (((color >> 8) & 255) * a + ((below >> 8) & 255) * keep + 127) / 255
-    let b = ((color & 255) * a + (below & 255) * keep + 127) / 255
-    let t = (255 * a + (below >> 24) * keep + 127) / 255
-    (t << 24) | (r << 16) | (g << 8) | b
+    // 255 is all of it, which is 256 parts here.
+    mixed_pixel(below, color | 0xff000000, a + (a >> 7))
 }
 
 /// Distance from the edge of a rounded box to a pixel centre; negative inside.
@@ -52,10 +47,43 @@ priv fn within(v: i32, least: i32, most: i32) -> i32 {
 
 /// A filled box from `x0`, `y0` up to but not including `x1`, `y1`.
 pub fn Canvas.fill(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, color: u32) {
+    let round = if r > 0.0 { r.to_i32() + 2 } else { 0 }
+    let a = color >> 24
     for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
         let row = (y * c.w).to_u64()
+        // Only the corners have pixels that are partly inside.
+        let side = if y < y0 + round || y >= y1 - round { round } else { 0 }
+        if side * 2 >= x1 - x0 {
+            c.rim(y, x0, x1, x0, y0, x1, y1, r, color)
+            continue
+        }
+        let (from, to) = (within(x0 + side, 0, c.w), within(x1 - side, 0, c.w))
+        if to > from { cover_row(mut c.px, row + from.to_u64(), row + to.to_u64(), color, a + (a >> 7)) }
+        if side > 0 {
+            c.rim(y, x0, x0 + side, x0, y0, x1, y1, r, color)
+            c.rim(y, x1 - side, x1, x0, y0, x1, y1, r, color)
+        }
+    }
+}
+
+/// The part of a box's row where every pixel has to be looked at.
+priv fn Canvas.rim(mut c: Canvas, y: i32, from: i32, to: i32, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, color: u32) {
+    for x in within(from, 0, c.w)..within(to, 0, c.w) {
+        let cover = coverage(round_box(x, y, x0, y0, x1, y1, r))
+        if cover > 0 {
+            let i = (y * c.w + x).to_u64()
+            c.px[i] = over(c.px[i], color, cover)
+        }
+    }
+}
+
+/// A filled box that fades from one colour to another on the way down.
+pub fn Canvas.shaded(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, top: u32, below: u32) {
+    for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
+        let row = (y * c.w).to_u64()
+        let color = 0xff000000 | mixed(top, below, ((y - y0) * 255 / (y1 - y0)).to_u32())
         for x in within(x0, 0, c.w)..within(x1, 0, c.w) {
-            let cover = if r > 0.0 { coverage(round_box(x, y, x0, y0, x1, y1, r)) } else { 255 }
+            let cover = coverage(round_box(x, y, x0, y0, x1, y1, r))
             if cover > 0 {
                 let i = row + x.to_u64()
                 c.px[i] = over(c.px[i], color, cover)
@@ -129,14 +157,19 @@ pub fn Canvas.ground(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, 
 
 /// A line `t` pixels wide just inside the box.
 pub fn Canvas.outline(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, t: f32, color: u32) {
+    let near = (if r > t { r } else { t }).to_i32() + 2
+    let thick = t.to_i32() + 2
     for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
-        let row = (y * c.w).to_u64()
-        for x in within(x0, 0, c.w)..within(x1, 0, c.w) {
-            let d = round_box(x, y, x0, y0, x1, y1, r)
-            if d > 0.0 - t - 0.5 {
-                let cover = coverage(d) - coverage(d + t)
-                let i = row + x.to_u64()
-                c.px[i] = over(c.px[i], color, cover)
+        // Away from the corners the line is only at the sides, or all along the top and bottom.
+        let along = y < y0 + thick || y >= y1 - thick || near * 2 >= x1 - x0
+        for (from, to) in if along { [(x0, x1), (x1, x1)] } else { [(x0, x0 + near), (x1 - near, x1)] } {
+            for x in within(from, 0, c.w)..within(to, 0, c.w) {
+                let d = round_box(x, y, x0, y0, x1, y1, r)
+                if d > 0.0 - t - 0.5 {
+                    let cover = coverage(d) - coverage(d + t)
+                    let i = (y * c.w + x).to_u64()
+                    c.px[i] = over(c.px[i], color, cover)
+                }
             }
         }
     }
@@ -184,10 +217,39 @@ pub fn Canvas.picture(mut c: Canvas, x0: i32, y0: i32, p: Canvas) {
         for col in 0..p.w {
             let x = x0 + col
             if x >= 0 && x < c.w {
+                let color = p.px[(row * p.w + col).to_u64()]
+                if color >> 24 == 0 {
+                    continue
+                }
                 let i = (y * c.w + x).to_u64()
-                c.px[i] = over(c.px[i], p.px[(row * p.w + col).to_u64()], 255)
+                c.px[i] = if color >> 24 == 255 { color } else { over(c.px[i], color, 255) }
             }
         }
+    }
+}
+
+/// Mix with the picture from before, of the same size; `part` of 256 is ours. In the box, ours lies
+/// `to_come` pixels right of its place and the old one `gone` pixels left of it.
+pub fn Canvas.blend(mut c: Canvas, before: Canvas, part: u32, to_come: i32, gone: i32, x0: i32, y0: i32, x1: i32, y1: i32) {
+    let wide = c.w.to_u64()
+    let ours: Vec<u32> = Vec.filled(wide, 0u32)
+    let old: Vec<u32> = Vec.filled(wide, 0u32)
+    for y in 0..c.h {
+        let row = (y * c.w).to_u64()
+        if y < y0 || y >= y1 || (to_come == 0 && gone == 0) {
+            mix_in(mut c.px, row, before.px, wide, part)
+            continue
+        }
+        for x in 0..wide { ours[x] = c.px[row + x] }
+        for x in 0..wide { old[x] = before.px[row + x] }
+        for x in x0..x1 {
+            old[x.to_u64()] = before.px[row + within(x + gone, x0, x1 - 1).to_u64()]
+        }
+        for x in x0..x1 {
+            let from = c.px[row + within(x - to_come, x0, x1 - 1).to_u64()]
+            ours[x.to_u64()] = from
+        }
+        mix_row(mut c.px, row, old, 0, ours, 0, wide, part)
     }
 }
 

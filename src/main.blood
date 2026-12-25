@@ -96,6 +96,11 @@ priv struct App {
     /// What runs was read since the panel opened. Only Windows asks, where icons come bit by bit.
     running_known: bool = false
     dirty: bool = false
+    /// When things on the panel last moved, in nanoseconds; 0 while nothing does.
+    moved: u64 = 0
+    /// The settings changed. Writing them down can take a tenth of a second, so it waits until
+    /// nothing moves.
+    unsaved: bool = false
     quit: bool = false
 }
 
@@ -143,7 +148,10 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
         if a.open && a.dirty {
             a.paint()
         }
-        if a.open && a.look {
+        if a.unsaved && a.moved == 0 {
+            a.save_settings()
+        }
+        if a.open && a.look && a.moved == 0 {
             a.read_tray()
         }
         let .Some(events) = a.window.wait() else {
@@ -178,6 +186,7 @@ priv fn App.show(mut a: App) needs { Host } {
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.look = true
     a.dirty = true
+    a.painter.moves.arriving = !bloodcast.sys.blurs()
     if !readable {
         a.complain("settings.json has a mistake in it, so it was not used")
     }
@@ -198,7 +207,7 @@ priv fn App.follow_keys(mut a: App) needs { Host } {
         a.window.hotkeys(a.hotkeys())
         return
     }
-    bloodcast.sys.dress_desktop(std.sys.Fs.read_link("/proc/self/exe") ?? "bloodcast", a.hotkeys())
+    bloodcast.sys.dress_desktop(std.sys.Fs.read_link("/proc/self/exe") ?? "bloodcast", a.hotkeys(), a.launcher.settings.animations)
 }
 
 /// Do what Enter does on an item, opening the panel only if there is something to see.
@@ -453,8 +462,19 @@ priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs 
     weights
 }
 
+priv fn App.save_settings(mut a: App) needs { Host } {
+    a.unsaved = false
+    let s = a.launcher.settings.clone()
+    bloodcast.settings.save(s)
+    a.window.clipboard.secrets = !s.clipboard.skip_passwords
+    a.launcher.history.make_room(s.clipboard)
+    a.follow_keys()
+}
+
 priv fn App.hide(mut a: App) needs { Host } {
     a.window.hide()
+    a.moved = 0
+    if a.unsaved { a.save_settings() }
     a.painter.rest()
     a.open = false
     a.closed = std.sys.Clock.now()
@@ -467,7 +487,17 @@ priv fn App.paint(mut a: App) needs { Host } {
     a.dirty = false
     let path = a.launcher.wants_preview()
     if !path.is_empty() { a.launcher.preview(beginning(path)) }
-    let material = a.launcher.settings.material.clone()
+    let now = std.sys.Clock.now()
+    // A late picture must not make things jump, and the first one already shows a step.
+    let since: f32 = if a.moved == 0 { 0.006 } else { (now - a.moved).to_f32() / 1_000_000_000.0 }
+    a.painter.moves.on = a.launcher.settings.animations
+    a.painter.icons.prefer_own(!a.launcher.themed_icons())
+    let (depth, screen) = a.launcher.place()
+    a.launcher.view.depth = depth
+    a.launcher.view.screen = screen
+    a.painter.follow(a.launcher.view)
+    a.moved = if a.painter.advance(if since > 0.034 { 0.034 } else { since }) { now } else { 0 }
+    let material = a.launcher.material()
     a.painter.wear(a.launcher.theme(), material, bloodcast.sys.blurs(), if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
@@ -564,6 +594,7 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
         _ if !a.open => {}
         .Dismiss => a.hide()
         .Redraw => a.dirty = true
+        .Frame => a.dirty = a.dirty || a.moved != 0
         .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
         .Move { x, y } => a.act(a.launcher.hover(x, y))
         .Click { x, y } => a.act(a.launcher.click(x, y))
@@ -608,11 +639,7 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.tell("Entries Deleted")
         }
         .SaveSettings => {
-            let s = a.launcher.settings.clone()
-            bloodcast.settings.save(s)
-            a.window.clipboard.secrets = !s.clipboard.skip_passwords
-            a.launcher.history.make_room(s.clipboard)
-            a.follow_keys()
+            a.unsaved = true
             a.dirty = true
         }
         .Say(text) => a.copy_text(text)

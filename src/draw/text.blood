@@ -20,6 +20,8 @@ priv struct Face {
 @derive(Copy)
 priv struct Placed { face: u64, glyph: u64, x: f32, advance: f32 }
 
+priv struct Line { placed: Vec<Placed>, end: f32 }
+
 pub struct Fonts {
     priv files: FontFiles = FontFiles {}
     pub emoji: EmojiFont = EmojiFont {}
@@ -28,6 +30,8 @@ pub struct Fonts {
     priv others: Map<u32, u64> = Map.new()
     priv advances: Map<u64, f32> = Map.new()
     priv shapes: Map<u64, Shape> = Map.new()
+    /// Lines that were placed before, by text, size and weight: most stay the same between pictures.
+    priv lines: Map<u64, Line> = Map.new()
 }
 
 priv fn top_of(f: Font, letter: u32) -> f32 {
@@ -183,9 +187,34 @@ priv fn Fonts.lay(mut f: Fonts, text: str, size: f32, weight: i32, x: f32, mut l
     end
 }
 
+@overflow(wrap)
+priv fn line_key(text: str, size: f32, weight: i32) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for v in [size.to_bits().to_u64(), weight.to_u64()] { h = (h ^ v) * 0x100000001b3 }
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 0x100000001b3 }
+    h
+}
+
+/// Place a line from 0 on, or remember where its letters were.
+priv fn Fonts.line(mut f: Fonts, text: str, size: f32, weight: i32) -> u64 needs { Disk } {
+    let key = line_key(text, size, weight)
+    if !f.lines.contains(key) {
+        if f.lines.len() > 2000 {
+            f.lines = Map.new()
+        }
+        let placed: Vec<Placed> = []
+        let end = f.lay(text, size, weight, 0.0, mut placed)
+        f.lines.insert(key, Line { placed: move placed, end })
+    }
+    key
+}
+
 pub fn Fonts.width(mut f: Fonts, text: str, size: f32, weight: i32) -> f32 needs { Disk } {
-    let line: Vec<Placed> = []
-    f.lay(text, size, weight, 0.0, mut line)
+    let key = f.line(text, size, weight)
+    match f.lines.get_view(key) {
+        .Some(l) => l.end
+        .None => 0.0
+    }
 }
 
 /// Where each line starts and ends when `text` may be `room` wide: at line breaks, else at spaces,
@@ -246,8 +275,13 @@ priv fn Fonts.render(mut f: Fonts, face: u64, glyph: u64, size: f32, quarter: u6
 
 /// One line with its baseline at `y`. Longer than `most` (0: no limit), it ends in an ellipsis.
 pub fn Fonts.draw(mut f: Fonts, mut c: Canvas, text: str, x: f32, y: f32, size: f32, weight: i32, color: u32, most: f32) needs { Disk } {
+    let key = f.line(text, size, weight)
     let line: Vec<Placed> = []
-    let end = f.lay(text, size, weight, 0.0, mut line)
+    let end: f32 = 0.0
+    if f.lines.get_view(key) is .Some(l) {
+        line = l.placed.clone()
+        end = l.end
+    }
     if most > 0.0 && end > most {
         let room = most - f.width("…", size, weight)
         while !line.is_empty() && line[line.len() - 1].x + line[line.len() - 1].advance > room {

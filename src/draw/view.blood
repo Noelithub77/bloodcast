@@ -56,6 +56,9 @@ pub struct View {
     pub hint: str = ""
     /// A screen inside the launcher, named at the bottom left; empty for the main one.
     pub page: str = ""
+    /// Tells one screen from another, and how many steps it is away from the main one.
+    pub screen: str = ""
+    pub depth: i32 = 0
     /// The filter in the header, by what it shows now; empty for none.
     pub choice: str = ""
     /// The same as tabs, where there is room for them, and which is on.
@@ -175,6 +178,21 @@ pub fn View.row_top(v: View, at: u64) -> i32 {
         }
     }
     y
+}
+
+/// The box of what is selected in the unscrolled list: left, top, width, height.
+pub fn View.mark(v: View) -> (f32, f32, f32, f32) {
+    if v.prefs is .Some(f) {
+        return f.mark()
+    }
+    if v.selected >= v.rows.len() {
+        return (0.0, 0.0, 0.0, 0.0)
+    }
+    let top = v.row_top(v.selected).to_f32()
+    if v.grid {
+        return (v.tiles()[v.selected].0.to_f32(), top, TILE.to_f32(), TILE.to_f32())
+    }
+    (INSET.to_f32(), top, (v.list_width() - 2 * INSET).to_f32(), v.rows[v.selected].high().to_f32())
 }
 
 /// The furthest it makes sense to scroll.

@@ -90,7 +90,7 @@ pub fn close_window(address: str) needs { Sockets } {
 /// Let Hyprland blur what is behind the panel and press our hotkeys. A reload of its settings
 /// forgets both, so this is asked on every opening and does nothing where it is still known.
 /// Each hotkey is the keys, such as "Super Shift E", and the id of an item.
-pub fn dress_desktop(program: str, hotkeys: Vec<(str, str)>) needs { Sockets } {
+pub fn dress_desktop(program: str, hotkeys: Vec<(str, str)>, moves: bool) needs { Sockets } {
     let binds = ""
     let known = ""
     for (keys, id) in hotkeys {
@@ -102,7 +102,9 @@ pub fn dress_desktop(program: str, hotkeys: Vec<(str, str)>) needs { Sockets } {
         binds = "$binds hl.bind('$combination', hl.dsp.exec_cmd('$program run \"$id\"'), { description = 'Bloodcast' }),"
         known = "$known$keys=$id;"
     }
-    let _ = hyprland("eval if not _G.bloodcast_blur then _G.bloodcast_blur = true; hl.layer_rule({ match = { namespace = '^bloodcast$' }, blur = true, ignore_alpha = 0.5 }) end; if (_G.bloodcast_keys or '') ~= '$known' then for _, b in ipairs(_G.bloodcast_binds or {}) do b:set_enabled(false) end; _G.bloodcast_binds = {$binds }; _G.bloodcast_keys = '$known' end")
+    // The panel grows a little as it comes; the desktop's own fade goes with it.
+    let way = if moves { "animation = 'popin 96%', no_anim = false" } else { "no_anim = true" }
+    let _ = hyprland("eval if _G.bloodcast_moves ~= $moves then _G.bloodcast_moves = $moves; hl.layer_rule({ match = { namespace = '^bloodcast$' }, $way }) end; if not _G.bloodcast_blur then _G.bloodcast_blur = true; hl.layer_rule({ match = { namespace = '^bloodcast$' }, blur = true, ignore_alpha = 0.5 }) end; if (_G.bloodcast_keys or '') ~= '$known' then for _, b in ipairs(_G.bloodcast_binds or {}) do b:set_enabled(false) end; _G.bloodcast_binds = {$binds }; _G.bloodcast_keys = '$known' end")
 }
 
 /// Whether the desktop can blur what is behind a window.

@@ -33,7 +33,7 @@ priv const M_FIELD: i32 = 42
 priv const M_ROW: i32 = 35
 priv const M_GAP: i32 = 11
 
-priv fn Menu.row_top(m: Menu, at: u64) -> i32 {
+pub fn Menu.row_top(m: Menu, at: u64) -> i32 {
     let y = at.to_i32() * M_ROW
     for i in 1..at + 1 {
         if i < m.rows.len() && m.rows[i].divider {
@@ -85,6 +85,8 @@ pub fn Menu.spot(m: Menu, x: i32, y: i32) -> Option<Spot> {
 pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
     let list = m.list_top()
     let top = list - M_HEAD
+    let rise = if m.drop { 0 - p.rise() } else { p.rise() }
+    p.lift = rise
     p.float(M_LEFT, top, M_WIDE, m.bottom() - top)
     p.text(m.title, (M_LEFT + 16).to_f32(), top + M_HEAD / 2 + 1, 12.0, 600, p.look.muted, (M_WIDE - 32).to_f32())
 
@@ -93,18 +95,22 @@ pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
         let w = p.width("No Results", 13.0, 400)
         p.text("No Results", (M_LEFT + M_WIDE / 2).to_f32() - w / 2.0, list + M_ROW / 2, 13.0, 400, p.look.muted, 0.0)
     }
+    let scroll = p.moves.menu_scroll.x
+    p.lift = rise - (scroll * p.scale + 0.5).to_i32()
+    if !m.rows.is_empty() {
+        let (x0, x1) = (p.at(M_LEFT + 6), p.at(M_LEFT + M_WIDE - 6))
+        let y0 = p.down(list) + (p.moves.menu_y.x * p.scale + 0.5).to_i32()
+        p.canvas.fill(x0, y0, x1, y0 + (M_ROW.to_f32() * p.scale + 0.5).to_i32(), 6.0 * p.scale, p.look.edge)
+    }
     for i in 0..m.rows.len() {
-        let y = list + m.row_top(i) - m.scroll
-        if y > m.bottom() || y + M_ROW < list - M_GAP {
+        let y = list + m.row_top(i)
+        if y - scroll.to_i32() > m.bottom() || y - scroll.to_i32() + M_ROW < list - M_GAP {
             continue
         }
         let r = m.rows[i].clone()
         let cy = y + M_ROW / 2
         if r.divider && i > 0 {
             p.rule(M_LEFT, y - M_GAP / 2 - 1, M_WIDE)
-        }
-        if i == m.selected {
-            p.box(M_LEFT + 6, y, M_WIDE - 12, M_ROW, 6, p.look.edge)
         }
         let color = if r.danger { p.look.danger } else { p.look.text }
         p.glyph(r.icon, M_LEFT + 15, cy - 8, 16, color)
@@ -113,7 +119,9 @@ pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
         p.text(r.title, left, cy, 13.5, 400, color, right - 10.0 - left)
     }
     p.clip(0, 0)
+    p.lift = rise
 
     p.rule(M_LEFT, m.bottom() - M_FIELD, M_WIDE)
     p.input(m.field, m.hint, (M_LEFT + 16).to_f32(), m.bottom() - M_FIELD / 2, (M_WIDE - 32).to_f32(), 13.5, true)
+    p.lift = 0
 }

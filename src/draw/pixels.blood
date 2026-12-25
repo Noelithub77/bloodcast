@@ -1,0 +1,106 @@
+/// The loops that touch many pixels, eight at a time. Pixels are premultiplied ARGB. Every load and
+/// store is checked against the ends of its list like any other access.
+namespace bloodcast.draw
+
+/// `a` and `b` mixed, `part` of 256 from `b`; two channels at a time.
+@inline
+pub fn mixed_pixel(a: u32, b: u32, part: u32) -> u32 {
+    let keep = 256 - part
+    let low = ((a & 0xff00ff) * keep + (b & 0xff00ff) * part + 0x800080) >> 8
+    let high = ((a >> 8) & 0xff00ff) * keep + ((b >> 8) & 0xff00ff) * part + 0x800080
+    (low & 0xff00ff) | (high & 0xff00ff00)
+}
+
+@inline(always) @overflow(wrap)
+priv fn mixed_eight(a: simd<u32, 8>, b: simd<u32, 8>, part: u32) -> simd<u32, 8> {
+    let (keep, some) = (std.simd.u32x8.splat(256 - part), std.simd.u32x8.splat(part))
+    let (mask, half) = (std.simd.u32x8.splat(0xff00ff), std.simd.u32x8.splat(0x800080))
+    let eight = std.simd.u32x8.splat(8)
+    let low = ((a & mask) * keep + (b & mask) * some + half) >> eight
+    let high = ((a >> eight) & mask) * keep + ((b >> eight) & mask) * some + half
+    (low & mask) | (high & std.simd.u32x8.splat(0xff00ff00))
+}
+
+/// Lay one colour over the pixels `from..to`; `part` of 256 is how solid it is.
+pub fn cover_row(mut px: [u32], from: u64, to: u64, color: u32, part: u32) {
+    let solid = color | 0xff000000
+    let (i, eight) = (from, std.simd.u32x8.splat(solid))
+    while i + 8 <= to {
+        let mixed = if part == 256 { eight } else { mixed_eight(std.simd.u32x8.load_slice(px, i), eight, part) }
+        std.simd.u32x8.store_slice(mixed, mut px, i)
+        i += 8
+    }
+    while i < to {
+        px[i] = mixed_pixel(px[i], solid, part)
+        i += 1
+    }
+}
+
+/// Write into `out` from `at` on a mix of `count` pixels of `a` and `b`, `part` of 256 from `b`.
+pub fn mix_row(mut out: [u32], at: u64, a: [u32], from_a: u64, b: [u32], from_b: u64, count: u64, part: u32) {
+    let i: u64 = 0
+    while i + 8 <= count {
+        let mixed = mixed_eight(std.simd.u32x8.load_slice(a, from_a + i), std.simd.u32x8.load_slice(b, from_b + i), part)
+        std.simd.u32x8.store_slice(mixed, mut out, at + i)
+        i += 8
+    }
+    while i < count {
+        out[at + i] = mixed_pixel(a[from_a + i], b[from_b + i], part)
+        i += 1
+    }
+}
+
+/// The same in place: `count` pixels of `px` from `at` on are `b`, those of `before` there are `a`.
+pub fn mix_in(mut px: [u32], at: u64, before: [u32], count: u64, part: u32) {
+    let (i, end) = (at, at + count)
+    while i + 8 <= end {
+        let mixed = mixed_eight(std.simd.u32x8.load_slice(before, i), std.simd.u32x8.load_slice(px, i), part)
+        std.simd.u32x8.store_slice(mixed, mut px, i)
+        i += 8
+    }
+    while i < end {
+        px[i] = mixed_pixel(before[i], px[i], part)
+        i += 1
+    }
+}
+
+/// Copy `count` pixels to the same place in another picture.
+pub fn copy_row(mut out: [u32], from: [u32], at: u64, count: u64) {
+    let i: u64 = 0
+    while i + 8 <= count {
+        std.simd.u32x8.store_slice(std.simd.u32x8.load_slice(from, at + i), mut out, at + i)
+        i += 8
+    }
+    while i < count {
+        out[at + i] = from[at + i]
+        i += 1
+    }
+}
+
+/// The pixels `from..to` as bytes, blue first.
+pub fn bytes_of(px: [u32], from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled((to - from) * 4, 0u8)
+    let i = from
+    while i + 8 <= to {
+        std.simd.u32x8.store(std.simd.u32x8.load_slice(px, i), mut out, (i - from) * 4)
+        i += 8
+    }
+    while i < to {
+        std.bytes.store_u32_le_slice(mut out, (i - from) * 4, px[i])
+        i += 1
+    }
+    out
+}
+
+/// The first and last row in which two pictures of the same size differ; `.None` when they are equal.
+pub fn changed_rows(a: [u32], b: [u32], wide: u64) -> Option<(u64, u64)> {
+    let n = a.len() / wide
+    let first: u64 = 0
+    while first < n && a[first * wide..(first + 1) * wide] == b[first * wide..(first + 1) * wide] { first += 1 }
+    if first == n {
+        return .None
+    }
+    let last = n
+    while a[(last - 1) * wide..last * wide] == b[(last - 1) * wide..last * wide] { last -= 1 }
+    .Some((first, last))
+}

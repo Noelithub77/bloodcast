@@ -1,0 +1,31 @@
+namespace bloodcast.draw
+
+test "eight pixels at a time come out like one at a time, also at an uneven end" {
+    let a: Vec<u32> = []
+    let b: Vec<u32> = []
+    for i in 0..21u32 {
+        a.push(0xff000000 | (i * 0x0b0713))
+        b.push((i * 12) << 24 | (i * 0x030201))
+    }
+    for part in [0u32, 1, 77, 255, 256] {
+        let out: Vec<u32> = Vec.filled(21, 0u32)
+        mix_row(mut out, 0, a, 0, b, 0, 21, part)
+        for i in 0..21u64 { assert out[i] == mixed_pixel(a[i], b[i], part) }
+    }
+}
+
+test "a panel that gets no colour keeps exactly what it had" {
+    let px: Vec<u32> = [0xffffffff, 0x80402010, 0, 0xff010203]
+    let same = px.clone()
+    cover_row(mut px, 0, 4, 0xffffffff, 0)
+    assert px == same
+}
+
+test "only the rows that differ are sent" {
+    let a: Vec<u32> = Vec.filled(40, 7u32)
+    let b = a.clone()
+    assert changed_rows(a, b, 10).is_none()
+    b[15] = 1
+    b[29] = 1
+    assert changed_rows(a, b, 10) == .Some((1, 3))
+}

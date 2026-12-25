@@ -46,3 +46,16 @@ test "enter on a running program asks before it is quit" {
     assert l.key(RETURN, 0, "") == .Redraw && l.view.confirm.is_some()
     assert l.key(RETURN, 0, "") == .Quit { key: "node 5", how: .Ask }
 }
+
+test "left walks the sidebar of the settings and right returns to the rows" {
+    let l = Launcher.new()
+    l.show_settings()
+    let _ = l.key(LEFT, 0, "")
+    let _ = l.key(DOWN, 0, "")
+    let f = l.view.prefs.clone() ?? bloodcast.draw.Prefs {}
+    assert f.side && f.tab == 1
+    let _ = l.key(RIGHT, 0, "")
+    let _ = l.key(DOWN, 0, "")
+    let g = l.view.prefs.clone() ?? bloodcast.draw.Prefs {}
+    assert !g.side && g.tab == 1 && g.selected == 1
+}
