@@ -44,12 +44,9 @@ pub extern service Mac {
     @objc("dictionary") fn map(class: Ref) -> Ref
     @objc("objectForKey:") fn value(map: Ref, key: Ref) -> Option<Ref>
     @objc("longLongValue") fn number(n: Ref) -> i64
-    @objc_class("NSURL") fn links() -> Ref
-    @objc("fileURLWithPath:") fn link(class: Ref, path: Ref) -> Ref
     @objc("path") fn path(link: Ref) -> Option<Ref>
     @objc_class("NSDate") fn dates() -> Ref
     @objc("dateWithTimeIntervalSinceNow:") fn later(class: Ref, seconds: f64) -> Ref
-    @objc("distantFuture") fn never(class: Ref) -> Ref
 
     @objc_class("NSApplication") fn apps() -> Ref
     @objc("sharedApplication") fn app(class: Ref) -> Ref
@@ -112,6 +109,30 @@ pub extern service Mac {
     @objc("setDisableActions:") fn at_once(class: Ref, on: bool)
     @objc("commit") fn commit(class: Ref)
     @objc("flush") fn flush(class: Ref)
+
+    @objc("displayLinkWithTarget:selector:") fn link_of(window: Ref, target: Ref, message: u64) -> Ref
+    @objc("addToRunLoop:forMode:") fn run(link: Ref, run_loop: Ref, mode: Ref)
+    @objc("setPaused:") fn pause(link: Ref, on: bool)
+    @objc_class("NSRunLoop") fn loops() -> Ref
+    @objc("currentRunLoop") fn this_loop(class: Ref) -> Ref
+    fn message(@ptr name: [u8]) -> u64 = "sel_registerName";
+    @objc("methodSignatureForSelector:") fn signature(o: Ref, message: u64) -> Ref
+    @objc_class("NSInvocation") fn invocations() -> Ref
+    @objc("invocationWithMethodSignature:") fn invocation(class: Ref, signature: Ref) -> Ref
+    @objc("setTarget:") fn aim(invocation: Ref, target: Ref)
+    @objc("setSelector:") fn say(invocation: Ref, message: u64)
+    @objc("setArgument:atIndex:") fn with(invocation: Ref, @ptr value: [Ref], i: i64)
+    @objc("retainArguments") fn keep_all(invocation: Ref)
+
+    @objc_class("NSVisualEffectView") fn blurs() -> Ref
+    @objc("setMaterial:") fn material(blur: Ref, kind: i64)
+    @objc("setState:") fn state(blur: Ref, how: i64)
+    @objc("setAppearance:") fn dress(view: Ref, appearance: Option<Ref>)
+    @objc_class("NSAppearance") fn looks() -> Ref
+    @objc("appearanceNamed:") fn look(class: Ref, name: Ref) -> Option<Ref>
+    @objc("setHidden:") fn conceal(view: Ref, on: bool)
+    @objc("setCornerRadius:") fn round(layer: Ref, by: f64)
+    @objc("setMasksToBounds:") fn cut(layer: Ref, on: bool)
 
     fn cf_data(allocator: u64, @ptr bytes: [u32], size: i64) -> u64 = "CFDataCreate";
     fn cf_drop(thing: u64) = "CFRelease";
@@ -177,6 +198,7 @@ pub extern service Mac {
     fn program(pid: i32, @ptr mut out: [u8], size: u32) -> i32 = "proc_pidpath";
     fn ticks(@ptr mut out: [u32]) -> i32 = "mach_timebase_info";
     fn me() -> u32 = "getuid";
+    fn relieve(zone: u64, goal: u64) -> u64 = "malloc_zone_pressure_relief";
 }
 
 /// Everything macOS hands out for a moment is let go of when `f` is done.

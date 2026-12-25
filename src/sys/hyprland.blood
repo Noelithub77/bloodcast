@@ -131,4 +131,4 @@ pub fn dress_desktop(program: str, hotkeys: Vec<(str, str)>, moves: bool) needs 
 }
 
 /// Whether the desktop can blur what is behind a window.
-pub fn blurs() -> bool needs { std.sys.Env } { !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() }
+pub fn blurs() -> bool needs { std.sys.Env } { std.os.target() is .MacOs || !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() }

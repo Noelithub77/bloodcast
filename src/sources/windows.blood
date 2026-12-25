@@ -32,8 +32,8 @@ pub fn window_items(all: Vec<bloodcast.sys.HyprWindow>) -> Vec<Item> {
         let w = all[(k + 1) % all.len()].clone()
         out.push(Item {
             id: "window:${w.address}"
-            title: w.title
-            subtitle: w.app()
+            title: w.title.clone()
+            subtitle: if w.app() == w.title { "" } else { w.app() }
             kind: "Window"
             section: WINDOWS
             verb: "Switch to Window"

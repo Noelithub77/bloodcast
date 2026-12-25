@@ -26,10 +26,9 @@ Package {
             // `src/mac/api.blood`: messages, classes, then functions.
             "alloc", "init", "retain", "release", "NSString", "stringWithUTF8String:", "dataUsingEncoding:", "NSData",
             "dataWithBytes:length:", "bytes", "length", "NSArray", "arrayWithObject:", "arrayByAddingObject:", "count",
-            "objectAtIndex:", "containsObject:", "NSDictionary", "dictionary", "objectForKey:", "longLongValue", "NSURL",
-            "fileURLWithPath:", "path", "NSDate", "dateWithTimeIntervalSinceNow:", "distantFuture", "NSApplication",
-            "sharedApplication", "setActivationPolicy:", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:",
-            "sendEvent:", "postEvent:atStart:", "NSEvent",
+            "objectAtIndex:", "containsObject:", "NSDictionary", "dictionary", "objectForKey:", "longLongValue", "path", "NSDate",
+            "dateWithTimeIntervalSinceNow:", "NSApplication", "sharedApplication", "setActivationPolicy:", "finishLaunching",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "postEvent:atStart:", "NSEvent",
             "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "type", "subtype",
             "data1", "windowNumber", "keyCode", "modifierFlags", "characters", "charactersByApplyingModifiers:",
             "locationInWindow", "scrollingDeltaY", "hasPreciseScrollingDeltas", "mouseLocation", "NSPanel",
@@ -39,19 +38,23 @@ Package {
             "makeKeyAndOrderFront:", "orderOut:", "isKeyWindow", "contentView", "NSColor", "clearColor", "NSScreen", "screens",
             "frame", "visibleFrame", "backingScaleFactor", "NSView", "initWithFrame:", "setFrame:", "addSubview:",
             "setWantsLayer:", "layer", "setContents:", "CATransaction", "begin", "setDisableActions:", "commit", "flush",
-            "NSPasteboard", "generalPasteboard", "changeCount", "types", "dataForType:", "propertyListForType:", "clearContents",
+            "displayLinkWithTarget:selector:", "addToRunLoop:forMode:", "setPaused:", "NSRunLoop", "currentRunLoop",
+            "methodSignatureForSelector:", "NSInvocation", "invocationWithMethodSignature:", "setTarget:", "setSelector:",
+            "setArgument:atIndex:", "retainArguments", "NSVisualEffectView", "setMaterial:", "setState:", "setAppearance:",
+            "NSAppearance", "appearanceNamed:", "setHidden:", "setCornerRadius:", "setMasksToBounds:", "NSPasteboard",
+            "generalPasteboard", "changeCount", "types", "dataForType:", "propertyListForType:", "clearContents",
             "setData:forType:", "setPropertyList:forType:", "NSBitmapImageRep", "imageRepWithData:",
             "representationUsingType:properties:", "NSWorkspace", "sharedWorkspace", "frontmostApplication", "iconForFile:",
             "openURL:", "desktopImageURLForScreen:", "NSRunningApplication", "runningApplicationWithProcessIdentifier:",
             "processIdentifier", "localizedName", "bundleURL", "activationPolicy", "terminate", "NSGraphicsContext",
             "graphicsContextWithCGContext:flipped:", "setCurrentContext:", "drawInRect:", "objc_autoreleasePoolPush",
-            "objc_autoreleasePoolPop", "CFDataCreate", "CFRelease", "CGColorSpaceCreateWithName",
+            "objc_autoreleasePoolPop", "sel_registerName", "CFDataCreate", "CFRelease", "CGColorSpaceCreateWithName",
             "CGDataProviderCreateWithCFData", "CGImageCreate", "CFFileDescriptorCreate", "CFFileDescriptorEnableCallBacks",
             "CFFileDescriptorCreateRunLoopSource", "CFRunLoopGetCurrent", "CFRunLoopAddSource", "RegisterEventHotKey",
             "UnregisterEventHotKey", "GetApplicationEventTarget", "CGPreflightPostEventAccess", "CGRequestPostEventAccess",
             "CGEventCreateKeyboardEvent", "CGEventSetFlags", "CGEventPost", "CGWindowListCopyWindowInfo", "CGBitmapContextCreate",
             "CGBitmapContextGetData", "proc_listallpids", "proc_pidinfo", "proc_pid_rusage", "proc_pidpath", "mach_timebase_info",
-            "getuid", "bloodcast_mac_called"]
+            "getuid", "malloc_zone_pressure_relief", "bloodcast_mac_called"]
         macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "QuartzCore"] }
         windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }

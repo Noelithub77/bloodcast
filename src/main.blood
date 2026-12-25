@@ -258,7 +258,9 @@ priv fn App.show(mut a: App) needs { Host } {
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.look = true
     a.dirty = true
-    a.painter.moves.arriving = !bloodcast.sys.blurs()
+    let glass = a.launcher.material() == "glass" || a.launcher.material() == "acrylic"
+    // On macOS the blur is there at once, so the panel only fades in without it.
+    a.painter.moves.arriving = !bloodcast.sys.blurs() || (std.os.target() is .MacOs && !glass)
     if !readable {
         a.complain("settings.json has a mistake in it, so it was not used")
     }
@@ -340,7 +342,14 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     let open = bloodcast.sys.windows()
     bloodcast.sources.with_windows(mut items, open)
-    for w in bloodcast.sources.window_items(open) { items.push(w.clone()) }
+    for w in bloodcast.sources.window_items(open) {
+        let one = w.clone()
+        if !(std.os.target() is .Linux) {
+            // Outside Linux no icon is known by the name of a program.
+            for i in items { if i.section == bloodcast.sources.APPS && i.class == w.icon.lower() { one.icon = i.icon.clone() } }
+        }
+        items.push(one)
+    }
     bloodcast.sources.with_tray(mut items, a.tray)
     if !s.show_projects {
         for i in 0..items.len() {
@@ -614,6 +623,7 @@ priv fn App.paint(mut a: App) needs { Host } {
     let blurs = bloodcast.sys.blurs()
     if material != "solid" && !blurs { material = "mica" }
     a.painter.wear(a.launcher.theme(), material, blurs, if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
+    a.window.glass(blurs && (material == "glass" || material == "acrylic"), (a.painter.look.text >> 16) & 255 > 128, bloodcast.draw.MARGIN)
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }

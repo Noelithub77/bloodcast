@@ -11,6 +11,12 @@ pub struct Panel {
     /// Where our picture goes.
     priv view: Ref = Ref {}
     priv layer: Ref = Ref {}
+    /// Blurs what is behind the panel, for glass.
+    priv blur: Ref = Ref {}
+    /// What it was last told, or empty since the panel was shown.
+    priv blurred: str = ""
+    /// Calls us when the screen is ready for the next picture, while it is not paused.
+    priv link: Ref = Ref {}
     priv mode: Ref = Ref {}
     priv colors: u64 = 0
     /// What tells us that somebody wants to give us a command.
@@ -34,13 +40,15 @@ pub struct Panel {
     pub news: Vec<bloodcast.wayland.Event> = []
 }
 
-/// Our own event, which only ends the wait.
-priv const WAKE: u64 = 15
+/// Our own events: this kind, and what they are for.
+priv const OURS: u64 = 15
+priv const CALLED: i16 = 1
+priv const FRAME: i16 = 2
 
 /// macOS calls this when there is something to read on the control socket.
 @c_fn("bloodcast_mac_called")
 pub fn on_call(_watched: u64, _kinds: u64, _context: u64) needs { Mac } {
-    if Mac.made_event(Mac.events(), WAKE, Point {}, 0, 0.0, 0, 0, 0, 0, 0) is .Some(e) {
+    if Mac.made_event(Mac.events(), OURS, Point {}, 0, 0.0, 0, 0, CALLED, 0, 0) is .Some(e) {
         Mac.post(Mac.app(Mac.apps()), e, false)
     }
 }
@@ -69,6 +77,15 @@ pub fn Panel.open(control: i32) -> Panel needs { Mac } {
         // As high as menus, on every space, and over programs that fill the screen.
         Mac.level(window, 101)
         Mac.spaces(window, 0x101)
+        let blur = Mac.view(Mac.alloc(Mac.blurs()), Rect { w: 100.0, h: 100.0 })
+        // The plainest material, and active although we are not the program in use.
+        Mac.material(blur, 21)
+        Mac.state(blur, 1)
+        Mac.layered(blur, true)
+        Mac.round(Mac.layer(blur), bloodcast.draw.RADIUS.to_f64())
+        Mac.cut(Mac.layer(blur), true)
+        Mac.conceal(blur, true)
+        Mac.put_in(Mac.content(window), blur)
         let view = Mac.view(Mac.alloc(Mac.views()), Rect { w: 100.0, h: 100.0 })
         Mac.layered(view, true)
         Mac.put_in(Mac.content(window), view)
@@ -76,10 +93,26 @@ pub fn Panel.open(control: i32) -> Panel needs { Mac } {
         let caller = Mac.watch(0, control, false, Mac.called(), 0)
         Mac.attach(Mac.loop_here(), Mac.source(0, caller, 0), mode)
         Mac.rearm(caller, 1)
-        let p = Panel { app, window, layer: Mac.layer(view), view, mode, caller, colors: Mac.color_space(string("kCGColorSpaceSRGB")), copies: Mac.changes_of(Mac.board(Mac.boards())) }
+        let link = Mac.keep(frames(app, window))
+        Mac.pause(link, true)
+        Mac.run(link, Mac.this_loop(Mac.loops()), mode)
+        let p = Panel { app, window, blur, link, layer: Mac.layer(view), view, mode, caller, colors: Mac.color_space(string("kCGColorSpaceSRGB")), copies: Mac.changes_of(Mac.board(Mac.boards())) }
         p.listen_for("Alt Space", 't')
         p
     }
+}
+
+/// A display link that puts an event of ours in the queue. It wants an object to call; a kept message
+/// is one, so we need no class for it.
+priv fn frames(app: Ref, window: Ref) -> Ref needs { Mac } {
+    let post = Mac.message(std.bytes.of_str("postEvent:atStart:\0"))
+    let kept = Mac.invocation(Mac.invocations(), Mac.signature(app, post))
+    Mac.aim(kept, app)
+    Mac.say(kept, post)
+    if Mac.made_event(Mac.events(), OURS, Point {}, 0, 0.0, 0, 0, FRAME, 0, 0) is .Some(e) { Mac.with(kept, [e], 2) }
+    Mac.with(kept, [Ref {}], 3)
+    Mac.keep_all(kept)
+    Mac.link_of(window, kept, Mac.message(std.bytes.of_str("invoke\0")))
 }
 
 /// The number of a key on an American keyboard, or 255.
@@ -147,10 +180,27 @@ pub fn Panel.show(mut p: Panel, wide: i32, high: i32) -> bool needs { Mac } {
         let y = (free.y + (free.h - h) / 2.0).to_i64().to_f64()
         p.at = Rect { x, y, w, h }
         p.scale120 = (Mac.scale(screen) * 120.0).to_u32()
+        p.blurred = ""
         p.visible = true
         p.up = false
         p.active = false
         true
+    }
+}
+
+/// Blur what is behind the panel, or stop that. `margin` is around it for its shadow.
+pub fn Panel.glass(mut p: Panel, on: bool, dark: bool, margin: i32) needs { Mac } {
+    if p.blurred == "$on $dark" {
+        return
+    }
+    p.blurred = "$on $dark"
+    briefly() {
+        Mac.conceal(p.blur, !on)
+        if on {
+            let m = margin.to_f64()
+            Mac.place_view(p.blur, Rect { x: m, y: m, w: p.at.w - 2.0 * m, h: p.at.h - 2.0 * m })
+            Mac.dress(p.blur, Mac.look(Mac.looks(), string(if dark { "NSAppearanceNameVibrantDark" } else { "NSAppearanceNameVibrantLight" })))
+        }
     }
 }
 
@@ -181,6 +231,7 @@ pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs
             Mac.show(p.window, 0)
         }
         Mac.flush(Mac.changes())
+        Mac.pause(p.link, false)
     }
 }
 
@@ -190,6 +241,7 @@ pub fn Panel.hide(mut p: Panel) needs { Mac } {
     }
     p.visible = false
     briefly() {
+        Mac.pause(p.link, true)
         Mac.hide(p.window, 0)
         Mac.contents(p.layer, 0)
         Mac.flush(Mac.changes())
@@ -241,8 +293,14 @@ priv fn Panel.look(mut p: Panel) needs { Mac } {
 
 priv fn Panel.hear(mut p: Panel, e: Ref) needs { Mac } {
     let kind = Mac.kind(e)
-    if kind == WAKE {
-        p.called = true
+    if kind == OURS {
+        if Mac.subtype(e) == CALLED {
+            p.called = true
+        } else {
+            // Paused until there is another picture, so nothing runs while nothing moves.
+            Mac.pause(p.link, true)
+            if p.visible { p.news.push(.Frame) }
+        }
         return
     }
     // A hotkey comes as a message of the system that names it.

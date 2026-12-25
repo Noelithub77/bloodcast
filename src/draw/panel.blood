@@ -1,7 +1,7 @@
 /// Draws the main screen. Sizes are logical units, turned into whole pixels here.
 namespace bloodcast.draw
 
-priv const RADIUS: i32 = 12
+pub const RADIUS: i32 = 12
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {

@@ -49,8 +49,9 @@ pub struct Courier {
 }
 
 /// Give memory we let go of back to the system. libc would keep it, and pictures are large.
-pub fn give_back() needs { Descriptors } {
+pub fn give_back() needs { Descriptors, bloodcast.mac.Mac } {
     if std.os.target() is .Linux { let _ = Descriptors.trim(0) }
+    if std.os.target() is .MacOs { let _ = bloodcast.mac.Mac.relieve(0, 0) }
 }
 
 pub fn Courier.new() -> Courier needs { Descriptors } {
