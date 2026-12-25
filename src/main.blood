@@ -1101,7 +1101,7 @@ priv fn App.keep(mut a: App, form: str, data: Vec<u8>) needs { Host } {
 
 /// The clipboard went empty: its program closed, so we hand out the copy from now on.
 priv fn App.hold_on(mut a: App) needs { Host } {
-    if a.launcher.settings.clipboard.keep_after_close {
+    if a.launcher.settings.clipboard.keep_after_close && a.window.vacant() {
         let id = a.launcher.history.current.clone()
         let _ = a.offer(id)
     }

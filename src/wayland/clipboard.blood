@@ -54,9 +54,6 @@ pub fn Window.clipboard_ready(mut w: Window) {
 
 /// A source, set on the clipboard (0) or as the highlighted text (2).
 priv fn Window.hold_out(mut w: Window, forms: Vec<str>, where: u32, old: u32) -> u32 {
-    if old != 0 {
-        w.socket.request(old, 1, [])
-    }
     let source = w.id()
     w.socket.request(w.clipboard.manager, 0, [.U(source)])
     for form in forms {
@@ -64,6 +61,8 @@ priv fn Window.hold_out(mut w: Window, forms: Vec<str>, where: u32, old: u32) ->
     }
     w.socket.request(source, 0, [.S(OURS)])
     w.socket.request(w.clipboard.device, where, [.U(source)])
+    // Only now, or the clipboard would be empty for a moment.
+    if old != 0 { w.socket.request(old, 1, []) }
     source
 }
 
@@ -120,6 +119,12 @@ pub fn Window.set_marked(mut w: Window, text: str) needs { System } {
         w.clipboard.ours_marked = Held { source: w.hold_out(text_forms(), 2, old), text: text.clone() }
         let _ = w.socket.flush()
     }
+}
+
+/// Whether nothing is on the clipboard, also after what is still on its way.
+pub fn Window.vacant(mut w: Window) -> bool needs { System } {
+    if w.panel_x.on() { return !w.panel_x.copy.ours.on }
+    w.settle() && w.clipboard.copied == 0 && w.clipboard.ours.source == 0
 }
 
 /// Whether the clipboard still has what we put there.
@@ -190,8 +195,9 @@ priv fn Window.request_offer(mut w: Window, offer: u32, form: str) -> Option<i32
 /// Something new is on the clipboard: start fetching it without waiting.
 priv fn Window.begin_keeping(mut w: Window) needs { System } {
     w.stop_keeping()
+    w.refill = 0
     if w.clipboard.copied == 0 {
-        w.events.push(.Emptied)
+        w.refill = std.sys.Clock.now() + REFILL
         return
     }
     for o in w.clipboard.offers.clone() {
