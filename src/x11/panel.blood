@@ -1,0 +1,330 @@
+/// The panel as an X11 window: without a frame, see-through, and in front of the others.
+namespace bloodcast.x11
+
+pub struct Panel {
+    pub wire: Wire
+    pub window: u32 = 0
+    priv gc: u32 = 0
+    pub visible: bool = false
+    /// It had the keyboard since it was shown.
+    priv active: bool = false
+    pub scale120: u32 = 120
+    priv margin: i32 = 0
+    pub atoms: Atoms = Atoms {}
+    pub copy: Copying = Copying {}
+    pub layout: Layout = Layout {}
+    priv compose: bloodcast.wayland.Keys = bloodcast.wayland.Keys.new()
+    /// The requests of the extensions we use; 0 while missing.
+    priv monitors: u8 = 0
+    priv typing: u8 = 0
+    /// Memory shared with the server: its extension and first event, the segment, its file, and how large it is.
+    priv shared: u8 = 0
+    priv shared_first: u8 = 0
+    priv segment: u32 = 0
+    priv memory: i32 = -1
+    priv across: i32 = 0
+    priv down: i32 = 0
+    /// The server still reads the last picture.
+    pub reading: bool = false
+    pub news: Vec<bloodcast.wayland.Event> = []
+}
+
+@derive(Copy)
+pub struct Atoms {
+    pub clipboard: u32 = 0
+    pub targets: u32 = 0
+    pub utf8: u32 = 0
+    pub incr: u32 = 0
+    pub ours: u32 = 0
+    pub secret: u32 = 0
+    pub files: u32 = 0
+    pub png: u32 = 0
+    pub jpeg: u32 = 0
+    pub webp: u32 = 0
+    pub plain: u32 = 0
+    pub active: u32 = 0
+}
+
+priv const PRIMARY: u32 = 1
+priv const ATOM: u32 = 4
+priv const CARDINAL: u32 = 6
+
+/// Stands in where X11 is not used.
+pub fn Panel.none() -> Panel needs { bloodcast.sys.Descriptors } { Panel { wire: Wire.none() } }
+
+pub fn Panel.on(p: Panel) -> bool { p.wire.fd >= 0 }
+
+pub fn Panel.open() -> Option<Panel> needs { Host } {
+    let .Some(wire) = Wire.open() else { return .None }
+    let p = Panel { wire: move wire }
+    p.window = p.wire.id()
+    let colours = p.wire.id()
+    let b: Vec<u8> = []
+    for v in [colours, p.wire.root, p.wire.visual] { put32(mut b, v) }
+    p.wire.send(78, 0, b)
+    b = []
+    for v in [p.window, p.wire.root, 0, 0x10001, 0x10000, p.wire.visual] { put32(mut b, v) }
+    // No ground, no border; keys, buttons, moves, leaving, focus and changed properties; our colours.
+    for v in [0x280au32, 0, 0, 0x600065, colours] { put32(mut b, v) }
+    // 0x280a names ground, border, events and colours in this order.
+    p.wire.send(1, 32, b)
+    p.gc = p.wire.id()
+    b = []
+    for v in [p.gc, p.window, 0] { put32(mut b, v) }
+    p.wire.send(55, 0, b)
+
+    p.atoms = Atoms {
+        clipboard: p.wire.atom("CLIPBOARD"), targets: p.wire.atom("TARGETS"), utf8: p.wire.atom("UTF8_STRING"), incr: p.wire.atom("INCR")
+        ours: p.wire.atom("BLOODCAST"), secret: p.wire.atom("x-kde-passwordManagerHint"), files: p.wire.atom("text/uri-list")
+        png: p.wire.atom("image/png"), jpeg: p.wire.atom("image/jpeg"), webp: p.wire.atom("image/webp"), plain: p.wire.atom("text/plain;charset=utf-8")
+        active: p.wire.atom("_NET_ACTIVE_WINDOW")
+    }
+    let name = std.bytes.of_str("bloodcast\0Bloodcast\0")
+    p.wire.set(p.window, 67, 31, 8, name)
+    p.wire.set(p.window, p.wire.atom("_NET_WM_NAME"), p.atoms.utf8, 8, std.bytes.of_str("Bloodcast"))
+    // No frame, no place in lists of windows, above the rest.
+    let look = p.wire.atom("_MOTIF_WM_HINTS")
+    p.wire.set_words(p.window, look, look, [2, 0, 0, 0, 0])
+    let states = [p.wire.atom("_NET_WM_STATE_ABOVE"), p.wire.atom("_NET_WM_STATE_SKIP_TASKBAR"), p.wire.atom("_NET_WM_STATE_SKIP_PAGER")]
+    p.wire.set_words(p.window, p.wire.atom("_NET_WM_STATE"), ATOM, states)
+    p.wire.set_words(p.window, p.wire.atom("_NET_WM_WINDOW_TYPE"), ATOM, [p.wire.atom("_NET_WM_WINDOW_TYPE_UTILITY")])
+
+    let (fixes, first) = p.wire.extension("XFIXES")
+    if fixes != 0 {
+        let _ = p.wire.ask(fixes, 0, [5, 0, 0, 0, 0, 0, 0, 0])
+        for selection in [p.atoms.clipboard, PRIMARY] {
+            b = []
+            for v in [p.window, selection, 1] { put32(mut b, v) }
+            p.wire.send(fixes, 2, b)
+        }
+        p.copy.first = first
+    }
+    p.monitors = p.wire.extension("RANDR").0
+    p.typing = p.wire.extension("XTEST").0
+    let (shared, first_shared) = p.wire.extension("MIT-SHM")
+    p.shared = shared
+    p.shared_first = first_shared
+    p.layout = Layout.read(mut p.wire)
+    if !p.wire.flush() { .None } else { .Some(move p) }
+}
+
+/// Where the screen with the pointer is: left, top, width, height.
+priv fn Panel.screen(mut p: Panel) -> (i32, i32, i32, i32) needs { bloodcast.sys.Descriptors } {
+    let root: Vec<u8> = []
+    put32(mut root, p.wire.root)
+    let at = p.wire.ask(38, 0, root)
+    let (x, y) = (i16_at(at, 16), i16_at(at, 18))
+    let size = p.wire.ask(14, 0, root)
+    let best: (i32, i32, i32, i32) = (0, 0, u16_at(size, 16).to_i32(), u16_at(size, 18).to_i32())
+    if p.monitors != 0 {
+        put32(mut root, 1)
+        let r = p.wire.ask(p.monitors, 42, root)
+        let from: u64 = 32
+        for _ in 0..(if r.len() > 16 { u32_at(r, 12) } else { 0 }) {
+            let (mx, my, mw, mh) = (i16_at(r, from + 8), i16_at(r, from + 10), u16_at(r, from + 12).to_i32(), u16_at(r, from + 14).to_i32())
+            if x >= mx && y >= my && x < mx + mw && y < my + mh { best = (mx, my, mw, mh) }
+            from += 24 + u16_at(r, from + 6).to_u64() * 4
+        }
+    }
+    best
+}
+
+/// `wide` and `high` are logical units, `margin` of them on each side belong to the shadow.
+pub fn Panel.show(mut p: Panel, wide: i32, high: i32, margin: i32) -> bool needs { bloodcast.sys.Descriptors } {
+    // 23 is the property with everybody's settings, 31 says it is text.
+    let (_, words) = p.wire.get(p.wire.root, 23, false)
+    p.scale120 = 120
+    for line in std.text.from_utf8_lossy(words).split("\n") {
+        if line.starts_with("Xft.dpi:") {
+            let dpi = std.num.parse_u64(line[8..line.len()].trim().clone()) ?? 96
+            if dpi >= 72 && dpi <= 480 { p.scale120 = (dpi * 120 / 96).to_u32() }
+        }
+    }
+    let scale = p.scale120.to_f32() / 120.0
+    let (w, h, m) = ((wide.to_f32() * scale + 0.5).to_i32(), (high.to_f32() * scale + 0.5).to_i32(), (margin.to_f32() * scale + 0.5).to_i32())
+    let (sx, sy, sw, sh) = p.screen()
+    let (x, y) = (sx + (sw - w) / 2, sy + (sh - h) / 2)
+    p.margin = margin
+    // The shadow is ours to draw, so the desktop must not count it as the window.
+    p.wire.set_words(p.window, p.wire.atom("_GTK_FRAME_EXTENTS"), CARDINAL, [m.to_u32(), m.to_u32(), m.to_u32(), m.to_u32()])
+    // We chose place and size, and it cannot be resized.
+    let hints: Vec<u32> = [0x33, x.to_u32(), y.to_u32(), w.to_u32(), h.to_u32(), w.to_u32(), h.to_u32(), w.to_u32(), h.to_u32(), 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    p.wire.set_words(p.window, 40, 41, hints)
+    let b: Vec<u8> = []
+    for v in [p.window, 15, x.to_u32(), y.to_u32(), w.to_u32(), h.to_u32()] { put32(mut b, v) }
+    p.wire.send(12, 0, b)
+    p.visible = true
+    p.active = false
+    true
+}
+
+priv fn Panel.window_only(p: Panel) -> Vec<u8> {
+    let b: Vec<u8> = []
+    put32(mut b, p.window)
+    b
+}
+
+/// Get memory for pictures of this size. `false` when the server cannot share any.
+priv fn Panel.share(mut p: Panel, wide: i32, high: i32) -> bool needs { bloodcast.wayland.System } {
+    if p.shared == 0 {
+        return false
+    }
+    if p.across == wide && p.down == high {
+        return true
+    }
+    p.unshare()
+    let .Some(fd) = bloodcast.wayland.memory_file((wide * high * 4).to_u64()) else { return false }
+    p.segment = p.wire.id()
+    let b: Vec<u8> = []
+    for v in [p.segment, 1] { put32(mut b, v) }
+    p.wire.file(fd)
+    p.wire.send(p.shared, 6, b)
+    p.memory = fd
+    p.across = wide
+    p.down = high
+    p.wire.flush()
+}
+
+pub fn Panel.unshare(mut p: Panel) needs { bloodcast.wayland.System } {
+    if p.memory >= 0 {
+        let b: Vec<u8> = []
+        put32(mut b, p.segment)
+        p.wire.send(p.shared, 2, b)
+        bloodcast.sys.close(p.memory)
+        p.memory = -1
+        p.across = 0
+        p.down = 0
+        p.reading = false
+    }
+}
+
+/// The window appears with its first picture. Only rows `from..to` are new.
+pub fn Panel.present(mut p: Panel, data: Vec<u8>, wide: i32, high: i32, from: i32, to: i32, first: bool) needs { bloodcast.wayland.System } {
+    if first {
+        let window = p.window_only()
+        p.wire.send(8, 0, window)
+        // As if a pager asked: the person did press a key for this, but not in one of our windows.
+        let m: Vec<u8> = [33, 32, 0, 0]
+        for v in [p.window, p.atoms.active, 2, 0, 0, 0, 0] { put32(mut m, v) }
+        p.tell(p.wire.root, 0x180000, m)
+    }
+    let b: Vec<u8> = []
+    if p.share(wide, high) {
+        let file = std.os.from_raw(p.memory)
+        let bytes = std.bytes.Bytes.from_vec(data.clone())
+        let start = (from * wide * 4).to_u64()
+        let done: u64 = 0
+        while done < bytes.len() {
+            let n = std.sys.Fs.write_at(file, start + done, bytes.view_range(done, bytes.len())) ?? 0
+            if n == 0 { break }
+            done += n
+        }
+        let _ = std.os.into_raw(move file)
+        let rows = (to - from).to_u32() << 16
+        // The whole size, the first row, the part to take, and where it goes; then depth 32, the usual
+        // order of pixels, and a word back once it is read.
+        for v in [p.window, p.gc, wide.to_u32() | (high.to_u32() << 16), from.to_u32() << 16, wide.to_u32() | rows, from.to_u32() << 16, 0x10220, p.segment, 0] { put32(mut b, v) }
+        p.wire.send(p.shared, 3, b)
+        p.reading = true
+        let _ = p.wire.flush()
+        return
+    }
+    for v in [p.window, p.gc, wide.to_u32() | ((to - from).to_u32() << 16), from.to_u32() << 16, 32 << 8] { put32(mut b, v) }
+    b.push_bytes(data)
+    p.wire.send(72, 2, b)
+    let _ = p.wire.flush()
+}
+
+/// Send an event to a window.
+pub fn Panel.tell(mut p: Panel, window: u32, who: u32, event: Vec<u8>) {
+    let b: Vec<u8> = []
+    put32(mut b, window)
+    put32(mut b, who)
+    b.push_bytes(event)
+    p.wire.send(25, 0, b)
+}
+
+pub fn Panel.hide(mut p: Panel) needs { bloodcast.sys.Descriptors } {
+    if p.visible {
+        let window = p.window_only()
+        p.wire.send(10, 0, window)
+        p.visible = false
+        p.active = false
+        p.compose.reset()
+        let _ = p.wire.flush()
+    }
+}
+
+/// Wait until the server did everything asked so far.
+pub fn Panel.settle(mut p: Panel) -> bool needs { bloodcast.sys.Descriptors } { !p.wire.ask(43, 0, []).is_empty() }
+
+/// Act on everything that is here already.
+pub fn Panel.listen(mut p: Panel) needs { Host } {
+    while p.wire.event() is .Some(m) {
+        p.hear(m)
+    }
+    let _ = p.wire.flush()
+}
+
+pub fn Panel.hear(mut p: Panel, m: Vec<u8>) needs { Host } {
+    if p.hear_copy(m) {
+        return
+    }
+    if p.shared != 0 && m[0] & 127 == p.shared_first {
+        p.reading = false
+        return
+    }
+    let scale = p.scale120.to_f32() / 120.0
+    let (x, y) = (i16_at(m, 24).to_f32() / scale, i16_at(m, 26).to_f32() / scale)
+    match m[0] & 127 {
+        2 if p.visible => {
+            let state = u16_at(m, 28)
+            let mods: u32 = 0
+            if state & 4 != 0 { mods |= bloodcast.wayland.CTRL }
+            if state & 8 != 0 { mods |= bloodcast.wayland.ALT }
+            if state & 1 != 0 { mods |= bloodcast.wayland.SHIFT }
+            if state & 64 != 0 { mods |= bloodcast.wayland.SUPER }
+            if p.compose.mean(p.layout.meaning(m[1], state), mods) is .Some(e) { p.news.push(e) }
+        }
+        4 if p.visible => {
+            let edge = p.margin.to_f32()
+            let inside = x >= edge && y >= edge && x < (bloodcast.draw.WIDTH + p.margin).to_f32() && y < (bloodcast.draw.HEIGHT + p.margin).to_f32()
+            match m[1] {
+                1 => p.news.push(if inside { .Click { x, y } } else { .Dismiss })
+                4 => p.news.push(.Scroll(-15.0))
+                5 => p.news.push(.Scroll(15.0))
+                _ => {}
+            }
+        }
+        6 if p.visible => p.news.push(.Move { x, y })
+        9 => p.active = true
+        // 1 and 2: somebody only grabbed the keyboard for a moment.
+        10 if p.visible && p.active && m[8] != 1 && m[8] != 2 => p.news.push(.Dismiss)
+        34 => p.layout = Layout.read(mut p.wire)
+        _ => {}
+    }
+}
+
+/// Press Shift+Insert, or Ctrl+V for a picture, then go `back` letters. `false` where nobody lets us.
+pub fn Panel.press_paste(mut p: Panel, picture: bool, back: u64) -> bool needs { bloodcast.sys.Descriptors } {
+    if p.typing == 0 {
+        return false
+    }
+    let (held, key) = if picture { (p.layout.key_of(0xffe3), p.layout.key_of('v')) } else { (p.layout.key_of(0xffe1), p.layout.key_of(0xff63)) }
+    p.tap(held, true)
+    p.tap(key, true)
+    p.tap(key, false)
+    p.tap(held, false)
+    let left = p.layout.key_of(0xff51)
+    for _ in 0..back {
+        p.tap(left, true)
+        p.tap(left, false)
+    }
+    p.wire.flush()
+}
+
+priv fn Panel.tap(mut p: Panel, key: u8, down: bool) {
+    let b: Vec<u8> = [if down { 2 } else { 3 }, key, 0, 0]
+    for _ in 0..7 { put32(mut b, 0) }
+    let _ = p.wire.send(p.typing, 2, b)
+}

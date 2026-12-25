@@ -8,7 +8,7 @@ pub struct FontFiles {
 }
 
 /// What we would like to use, best first. The first one is the design's own.
-priv const WANTED: str = "InterVariable.ttf segoeui.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
+priv const WANTED: str = "InterVariable.ttf segoeui.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf UbuntuSans[wdth,wght].ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
 
 priv fn FontFiles.look(mut f: FontFiles, dir: str, depth: u64) needs { std.sys.Fs } {
     if depth > 5 {

@@ -323,6 +323,17 @@ priv fn own_letter(code: u32) -> u32 {
     }
 }
 
+/// A symbol by its number, with the letter it types.
+pub fn Symbols.of_code(s: Symbols, code: u32) -> Symbol {
+    let letter = own_letter(code)
+    if letter == 0 && code != 0 {
+        for known in s.named.values() {
+            if known.code == code { return known }
+        }
+    }
+    Symbol { code, letter }
+}
+
 pub fn Symbols.find(s: Symbols, name: str) -> Symbol {
     if name.len() == 1 {
         let code = name.byte(0).to_u32()

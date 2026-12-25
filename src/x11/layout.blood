@@ -1,0 +1,56 @@
+/// What the keys mean, from the table the X server keeps.
+namespace bloodcast.x11
+
+pub struct Layout {
+    priv first: u8 = 0
+    /// How many symbols each key has.
+    priv each: u64 = 0
+    priv symbols: Vec<u32> = []
+    priv names: bloodcast.wayland.Symbols = bloodcast.wayland.Symbols.new()
+}
+
+pub fn Layout.read(mut w: Wire) -> Layout needs { bloodcast.sys.Descriptors } {
+    let r = w.ask(101, 0, [w.first_key, w.last_key - w.first_key + 1, 0, 0])
+    if r.len() < 32 {
+        return Layout {}
+    }
+    let l = Layout { first: w.first_key, each: r[1].to_u64() }
+    for i in 0..(r.len() - 32) / 4 { l.symbols.push(u32_at(r, 32 + i * 4)) }
+    l
+}
+
+priv fn Layout.at(l: Layout, key: u8, column: u64) -> u32 {
+    if key < l.first || column >= l.each {
+        return 0
+    }
+    let i = (key - l.first).to_u64() * l.each + column
+    if i < l.symbols.len() { l.symbols[i] } else { 0 }
+}
+
+/// What a key means with `state` held, in the server's bits: 1 Shift, 2 Caps Lock, 16 Num Lock,
+/// 128 AltGr, and the number of the layout from 8192 on.
+pub fn Layout.meaning(l: Layout, key: u8, state: u32) -> bloodcast.wayland.Symbol {
+    let second = (state >> 13) & 3 == 1 && l.at(key, 2) != 0
+    let third = state & 128 != 0
+    // Two layouts share the first four columns, their AltGr symbols follow.
+    let base: u64 = (if third { 4 } else { 0 }) + (if second { 2 } else { 0 })
+    if l.at(key, base) == 0 { base = if second { 2 } else { 0 } }
+    let (low, high) = (l.at(key, base), l.at(key, base + 1))
+    let letter = l.names.of_code(low).letter
+    let shift = state & 1 != 0
+    if letter != 0 && std.text.from_scalar(letter).lower() != std.text.from_scalar(letter).upper() {
+        if state & 2 != 0 { shift = !shift }
+    }
+    if high >= 0xff80 && high <= 0xffbd && state & 16 != 0 { shift = !shift }
+    l.names.of_code(if shift && high != 0 { high } else { low })
+}
+
+/// The key with a symbol on it, or 0.
+pub fn Layout.key_of(l: Layout, symbol: u32) -> u8 {
+    for i in 0..l.symbols.len() {
+        if l.symbols[i] == symbol && l.each > 0 {
+            return l.first + (i / l.each).to_u8()
+        }
+    }
+    0
+}

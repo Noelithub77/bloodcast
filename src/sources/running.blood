@@ -55,8 +55,8 @@ pub fn port_items(programs: Vec<Program>, ports: Vec<(u64, u64)>) -> Vec<Item> {
             item.words = "$port :$port $what $at ${p.name}"
             item.program = p.key.clone()
             // Known applications and services keep ports open all the time.
-            item.quiet = port < 1024 || port >= RANDOM_PORTS || p.title != p.name || !p.service.is_empty()
-        } else if !SYSTEM_PORTS.contains(" $port ") {
+            item.quiet = port < 1024 || port >= RANDOM_PORTS || p.title != p.name || !p.service.is_empty() || (std.os.target() is .Windows && !interprets(p.name))
+        } else if !(std.os.target() is .Windows) && !SYSTEM_PORTS.contains(" $port ") {
             // Docker's, for one, belong to the system.
             item.subtitle = "Another User"
         } else {

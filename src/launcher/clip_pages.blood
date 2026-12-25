@@ -159,6 +159,10 @@ pub fn Launcher.chosen(mut l: Launcher, action: str) -> Act {
         }
     }
     l.search()
+    if l.page is .Programs && l.settings.processes_tab != l.choice {
+        l.settings.processes_tab = l.choice
+        return .SaveSettings
+    }
     .Redraw
 }
 

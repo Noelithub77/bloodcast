@@ -58,7 +58,7 @@ priv fn commands() -> Vec<Item> {
     let list: Vec<Item> = [
         Item { id: "clipboard", title: "Clipboard History", subtitle: "Clipboard", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:paste" },
         Item { id: "projects", title: "Search Recent Projects", subtitle: "VS Code", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:folder" },
-        Item { id: "processes", title: "Processes", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:pulse", words: "kill task manager port cpu memory" },
+        Item { id: "processes", title: "Killer", subtitle: "Processes", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:pulse", words: "kill process processes task manager port cpu memory" },
         Item { id: "ports", title: "Open Ports", subtitle: "Developer", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plug", words: "dev server localhost listening kill port" },
         Item { id: "tray", title: "Tray Menus", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu" },
         Item { id: "emoji", title: "Search Emoji and Symbols", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:smile", words: "smiley arrows signs picker" },

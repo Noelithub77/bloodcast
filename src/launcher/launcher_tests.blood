@@ -127,3 +127,12 @@ test "the selection stays on its item when favourites reorder the list" {
     assert l.view.rows[0].heading == "Favorites"
     assert l.view.rows.len() == 3
 }
+
+test "the page of processes opens on the tab it was left on" {
+    let l = with(["A"])
+    l.show_programs()
+    assert l.key(0xff09, 0, "") == .SaveSettings
+    l.clear()
+    l.show_programs()
+    assert l.view.tab == 1
+}

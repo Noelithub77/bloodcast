@@ -149,6 +149,13 @@ pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs
         // -1 keeps it above everything; 3 leaves its size and place alone.
         let _ = Win.place(p.window, -1, 0, 0, 0, 0, 3)
         let _ = Win.to_front(p.window)
+        if Win.front() != p.window {
+            // Windows only lets the program that had the last key press come to the front. When a
+            // script or another launcher called us, that was somebody else, so press a key: one
+            // that means nothing.
+            let _ = Win.send(2, [Input { key: 0xe8 }, Input { key: 0xe8, flags: 2 }], 40)
+            let _ = Win.to_front(p.window)
+        }
         p.active = Win.front() == p.window
     }
 }

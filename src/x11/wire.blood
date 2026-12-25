@@ -1,0 +1,266 @@
+/// The X11 protocol over its socket: requests out, answers and events in. Desktops without the
+/// Wayland protocols we need, GNOME above all, still talk this one.
+namespace bloodcast.x11
+
+pub bundle Host = { bloodcast.sys.Descriptors, std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Clock }
+
+pub struct Wire {
+    pub fd: i32 = -1
+    priv courier: bloodcast.sys.Courier
+    priv out: Vec<u8> = []
+    /// Open files that go with the next bytes.
+    priv files: Vec<i32> = []
+    priv got: Vec<u8> = []
+    /// Events that came while we waited for an answer.
+    priv kept: Vec<Vec<u8>> = []
+    priv asked: u32 = 0
+    /// The first number for things we make, and how many we made.
+    priv base: u32 = 0
+    priv made: u32 = 0
+    pub root: u32 = 0
+    /// What a window with see-through pixels is made with.
+    pub visual: u32 = 0
+    pub first_key: u8 = 8
+    pub last_key: u8 = 255
+}
+
+pub fn u16_at(b: [u8], at: u64) -> u32 { if at + 2 > b.len() { 0 } else { b[at].to_u32() | (b[at + 1].to_u32() << 8) } }
+pub fn u32_at(b: [u8], at: u64) -> u32 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+pub fn i16_at(b: [u8], at: u64) -> i32 {
+    let v = u16_at(b, at).to_i32()
+    if v > 0x7fff { v - 0x10000 } else { v }
+}
+
+pub fn put16(mut b: Vec<u8>, v: u32) {
+    b.push((v & 255).to_u8())
+    b.push(((v >> 8) & 255).to_u8())
+}
+pub fn put32(mut b: Vec<u8>, v: u32) {
+    put16(mut b, v & 0xffff)
+    put16(mut b, v >> 16)
+}
+/// Bytes, then zeros up to the next multiple of four.
+pub fn put_all(mut b: Vec<u8>, data: [u8]) {
+    b.push_bytes(data)
+    while b.len() % 4 != 0 { b.push(0) }
+}
+
+/// The secret that lets us in, from the file the desktop wrote for `display`; empty when it asks for none.
+priv fn cookie(display: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env } {
+    let path = std.sys.Env.var("XAUTHORITY") ?? "${bloodcast.sys.home()}/.Xauthority"
+    let b: Vec<u8> = std.sys.Fs.read(path) ?? []
+    let at: u64 = 0
+    let found: Vec<u8> = []
+    // Each entry is a kind and four texts: address, display, name of the method, secret.
+    while at + 2 < b.len() {
+        at += 2
+        let parts: Vec<Vec<u8>> = []
+        for _ in 0..4 {
+            if at + 2 > b.len() { return found }
+            let n = (b[at].to_u64() << 8) | b[at + 1].to_u64()
+            at += 2
+            if at + n > b.len() { return found }
+            parts.push(b.slice(at, at + n))
+            at += n
+        }
+        let number = std.text.from_utf8_lossy(parts[1])
+        if std.text.from_utf8_lossy(parts[2]) == "MIT-MAGIC-COOKIE-1" && (number == display || number.is_empty()) {
+            found = parts[3].clone()
+        }
+    }
+    found
+}
+
+pub fn Wire.none() -> Wire needs { bloodcast.sys.Descriptors } { Wire { courier: bloodcast.sys.Courier.new() } }
+
+/// `.None` when no X server lets us in.
+pub fn Wire.open() -> Option<Wire> needs { Host } {
+    let name = std.sys.Env.var("DISPLAY") ?? ""
+    if !name.starts_with(":") {
+        return .None
+    }
+    let parts: Vec<str> = name[1..name.len()].clone().split(".")
+    let display = parts[0].clone()
+    let .Some(fd) = bloodcast.sys.connect("/tmp/.X11-unix/X$display") else { return .None }
+    let w = Wire { fd, courier: bloodcast.sys.Courier.new() }
+    let secret = cookie(display)
+    let method = if secret.is_empty() { "" } else { "MIT-MAGIC-COOKIE-1" }
+    w.out = [0x6c, 0]
+    put16(mut w.out, 11)
+    put16(mut w.out, 0)
+    put16(mut w.out, method.len().to_u32())
+    put16(mut w.out, secret.len().to_u32())
+    put16(mut w.out, 0)
+    put_all(mut w.out, std.bytes.of_str(method))
+    put_all(mut w.out, secret)
+    let _ = w.flush()
+    while w.got.len() < 8 || w.got.len() < 8 + u16_at(w.got, 6).to_u64() * 4 {
+        if !w.receive() { return .None }
+    }
+    let all = 8 + u16_at(w.got, 6).to_u64() * 4
+    let b = w.got.slice(0, all)
+    w.got = w.got.slice(all, w.got.len())
+    if b[0] != 1 {
+        return .None
+    }
+    w.base = u32_at(b, 12)
+    w.first_key = b[34]
+    w.last_key = b[35]
+    let screen = 40 + (u16_at(b, 24).to_u64() + 3) / 4 * 4 + b[29].to_u64() * 8
+    w.root = u32_at(b, screen)
+    let at = screen + 40
+    for _ in 0..b[screen + 39] {
+        let n = u16_at(b, at + 2).to_u64()
+        for i in 0..n {
+            // 4: true colour, of which the 32 bit kind can be seen through.
+            let v = at + 8 + i * 24
+            if b[at] == 32 && b[v + 4] == 4 && u32_at(b, v + 8) == 0xff0000 && w.visual == 0 { w.visual = u32_at(b, v) }
+        }
+        at += 8 + n * 24
+    }
+    // Requests longer than 256 kB, such as our pictures, have to be allowed first.
+    let (big, _) = w.extension("BIG-REQUESTS")
+    if big == 0 || w.visual == 0 {
+        return .None
+    }
+    let _ = w.ask(big, 0, [])
+    .Some(move w)
+}
+
+pub fn Wire.id(mut w: Wire) -> u32 {
+    w.made += 1
+    w.base + w.made
+}
+
+/// Gather a request; `small` is the byte beside its code. The body's length is a multiple of four.
+pub fn Wire.send(mut w: Wire, code: u8, small: u8, body: Vec<u8>) {
+    w.asked = (w.asked + 1) & 0xffff
+    let words = (body.len() / 4 + 1).to_u32()
+    w.out.push(code)
+    w.out.push(small)
+    if words < 0x10000 {
+        put16(mut w.out, words)
+    } else {
+        put16(mut w.out, 0)
+        put32(mut w.out, words + 1)
+    }
+    w.out.push_bytes(body)
+}
+
+/// Hand over an open file with what is sent next.
+pub fn Wire.file(mut w: Wire, fd: i32) { w.files.push(fd) }
+
+pub fn Wire.flush(mut w: Wire) -> bool needs { bloodcast.sys.Descriptors } {
+    while !w.out.is_empty() {
+        // The server takes large requests bit by bit.
+        let some = if w.out.len() > 1 << 20 { w.out.slice(0, 1 << 20) } else { w.out.clone() }
+        let sent = w.courier.send(w.fd, some, w.files)
+        if sent == 0 {
+            return false
+        }
+        w.files = []
+        w.out = w.out.slice(sent, w.out.len())
+    }
+    true
+}
+
+pub fn Wire.receive(mut w: Wire) -> bool needs { bloodcast.sys.Descriptors } {
+    let files: Vec<i32> = []
+    w.courier.receive(w.fd, mut w.got, mut files)
+}
+
+/// The next whole message off what came in.
+priv fn Wire.take(mut w: Wire) -> Option<Vec<u8>> {
+    if w.got.len() < 32 {
+        return .None
+    }
+    let long = w.got[0] == 1 || w.got[0] & 127 == 35
+    let size = 32 + (if long { u32_at(w.got, 4).to_u64() * 4 } else { 0 })
+    if w.got.len() < size {
+        return .None
+    }
+    let m = w.got.slice(0, size)
+    w.got = w.got.slice(size, w.got.len())
+    .Some(m)
+}
+
+/// Send a request and wait for its answer; empty when it was refused.
+pub fn Wire.ask(mut w: Wire, code: u8, small: u8, body: Vec<u8>) -> Vec<u8> needs { bloodcast.sys.Descriptors } {
+    w.send(code, small, body)
+    let mine = w.asked
+    if !w.flush() {
+        return []
+    }
+    loop {
+        while w.take() is .Some(m) {
+            if m[0] <= 1 {
+                if u16_at(m, 2) == mine {
+                    return if m[0] == 1 { m } else { [] }
+                }
+            } else {
+                w.kept.push(m)
+            }
+        }
+        if !w.receive() {
+            return []
+        }
+    }
+}
+
+/// The next event, if one is here already.
+pub fn Wire.event(mut w: Wire) -> Option<Vec<u8>> {
+    if !w.kept.is_empty() {
+        return .Some(w.kept.remove(0) ?? [])
+    }
+    while w.take() is .Some(m) {
+        if m[0] > 1 {
+            return .Some(m)
+        }
+    }
+    .None
+}
+
+/// Its code for requests and its first event; 0 when the server lacks it.
+pub fn Wire.extension(mut w: Wire, name: str) -> (u8, u8) needs { bloodcast.sys.Descriptors } {
+    let b: Vec<u8> = []
+    put16(mut b, name.len().to_u32())
+    put16(mut b, 0)
+    put_all(mut b, std.bytes.of_str(name))
+    let r = w.ask(98, 0, b)
+    if r.len() < 12 || r[8] == 0 { (0, 0) } else { (r[9], r[10]) }
+}
+
+pub fn Wire.atom(mut w: Wire, name: str) -> u32 needs { bloodcast.sys.Descriptors } {
+    let b: Vec<u8> = []
+    put16(mut b, name.len().to_u32())
+    put16(mut b, 0)
+    put_all(mut b, std.bytes.of_str(name))
+    u32_at(w.ask(16, 0, b), 8)
+}
+
+/// Write a property of a window. `format` is the size of one value in bits.
+pub fn Wire.set(mut w: Wire, window: u32, property: u32, kind: u32, format: u8, data: [u8]) {
+    let b: Vec<u8> = []
+    for v in [window, property, kind, format.to_u32(), (data.len() * 8 / format.to_u64()).to_u32()] { put32(mut b, v) }
+    put_all(mut b, data)
+    w.send(18, 0, b)
+}
+
+/// The same for numbers.
+pub fn Wire.set_words(mut w: Wire, window: u32, property: u32, kind: u32, words: [u32]) {
+    let b: Vec<u8> = []
+    for v in words { put32(mut b, v) }
+    w.set(window, property, kind, 32, b)
+}
+
+/// What a property holds and of which kind it is.
+pub fn Wire.get(mut w: Wire, window: u32, property: u32, remove: bool) -> (u32, Vec<u8>) needs { bloodcast.sys.Descriptors } {
+    let b: Vec<u8> = []
+    for v in [window, property, 0, 0, 0x1000000] { put32(mut b, v) }
+    let r = w.ask(20, if remove { 1 } else { 0 }, b)
+    if r.len() < 32 {
+        return (0, [])
+    }
+    let n = u32_at(r, 16).to_u64() * r[1].to_u64() / 8
+    (u32_at(r, 8), if 32 + n <= r.len() { r.slice(32, 32 + n) } else { [] })
+}

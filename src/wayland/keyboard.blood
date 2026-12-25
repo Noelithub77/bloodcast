@@ -13,6 +13,8 @@ pub struct Keys {
     priv group: u32 = 0
 }
 
+pub fn Keys.new() -> Keys { Keys {} }
+
 pub fn Keys.load(mut k: Keys, layout: Vec<u8>) {
     k.map = Keymap.read(layout, Symbols.new())
 }
@@ -44,6 +46,14 @@ pub fn Keys.press(mut k: Keys, key: u32) -> Option<Event> needs { std.sys.Fs, st
     if k.mods & k.map.alt != 0 { mods |= ALT }
     if k.mods & SHIFT_BIT != 0 { mods |= SHIFT }
     if k.mods & k.map.logo != 0 { mods |= SUPER }
+    k.mean(s, mods)
+}
+
+/// The same for a symbol that is known already.
+pub fn Keys.mean(mut k: Keys, s: Symbol, mods: u32) -> Option<Event> needs { std.sys.Fs, std.sys.Env } {
+    if s.code == 0 {
+        return .None
+    }
     match k.compose.press(s) {
         .Wait => .None
         .Text(typed) => .Some(.Key { sym: 0, mods, typed })

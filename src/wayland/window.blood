@@ -64,6 +64,10 @@ pub struct Window {
     pub clipboard: Clipboard = Clipboard {}
     /// Does all the work on Windows, where the rest of this stays unused.
     priv panel_win: bloodcast.win32.Panel = bloodcast.win32.Panel {}
+    /// The same for desktops that only talk X11.
+    pub panel_x: bloodcast.x11.Panel
+    /// When to send `.Frame` there, in nanoseconds; 0 for never.
+    priv frame: u64 = 0
     /// When to send `.Alarm`, in nanoseconds; 0 for never.
     priv alarm: u64 = 0
     priv tick: u64 = 0
@@ -127,11 +131,28 @@ pub fn Window.id(mut w: Window) -> u32 {
 
 /// `Err` says what is missing.
 pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
+    let first = open_here(control)
+    if first is .Err(_) && std.os.target() is .Linux {
+        if bloodcast.x11.Panel.open() is .Some(p) {
+            let made: Option<std.sys.Poller> = try {
+                let q = std.sys.Poll.open()?
+                std.sys.Poll.register(mut q, p.wire.fd, COMPOSITOR, std.sys.Interest.of(.Readable))?
+                std.sys.Poll.register(mut q, control, CONTROL, std.sys.Interest.of(.Readable))?
+                .Some(move q)
+            } catch { _ => .None }
+            let .Some(poller) = move made else { return .Err("the kernel refused to watch for events") }
+            return .Ok(Window { socket: Socket.none(), control, poller: move poller, panel_x: move p })
+        }
+    }
+    move first
+}
+
+priv fn open_here(control: i32) -> Result<Window, str> needs { System } {
     if std.os.target() is .Windows {
         let queue: Option<std.sys.Poller> = try { .Some(std.sys.Poll.open()?) } catch { _ => .None }
         let .Some(poller) = move queue else { return .Err("Windows refused to watch for events") }
         return match bloodcast.win32.Panel.open() {
-            .Ok(p) => .Ok(Window { socket: Socket.none(), control, poller: move poller, panel_win: p })
+            .Ok(p) => .Ok(Window { socket: Socket.none(), control, poller: move poller, panel_win: p, panel_x: bloodcast.x11.Panel.none() })
             .Err(why) => .Err(why)
         }
     }
@@ -147,7 +168,7 @@ pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
         .Some(move p)
     } catch { _ => .None }
     let .Some(poller) = move made else { return .Err("the kernel refused to watch for events") }
-    let w = Window { socket: move socket, control, poller: move poller }
+    let w = Window { socket: move socket, control, poller: move poller, panel_x: bloodcast.x11.Panel.none() }
     w.socket.request(1, 1, [.U(REGISTRY)])
     // The first answer lists the globals; the second brings the keyboard and pointer.
     if !w.settle() || !w.settle() {
@@ -164,6 +185,9 @@ pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
 pub fn Window.settle(mut w: Window) -> bool needs { System } {
     if std.os.target() is .Windows {
         return true
+    }
+    if w.panel_x.on() {
+        return w.panel_x.settle()
     }
     let id = w.id()
     w.sync = id
@@ -458,6 +482,12 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         w.scale120 = w.panel_win.scale120
         return shown
     }
+    if w.panel_x.on() {
+        w.last = []
+        let shown = w.panel_x.show(wide, high, margin)
+        w.scale120 = w.panel_x.scale120
+        return shown
+    }
     w.outside = w.layer("bloodcast-outside")
     w.socket.request(w.outside.role, 1, [.U(15)])
     w.socket.request(w.outside.surface, 6, [])
@@ -493,6 +523,14 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
 pub fn Window.hide(mut w: Window) needs { System } {
     if std.os.target() is .Windows {
         w.panel_win.hide()
+        return
+    }
+    if w.panel_x.on() {
+        w.panel_x.hide()
+        w.panel_x.unshare()
+        w.starved = false
+        w.last = []
+        w.frame = 0
         return
     }
     if w.panel.surface == 0 {
@@ -545,11 +583,23 @@ pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) nee
         w.pace = true
         return
     }
-    if w.panel.surface == 0 {
+    if w.panel.surface == 0 && !w.panel_x.on() {
         return
     }
     let across = wide.to_u64()
     let (from, to): (u64, u64) = if w.last.len() != pixels.len() { (0, high.to_u64()) } else { bloodcast.draw.changed_rows(pixels, w.last, across) ?? (0, 1) }
+    if w.panel_x.on() {
+        // It must not change while the server reads it.
+        if w.panel_x.reading {
+            w.starved = true
+            return
+        }
+        w.panel_x.present(bloodcast.draw.bytes_of(pixels, from * across, to * across), wide, high, from.to_i32(), to.to_i32(), w.last.is_empty())
+        w.last = pixels.clone()
+        // Nobody says when a picture is on the screen, so at most 120 a second have to do.
+        w.frame = std.sys.Clock.now() + 8_000_000
+        return
+    }
     let at = w.buffers.len()
     for i in 0..w.buffers.len() {
         if !w.buffers[i].busy {
@@ -615,19 +665,24 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
         w.wait_windows()
         return .Some(std.mem.take(mut w.events))
     }
+    w.hear_x()
     if w.events.is_empty() {
-        if !w.socket.flush() {
+        if !w.panel_x.on() && !w.socket.flush() {
             return .None
         }
         let now = std.sys.Clock.now()
-        let next = sooner(sooner(w.alarm, w.repeat_at), w.tick)
+        let next = sooner(sooner(sooner(w.alarm, w.repeat_at), w.tick), if w.panel_x.reading { 0 } else { w.frame })
         let limit: Option<u64> = if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) }
         let ready: Vec<std.sys.PollEvent> = []
         // A signal ends the wait early, which does no harm.
         let _ = std.sys.Poll.wait(mut w.poller, mut ready, limit) ?? 0
         for e in ready {
             if e.token == COMPOSITOR {
-                if !w.listen() {
+                if w.panel_x.on() {
+                    if !w.panel_x.wire.receive() {
+                        return .None
+                    }
+                } else if !w.listen() {
                     return .None
                 }
             } else if e.token == CONTROL {
@@ -638,6 +693,7 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
                 w.keep_on()
             }
         }
+        w.hear_x()
         w.ring()
         if w.repeat_at != 0 && std.sys.Clock.now() >= w.repeat_at {
             w.repeat_at = std.sys.Clock.now() + 1_000_000_000 / w.repeat_rate.to_u64()
@@ -648,6 +704,19 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
     .Some(std.mem.take(mut w.events))
 }
 
+/// What came from the X server, as our events.
+priv fn Window.hear_x(mut w: Window) needs { System } {
+    if w.panel_x.on() {
+        w.panel_x.copy.secrets = w.clipboard.secrets
+        w.panel_x.listen()
+        if w.starved && !w.panel_x.reading {
+            w.starved = false
+            w.events.push(.Redraw)
+        }
+        for e in std.mem.take(mut w.panel_x.news) { w.events.push(e.clone()) }
+    }
+}
+
 priv fn Window.ring(mut w: Window) needs { std.sys.Clock } {
     if w.alarm != 0 && std.sys.Clock.now() >= w.alarm {
         w.alarm = 0
@@ -656,6 +725,10 @@ priv fn Window.ring(mut w: Window) needs { std.sys.Clock } {
     if w.tick != 0 && std.sys.Clock.now() >= w.tick {
         w.tick = 0
         w.events.push(.Tick)
+    }
+    if w.frame != 0 && !w.panel_x.reading && std.sys.Clock.now() >= w.frame {
+        w.frame = 0
+        w.events.push(.Frame)
     }
 }
 

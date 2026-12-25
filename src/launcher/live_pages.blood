@@ -6,9 +6,13 @@ priv const ORDERS: str = "CPU,Memory,Disk,Ports"
 // ---- processes
 
 pub fn Launcher.show_programs(mut l: Launcher) {
-    l.enter_page(.Programs, "Processes", "Search by name, process number or :port...")
+    l.enter_page(.Programs, "Killer", "Search by name, process number or :port...")
     l.choose_from(ORDERS.split(","))
     l.view.tabs = ORDERS.split(",")
+    if l.settings.processes_tab < l.choices.len() {
+        l.choice = l.settings.processes_tab
+        l.view.tab = l.choice
+    }
     l.search()
 }
 

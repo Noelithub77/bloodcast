@@ -33,7 +33,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "projects" => 'r'
                     "snippets" => 'n'
                     "windows" => 'w'
-                    "processes" => 'p'
+                    "killer" | "processes" => 'p'
                     "tray" => 'y'
                     "ports" => 'o'
                     "themes" => 'k'
@@ -254,6 +254,8 @@ priv fn App.prepare(mut a: App) -> bool needs { Host } {
 priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     let s = a.launcher.settings.clone()
     let items = bloodcast.sources.all(s.commands, s.web)
+    // Other desktops do not tell which windows there are.
+    if !bloodcast.sys.blurs() && !(std.os.target() is .Windows) { items.retain(|i| i.id != "windows") }
     let open = bloodcast.sys.windows()
     bloodcast.sources.with_windows(mut items, open)
     for w in bloodcast.sources.window_items(open) { items.push(w.clone()) }
@@ -340,6 +342,14 @@ priv fn App.read_icons(mut a: App) needs { Host } {
             a.painter.icons.bring(i.icon, w, h, pixels)
         }
     }
+    let rows: Vec<str> = a.launcher.view.rows.map(|r| r.icon.clone())
+    for icon in rows {
+        if icon.starts_with("own:") && icon.len() > 4 && !a.painter.icons.has(icon) && some < 24 {
+            some += 1
+            let (w, h, pixels) = bloodcast.win32.icon_of(icon[4..icon.len()].clone())
+            a.painter.icons.bring(icon, w, h, pixels)
+        }
+    }
     a.dirty = a.dirty || some > 0
 }
 
@@ -377,7 +387,14 @@ priv fn App.tick(mut a: App) needs { Host } {
         let first = a.sample.when == 0
         let list = bloodcast.sources.programs(mut a.sample, ports)
         bloodcast.sources.dress(mut list, a.launcher.all())
+        if std.os.target() is .Windows {
+            // Whatever is not in the start menu has an icon of its own.
+            for i in 0..list.len() {
+                if list[i].icon.is_empty() && !list[i].heads.is_empty() { list[i].icon = "own:${bloodcast.win32.program_of(list[i].heads[0].to_u32())}" }
+            }
+        }
         a.launcher.fresh_programs(move list)
+        if std.os.target() is .Windows { a.read_icons() }
         a.dirty = true
         a.window.tick_in(if first { 400 } else { 2000 })
     } else if a.open {
@@ -465,7 +482,11 @@ priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs 
 priv fn App.save_settings(mut a: App) needs { Host } {
     a.unsaved = false
     let s = a.launcher.settings.clone()
-    bloodcast.settings.save(s)
+    if bloodcast.settings.load().broken {
+        a.complain("settings.json has a mistake in it, so nothing was saved")
+    } else {
+        bloodcast.settings.save(s)
+    }
     a.window.clipboard.secrets = !s.clipboard.skip_passwords
     a.launcher.history.make_room(s.clipboard)
     a.follow_keys()
@@ -496,9 +517,13 @@ priv fn App.paint(mut a: App) needs { Host } {
     a.launcher.view.depth = depth
     a.launcher.view.screen = screen
     a.painter.follow(a.launcher.view)
-    a.moved = if a.painter.advance(if since > 0.034 { 0.034 } else { since }) { now } else { 0 }
+    a.moved = if a.painter.advance(if since > 0.1 { 0.1 } else { since }) { now } else { 0 }
     let material = a.launcher.material()
-    a.painter.wear(a.launcher.theme(), material, bloodcast.sys.blurs(), if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
+    // Without blur, sharp things behind glass would shine through the words, so it gets the soft
+    // colours of the wallpaper instead.
+    let blurs = bloodcast.sys.blurs()
+    if material != "solid" && !blurs { material = "mica" }
+    a.painter.wear(a.launcher.theme(), material, blurs, if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }

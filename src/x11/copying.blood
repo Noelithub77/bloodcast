@@ -1,0 +1,183 @@
+/// The clipboard on X11: whoever copied something is asked for it, and we answer when we did.
+namespace bloodcast.x11
+
+priv const PLAIN: str = "text/plain;charset=utf-8"
+priv const BIGGEST: u64 = 1 << 26
+
+/// What we hand out, for as long as nobody else copies something.
+priv struct Held { on: bool = false, form: str = "", data: Vec<u8> = [] }
+
+pub struct Copying {
+    /// The number of the event that says somebody copied.
+    pub first: u8 = 0
+    /// Also hand over what a password manager marks as secret.
+    pub secrets: bool = false
+    pub ours: Held = Held {}
+    pub marked: Held = Held {}
+    /// What was asked for and has not come yet: a list of forms, or this form.
+    priv wanted: str = ""
+    /// It comes in pieces.
+    priv pieces: bool = false
+    priv got: Vec<u8> = []
+}
+
+priv const FORMS: str = "forms"
+
+priv fn Panel.convert(mut p: Panel, selection: u32, form: u32) {
+    let b: Vec<u8> = []
+    for v in [p.window, selection, form, p.atoms.ours, 0] { put32(mut b, v) }
+    p.wire.send(24, 0, b)
+}
+
+/// Offer something as the clipboard, or as the highlighted text.
+pub fn Panel.hold(mut p: Panel, marked: bool, form: str, data: Vec<u8>) needs { bloodcast.sys.Descriptors } {
+    let held = Held { on: true, form: form.clone(), data: data.clone() }
+    if marked { p.copy.marked = held } else { p.copy.ours = held }
+    let b: Vec<u8> = []
+    for v in [p.window, if marked { PRIMARY } else { p.atoms.clipboard }, 0] { put32(mut b, v) }
+    p.wire.send(22, 0, b)
+    let _ = p.wire.flush()
+}
+
+/// The text of the clipboard or the highlighted one, waiting a moment at most.
+pub fn Panel.text(mut p: Panel, marked: bool) -> str needs { Host } {
+    let held = if marked { p.copy.marked.clone() } else { p.copy.ours.clone() }
+    if held.on {
+        return if held.form == PLAIN { std.text.from_utf8_lossy(held.data) } else { "" }
+    }
+    // A copy on its way in would get in between.
+    p.copy.wanted = ""
+    p.convert(if marked { PRIMARY } else { p.atoms.clipboard }, p.atoms.utf8)
+    let until = std.sys.Clock.now() + 300_000_000
+    let others: Vec<Vec<u8>> = []
+    let out = ""
+    let done = false
+    while !done && std.sys.Clock.now() < until {
+        // An answer to anything also brings the events before it.
+        if !p.settle() { break }
+        while p.wire.event() is .Some(m) {
+            if m[0] & 127 == 31 {
+                if u32_at(m, 20) != 0 {
+                    let (kind, data) = p.wire.get(p.window, p.atoms.ours, true)
+                    if kind == p.atoms.utf8 { out = std.text.from_utf8_lossy(data) }
+                }
+                done = true
+            } else {
+                others.push(m)
+            }
+        }
+        if !done { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    for m in others { p.hear(m) }
+    out
+}
+
+/// `false` when the event is about something else.
+pub fn Panel.hear_copy(mut p: Panel, m: Vec<u8>) -> bool needs { Host } {
+    let code = m[0] & 127
+    if p.copy.first != 0 && code == p.copy.first {
+        if u32_at(m, 12) == p.atoms.clipboard {
+            let owner = u32_at(m, 8)
+            p.copy.wanted = ""
+            if owner == 0 {
+                p.news.push(.Emptied)
+            } else if owner != p.window {
+                p.copy.wanted = FORMS
+                p.convert(p.atoms.clipboard, p.atoms.targets)
+            }
+        }
+        return true
+    }
+    match code {
+        29 => if u32_at(m, 12) == PRIMARY { p.copy.marked = Held {} } else { p.copy.ours = Held {} }
+        30 => p.answer(m)
+        31 => p.arrived(u32_at(m, 20) != 0)
+        28 => if p.copy.pieces && u32_at(m, 8) == p.atoms.ours && m[16] == 0 {
+            let (_, data) = p.wire.get(p.window, p.atoms.ours, true)
+            if data.is_empty() || p.copy.got.len() > BIGGEST {
+                p.finish()
+            } else {
+                p.copy.got.push_bytes(data)
+            }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Best first.
+priv fn Panel.forms(p: Panel) -> Vec<(u32, str)> {
+    [(p.atoms.files, "text/uri-list"), (p.atoms.utf8, PLAIN), (p.atoms.png, "image/png"), (p.atoms.jpeg, "image/jpeg"), (p.atoms.webp, "image/webp")]
+}
+
+priv fn lists(data: [u8], form: u32) -> bool {
+    for i in 0..data.len() / 4 {
+        if u32_at(data, i * 4) == form { return true }
+    }
+    false
+}
+
+/// Something we asked for is in our property, or was refused.
+priv fn Panel.arrived(mut p: Panel, there: bool) needs { Host } {
+    let wanted = p.copy.wanted.clone()
+    if wanted.is_empty() || !there {
+        p.copy.wanted = ""
+        return
+    }
+    let (kind, data) = p.wire.get(p.window, p.atoms.ours, true)
+    if wanted == FORMS {
+        p.copy.wanted = ""
+        if lists(data, p.atoms.secret) && !p.copy.secrets {
+            p.news.push(.Copied { form: "", data: [] })
+            return
+        }
+        for (form, name) in p.forms() {
+            if lists(data, form) {
+                p.copy.wanted = name.clone()
+                p.copy.got = []
+                p.convert(p.atoms.clipboard, form)
+                return
+            }
+        }
+        p.news.push(.Copied { form: "", data: [] })
+        return
+    }
+    if kind == p.atoms.incr {
+        // Taking the property away says we are ready for the first piece.
+        p.copy.pieces = true
+        return
+    }
+    p.copy.got = data
+    p.finish()
+}
+
+priv fn Panel.finish(mut p: Panel) {
+    p.news.push(.Copied { form: p.copy.wanted.clone(), data: std.mem.take(mut p.copy.got) })
+    p.copy.wanted = ""
+    p.copy.pieces = false
+}
+
+/// Somebody wants what we hold.
+priv fn Panel.answer(mut p: Panel, m: Vec<u8>) {
+    let (time, asker, selection, form, place) = (u32_at(m, 4), u32_at(m, 12), u32_at(m, 16), u32_at(m, 20), u32_at(m, 24))
+    let held = if selection == PRIMARY { p.copy.marked.clone() } else { p.copy.ours.clone() }
+    // Old programs name no place and expect it under the name of the form.
+    let to = if place == 0 { form } else { place }
+    let ours: Vec<u32> = [p.atoms.targets]
+    for (atom, name) in p.forms() {
+        if name == held.form { ours.push(atom) }
+    }
+    if held.form == PLAIN { ours.push(p.atoms.plain) }
+    let known = false
+    for a in ours { known = known || a == form }
+    if !held.on || !known {
+        to = 0
+    } else if form == p.atoms.targets {
+        p.wire.set_words(asker, to, ATOM, ours)
+    } else {
+        p.wire.set(asker, to, form, 8, held.data)
+    }
+    let e: Vec<u8> = [31, 0, 0, 0]
+    for v in [time, asker, selection, form, to, 0, 0] { put32(mut e, v) }
+    p.tell(asker, 0, e)
+}
