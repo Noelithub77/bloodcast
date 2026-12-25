@@ -1,0 +1,73 @@
+namespace bloodcast.files
+
+/// Read made-up files, all of them.
+priv fn index(name: str, files: Vec<str>) -> Files needs { std.sys.Fs, std.tasks.Tasks } {
+    let home = "/tmp/bloodcast-files-$name"
+    std.sys.Fs.remove_tree(home) ?? ()
+    for f in files {
+        let parts: Vec<str> = f.split("/")
+        std.sys.Fs.make_dir_all("$home/${f[0..f.len() - parts[parts.len() - 1].len()]}") ?? ()
+        std.sys.Fs.write_atomic("$home/$f", [1]) ?? ()
+    }
+    let asks: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    let found: std.sync.Channel<Batch> = std.sync.Channel.unbounded()
+    Ask { number: 1, roots: [home.clone()] }.read(asks, found)
+    let f = Files.new()
+    while std.sync.Channel.try_recv(found).ok() is .Some(b) { f.take(b) }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move found)
+    std.sys.Fs.remove_tree(home) ?? ()
+    f
+}
+
+priv fn names(f: Files, want: str) -> Vec<str> { f.find(want, 10).map(|h| h.name.clone()) }
+
+test "the best names come first, and generated and hidden folders stay out" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let f = index("order", ["Work/budget/Report 2026.pdf", "Work/report.txt", "Work/my-report-old.txt", "Work/unreported.txt", ".hidden/report.txt", "Work/node_modules/budget/report.txt"])
+        assert names(f, "report") == ["report.txt", "Report 2026.pdf", "my-report-old.txt", "unreported.txt"]
+        assert f.done
+    }
+}
+
+test "words fit in any order, in the name or the folders above it" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let f = index("words", ["Work/budget/plans/Report 2026.pdf", "Work/report.txt", "Work/budget/other.txt"])
+        for want in ["report budget", "budget report", "2026 report", "budget/plans/rep"] {
+            let hits = f.find(want, 10)
+            assert hits.len() == 1 && hits[0].path == "/tmp/bloodcast-files-words/Work/budget/plans/Report 2026.pdf"
+        }
+        assert names(f, "report nowhere").is_empty()
+        assert names(f, "budget") == ["budget"]
+    }
+}
+
+test "one slip is forgiven only when nothing fits" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let f = index("slips", ["a/invoice.pdf", "a/budget.ods", "a/bugdet.ods"])
+        for want in ["invoce", "invoicce", "invpice", "ivnoice", "inovice", "invocie", "nvoice", "invoice.pdg"] { assert names(f, want) == ["invoice.pdf"] }
+        assert names(f, "budget") == ["budget.ods"]
+        assert names(f, "ivnocie").is_empty()
+        // Short words would fit far too much.
+        assert names(f, "inx").is_empty()
+    }
+}
+
+test "large and small letters are the same outside English too" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let f = index("letters", ["x/ÉTÉ à Paris.jpg", "x/Отчёт.pdf", "x/写真 2026.png"])
+        assert names(f, "été") == ["ÉTÉ à Paris.jpg"]
+        assert names(f, "ОТЧЁТ") == ["Отчёт.pdf"]
+        assert names(f, "2026 写真") == ["写真 2026.png"]
+        // This one takes more bytes as a small letter.
+        let long = ""
+        for _ in 0..64u64 { long.push("İ") }
+        assert names(f, long).is_empty()
+    }
+}
+
+test "the desktop's list of folders may rename some and leave others out" {
+    let text = "# XDG_MUSIC_DIR=\"$$HOME/No\"\nXDG_DOWNLOAD_DIR=\"$$HOME/Heruntergeladen\"\nXDG_DESKTOP_DIR=\"$$HOME/\"\nXDG_VIDEOS_DIR=\"/mnt/films/\"\nXDG_PICTURES_DIR=\""
+    assert user_dirs(text, "/home/a") == ["/home/a/Heruntergeladen", "/home/a/Documents", "/home/a/Pictures", "/mnt/films", "/home/a/Music"]
+    assert outermost(["/a/b/c", "/a/b", "/a/bc", "/a/b"]) == ["/a/b", "/a/bc"]
+}

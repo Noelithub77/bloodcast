@@ -1,0 +1,83 @@
+/// The folders where people keep what they look for.
+namespace bloodcast.files
+
+/// Downloads, documents, pictures and so on, wherever this person has them, and the folders `more`
+/// from the settings. No folder is there twice or inside another.
+pub fn useful_folders(more: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let home = bloodcast.sys.home()
+    let all: Vec<str> = []
+    if std.os.target() is .Windows {
+        for name in ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music", "OneDrive"] { all.push("$home/$name") }
+    } else {
+        all = user_dirs(std.sys.Fs.read_text("${bloodcast.sys.config_dir()}/user-dirs.dirs") ?? "", home)
+    }
+    for m in more {
+        let path = m.trim().replace("\\", "/")
+        all.push(if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path })
+    }
+    let there: Vec<str> = []
+    for path in all {
+        let clean = bare(path)
+        if clean.contains("/") && (std.sys.Fs.exists(clean) ?? false) { there.push(clean.clone()) }
+    }
+    outermost(there)
+}
+
+/// Without slashes at the end.
+priv fn bare(path: str) -> str {
+    let n = path.len()
+    while n > 0 && path.byte(n - 1) == '/' { n -= 1 }
+    path[0..n].clone()
+}
+
+/// The folders named in the desktop's own list, with the usual name for each that is missing there.
+priv fn user_dirs(text: str, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (key, usual) in [("DOWNLOAD", "Downloads"), ("DESKTOP", "Desktop"), ("DOCUMENTS", "Documents"), ("PICTURES", "Pictures"), ("VIDEOS", "Videos"), ("MUSIC", "Music")] {
+        let path = "$home/$usual"
+        for line in text.split("\n") {
+            let start = "XDG_${key}_DIR=\""
+            let l = line.trim()
+            if l.starts_with(start) && l.ends_with("\"") && l.len() > start.len() {
+                let written = l[start.len()..l.len() - 1].clone()
+                path = bare(written.replace("$$HOME", home))
+            }
+        }
+        // A folder that is not used is set to the home itself.
+        if path != home { out.push(path) }
+    }
+    out
+}
+
+priv fn outermost(all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        let extra = false
+        for k in 0..all.len() { extra = extra || (k < i && all[k] == all[i]) || all[i].starts_with("${all[k]}/") }
+        if !extra { out.push(all[i].clone()) }
+    }
+    out
+}
+
+/// What was put into these folders last, for before anything is typed.
+pub fn recent(folders: Vec<str>, most: u64) -> Vec<FileHit> needs { std.sys.Fs } {
+    let all: Vec<(u64, FileHit)> = []
+    let places: Vec<str> = []
+    for f in folders {
+        places.push(f.clone())
+        places.push("$f/Screenshots")
+    }
+    for dir in places {
+        let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+        for e in found {
+            if e.name.starts_with(".") || all.len() > 3000 { continue }
+            let path = "$dir/${e.name}"
+            let when = try { std.sys.Fs.stat(path)?.modified.ns.to_u64() } catch { _ => 0 }
+            all.push((u64.MAX - when, FileHit { name: e.name.clone(), path, folder: e.kind == .Dir }))
+        }
+    }
+    all.sort_by_key(|a| (a.0, a.1.path.clone()))
+    let out: Vec<FileHit> = []
+    for (_, h) in all { if out.len() < most { out.push(h.clone()) } }
+    out
+}

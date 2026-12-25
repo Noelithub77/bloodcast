@@ -39,6 +39,7 @@ pub extern service Descriptors {
     priv fn put(block: u64, packet: Packet, size: u64) -> u64 = "memcpy";
     priv fn take(mut packet: Packet, block: u64, size: u64) -> u64 = "memcpy";
     priv fn trim(keep: u64) -> i32 = "malloc_trim";
+    priv fn option(which: i32, value: i32) -> i32 = "mallopt";
     priv fn send(socket: i32, block: u64, flags: i32) -> i64 = "sendmsg";
     priv fn receive(socket: i32, block: u64, flags: i32) -> i64 = "recvmsg";
 }
@@ -51,6 +52,12 @@ pub struct Courier {
 /// Give memory we let go of back to the system. libc would keep it, and pictures are large.
 pub fn give_back() needs { Descriptors } {
     if std.os.target() is .Linux { let _ = Descriptors.trim(0) }
+}
+
+/// Let other threads give back what they free right away. libc keeps up to 64 MB for each of them
+/// otherwise, and `give_back` does not reach it.
+pub fn keep_little() needs { Descriptors } {
+    if std.os.target() is .Linux { let _ = Descriptors.option(-1, 128 * 1024) }
 }
 
 pub fn Courier.new() -> Courier needs { Descriptors } {

@@ -1,0 +1,406 @@
+/// Finding names. Two letters of a word are looked for in 32 places at once, and only where both
+/// are does anything slower happen.
+namespace bloodcast.files
+
+priv struct Word {
+    /// Each byte as a small and as a capital letter.
+    priv low: Vec<u8>
+    priv high: Vec<u8>
+    /// The two bytes that are rarest in names.
+    priv first: u64 = 0
+    priv second: u64 = 0
+    /// One letter may be wrong, missing, too many or swapped.
+    priv loose: bool = false
+    priv letters: u64 = 0
+}
+
+priv struct Search {
+    words: Vec<Word>
+    /// The best so far, in order: how well the words fit, the length, folders first, the place.
+    best: Vec<u64> = []
+    most: u64
+    /// Which words are in the path of a folder, one bit each, with KNOWN once it was looked up.
+    within: Vec<u32> = []
+    /// Which words were seen in any name.
+    seen: u32 = 0
+    /// The folder of the last name looked at. The next one is mostly there too.
+    near: u64 = 0
+}
+
+priv const KNOWN: u32 = 0x80000000
+priv const MOST_WORDS: u64 = 16
+/// How a word fits: 0 is the whole name, 1 its beginning, 2 the beginning of a word, 3 inside, 4 in
+/// the path only. A slip adds `SLIP`.
+priv const IN_PATH: u64 = 4
+priv const NOWHERE: u64 = 99
+priv const SLIP: u64 = 3
+/// Letters from the most to the least common in names; anything else is rarer still.
+priv const COMMON: str = "eatsionrcldmpu.gh_fby-01v2kwx3546789jqz"
+
+priv fn rarity(b: u8) -> u64 {
+    let all: [u8] = COMMON
+    for i in 0..all.len { if all[i] == b { return i } }
+    // Letters outside ASCII begin with the same few bytes.
+    if b >= 0xc0 { 20 } else { 100 }
+}
+
+priv fn Word.new(text: str) -> Word {
+    let w = Word { low: [], high: [] }
+    for c in text.chars() {
+        let letter = ""
+        letter.push_char(c)
+        let small = letter.lower()
+        let large = small.upper()
+        w.letters += 1
+        w.low.push_bytes(small)
+        w.high.push_bytes(if large.len() == small.len() { large } else { small })
+    }
+    w.probe()
+    w
+}
+
+priv fn Word.probe(mut w: Word) {
+    let n = w.low.len()
+    for i in 1..n { if rarity(w.low[i]) > rarity(w.low[w.first]) { w.first = i } }
+    w.second = if w.first == 0 && n > 1 { 1 } else { 0 }
+    for i in 0..n { if i != w.first && rarity(w.low[i]) > rarity(w.low[w.second]) { w.second = i } }
+}
+
+priv fn Word.part(w: Word, from: u64, to: u64) -> Word {
+    let p = Word { low: w.low[from..to].to_vec(), high: w.high[from..to].to_vec() }
+    p.probe()
+    p
+}
+
+/// Where in the next 32 places the word may begin, one bit each.
+@inline(always)
+priv fn Word.maybe(w: Word, names: [u8], at: u64) -> u32 {
+    let one = std.simd.u8x32.load(names, at + w.first)
+    let two = std.simd.u8x32.load(names, at + w.second)
+    (one == w.low[w.first]).bitmask() & (two == w.low[w.second]).bitmask()
+        | (one == w.high[w.first]).bitmask() & (two == w.high[w.second]).bitmask()
+        | (one == w.low[w.first]).bitmask() & (two == w.high[w.second]).bitmask()
+        | (one == w.high[w.first]).bitmask() & (two == w.low[w.second]).bitmask()
+}
+
+@inline
+priv fn Word.is(w: Word, names: [u8], at: u64, i: u64) -> bool { names[at] == w.low[i] || names[at] == w.high[i] }
+
+@inline
+priv fn Word.fits(w: Word, names: [u8], at: u64) -> bool {
+    let n = w.low.len()
+    n <= 2 || w.whole(names, at)
+}
+
+@inline
+priv fn Word.whole(w: Word, names: [u8], at: u64) -> bool {
+    let n = w.low.len()
+    let i: u64 = 0
+    while i < n && w.is(names, at + i, i) { i += 1 }
+    i == n
+}
+
+/// How well something fits that lies in `at..after` of the name `from..to`.
+@inline
+priv fn grade(names: [u8], at: u64, after: u64, from: u64, to: u64) -> u64 {
+    if at == from {
+        return if after >= to || names[after] == '.' || names[after] == '/' { 0 } else { 1 }
+    }
+    let (before, b) = (names[at - 1], names[at])
+    let word = before < '0' || (before > '9' && before < 'A') || (before > 'Z' && before < 'a') || (b >= 'A' && b <= 'Z' && before >= 'a' && before <= 'z')
+    if word { 2 } else { 3 }
+}
+
+/// The end of the word at `at` with exactly one slip in it, or 0. `to` is the end of the name.
+priv fn Word.slip(w: Word, names: [u8], at: u64, to: u64) -> u64 {
+    let n = w.low.len()
+    let k: u64 = 0
+    while k < n && w.is(names, at + k, k) { k += 1 }
+    if k == n { return at + n }
+    // Skipping so many letters of the name and of the word has to make the rest fit.
+    for (there, here) in [(1u64, 1u64), (1, 0), (0, 1), (2, 2)] {
+        if k + here > n || at + k + there > to { continue }
+        if there == 2 && !(w.is(names, at + k, k + 1) && w.is(names, at + k + 1, k)) { continue }
+        let i = k + here
+        let off = there + n - here
+        while i < n && w.is(names, at + there + i - here, i) { i += 1 }
+        if i == n { return at + off }
+    }
+    0
+}
+
+/// How the word fits with a slip when what is `before` letters into it lies at `at`.
+priv fn Word.slip_near(w: Word, names: [u8], at: u64, before: u64, from: u64, to: u64) -> u64 {
+    let best = NOWHERE
+    // A letter missing or too many moves the beginning by one.
+    let first = if before == 0 { at } else if at > from + before + 1 { at - before - 1 } else { from }
+    let last = if before == 0 { at } else if at + 1 > from + before { at + 1 - before } else { from }
+    for start in first..=last {
+        let after = w.slip(names, start, to)
+        if after > 0 && after <= to {
+            let g = grade(names, start, after, from, to) + SLIP
+            if g < best { best = g }
+        }
+    }
+    best
+}
+
+/// How the word fits the name `from..to`, or NOWHERE.
+priv fn Word.find_in(w: Word, names: [u8], from: u64, to: u64) -> u64 {
+    let best = NOWHERE
+    if w.loose {
+        for at in from..to {
+            let after = w.slip(names, at, to)
+            if after > 0 && after <= to {
+                let g = grade(names, at, after, from, to) + SLIP
+                if g < best { best = g }
+            }
+        }
+        return best
+    }
+    let at = from
+    while at < to {
+        let bits = w.maybe(names, at)
+        while bits != 0 {
+            let p = at + bits.trailing_zeros().to_u64()
+            bits &= bits - 1
+            if p >= to { return best }
+            if w.fits(names, p) {
+                let g = grade(names, p, p + w.low.len(), from, to)
+                if g < best { best = g }
+                if g < 3 { return best }
+            }
+        }
+        at += 32
+    }
+    best
+}
+
+/// The words that are in the path of folder `dir`.
+priv fn Search.words_within(mut s: Search, f: Files, dir: u64) -> u32 {
+    if s.within.is_empty() { s.within = Vec.filled(f.inside.len(), 0) }
+    if s.within[dir] != 0 {
+        return s.within[dir]
+    }
+    let found = KNOWN
+    if dir > 0 {
+        let root = dir <= f.roots.len()
+        if !root { found = s.words_within(f, last_up_to(f.inside, f.own[dir].to_u64())) }
+        let name: Vec<u8> = Vec.filled(1, 0)
+        name.push_bytes(if root { f.roots[dir - 1] } else { f.name(f.own[dir].to_u64()) })
+        let to = name.len()
+        name.resize_u8(to + PAD, 0)
+        for i in 0..s.words.len() { if s.words[i].find_in(name, 1, to) != NOWHERE { found |= 1u32 << i.to_u32() } }
+    }
+    s.within[dir] = found
+    found
+}
+
+/// Whether a name can still get into the best when it fits as `fit` says or worse.
+@inline
+priv fn Search.worth(s: Search, fit: u64, tail: u64) -> bool { s.best.len() < s.most || (fit << 50) | tail < s.best[s.best.len() - 1] }
+
+/// How well all words together may fit the name `from..to` when word `which` fits as `fit` says.
+/// Where the others are is only looked up at the beginning.
+@inline
+priv fn Search.least(s: Search, names: [u8], which: u64, fit: u64, from: u64, to: u64) -> u64 {
+    let sum = fit
+    for i in 0..s.words.len() {
+        if i == which { continue }
+        let w = s.words[i]
+        sum += if w.loose { SLIP } else if w.is(names, from, 0) && w.whole(names, from) { grade(names, from, from + w.low.len(), from, to) } else { 2 }
+    }
+    sum
+}
+
+priv fn Search.folder_of(mut s: Search, f: Files, at: u64) -> u64 {
+    let d = s.near
+    if at < f.inside[d].to_u64() || (d + 1 < f.inside.len() && at >= f.inside[d + 1].to_u64()) { s.near = last_up_to(f.inside, at) }
+    s.near
+}
+
+/// The length, folders first, the place: what decides between names that fit as well.
+@inline
+priv fn tail_of(p: Part, from: u64, to: u64) -> u64 { ((to - from) << 33) | ((if p.names[to - 1] == '/' { 0u64 } else { 1 }) << 32) | (p.base + from) }
+
+/// The name `from..to` has word `which`, fitting as `fit` says. Keep it if all other words are in
+/// its path and few are better.
+@inline
+priv fn Search.offer(mut s: Search, f: Files, p: Part, which: u64, fit: u64, from: u64, to: u64) {
+    let tail = tail_of(p, from, to)
+    if !s.worth(fit, tail) { return }
+    let sum = fit
+    for i in 0..s.words.len() {
+        if i == which { continue }
+        let g = s.words[i].find_in(p.names, from, to)
+        if g == NOWHERE {
+            if s.words_within(f, s.folder_of(f, p.base + from)) & (1u32 << i.to_u32()) == 0 { return }
+            g = IN_PATH
+        } else if i < which {
+            // Word `i` led here before.
+            return
+        }
+        sum += g
+        if !s.worth(sum, tail) { return }
+    }
+    s.keep((sum << 50) | tail)
+}
+
+priv fn Search.keep(mut s: Search, key: u64) {
+    let full = s.best.len() >= s.most
+    if full && key >= s.best[s.best.len() - 1] { return }
+    let at = s.best.len()
+    while at > 0 && s.best[at - 1] > key { at -= 1 }
+    // Another part of a loose word led here before.
+    if at > 0 && s.best[at - 1] == key { return }
+    if full { s.best.truncate(s.most - 1) }
+    s.best.insert_copy(at, key) ?? ()
+}
+
+/// Go through all names that have what `look` is for, which is word `which` or a part of it.
+priv fn Search.scan(mut s: Search, f: Files, p: Part, look: Look, which: u64) {
+    let w = look.word
+    let names: [u8] = p.names
+    let end = names.len - PAD
+    let length = w.low.len()
+    let loose = s.words[which].loose
+    let alone = s.words.len() == 1
+    let (from, to, fit) = (0u64, 0u64, NOWHERE)
+    let at: u64 = 1
+    while at < end {
+        let bits = w.maybe(names, at)
+        let next = at + 32
+        while bits != 0 {
+            let here = at + bits.trailing_zeros().to_u64()
+            bits &= bits - 1
+            if here >= end || !w.fits(names, here) { continue }
+            let skip = false
+            if here >= to {
+                if fit != NOWHERE { s.offer(f, p, which, fit, from, to) }
+                from = begin_of(names, here)
+                to = end_of(names, here)
+                fit = NOWHERE
+                s.seen |= if loose { 0 } else { 1u32 << which.to_u32() }
+                // It gets no better than the beginning of a word from here on.
+                let best = if loose { SLIP } else if here == from { 0 } else { 2 }
+                skip = !s.worth(if alone { best } else { s.least(names, which, best, from, to) }, tail_of(p, from, to))
+                if !skip && which > 0 {
+                    // Names with an earlier word were found by that one, so the path has to have it.
+                    let earlier = (1u32 << which.to_u32()) - 1
+                    let dir = s.folder_of(f, p.base + from)
+                    if s.words_within(f, dir) & earlier != earlier {
+                        let after = if dir + 1 < f.inside.len() { f.inside[dir + 1].to_u64() - p.base } else { end }
+                        to = if after < end { after } else { end }
+                        skip = true
+                    }
+                }
+            }
+            if !skip {
+                let g = if loose { s.words[which].slip_near(names, here, look.before, from, to) } else { grade(names, here, here + length, from, to) }
+                if g < fit { fit = g }
+                if fit <= 2 {
+                    s.offer(f, p, which, fit, from, to)
+                    fit = NOWHERE
+                    skip = true
+                }
+            }
+            if skip {
+                if to >= next {
+                    next = to
+                    break
+                }
+                bits &= 0xffffffffu32 << (to - at).to_u32()
+            }
+        }
+        at = next
+    }
+    if fit != NOWHERE { s.offer(f, p, which, fit, from, to) }
+}
+
+/// Where to look for a word, and how far in it that is.
+priv struct Look { word: Word, before: u64 }
+
+/// One slip leaves one half of a word whole, or swaps the two letters where the halves meet.
+priv fn Word.looks(w: Word) -> Vec<Look> {
+    if !w.loose { return [Look { word: w.clone(), before: 0 }] }
+    let (n, half) = (w.low.len(), w.low.len() / 2)
+    let swapped = w.part(0, n)
+    swapped.low[half - 1] = w.low[half]
+    swapped.high[half - 1] = w.high[half]
+    swapped.low[half] = w.low[half - 1]
+    swapped.high[half] = w.high[half - 1]
+    swapped.probe()
+    [Look { word: w.part(0, half), before: 0 }, Look { word: w.part(half, n), before: half }, Look { word: swapped, before: 0 }]
+}
+
+/// Search parts until `next`, which other threads count up as well, is past the last.
+priv fn Search.go(move s: Search, f: Files, next: std.sync.Atomic<u64>) -> Search {
+    let looks: Vec<Vec<Look>> = s.words.map(|w| w.looks())
+    while true {
+        let at = next.fetch_add(1, .Relaxed)
+        if at >= f.parts.len() { return s }
+        for i in 0..looks.len() {
+            for look in looks[i] {
+                s.near = 0
+                s.scan(f, f.parts[at], look, i)
+            }
+        }
+    }
+    s
+}
+
+priv fn words_of(want: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    for t in want.trim().replace("/", " ").split(" ") {
+        if t.is_empty() || words.len() == MOST_WORDS { continue }
+        let w = Word.new(t)
+        // Hardly a name is so long, and `PAD` allows no more. Small letters can take more bytes.
+        if w.low.len() > 128 { return [] }
+        words.push(move w)
+    }
+    // Long words are rare, and what is found by one is skipped by those after it.
+    words.sort_by_key(|w| 1000 - w.letters)
+    words
+}
+
+/// Loosen what is nowhere, or everything if only the combination is. `false` if nothing can be.
+priv fn loosen(mut words: Vec<Word>, seen: u32) -> bool {
+    let all = seen == (1u32 << words.len().to_u32()) - 1
+    for i in 0..words.len() { words[i].loose = (all || seen & (1u32 << i.to_u32()) == 0) && words[i].letters >= 4 }
+    words.any(|w| w.loose)
+}
+
+/// The files whose path has all words typed, in any order, and whose name has at least one of them;
+/// the best first. When there are none, one slip in a word is forgiven.
+pub fn Files.find(f: Files, want: str, most: u64) -> Vec<FileHit> {
+    let words = words_of(want)
+    if words.is_empty() || most == 0 { return [] }
+    let s = f.alone(words, most)
+    if s.best.is_empty() && loosen(mut words, s.seen) { s = f.alone(words, most) }
+    s.best.map(|k| f.hit(k & 0xffffffff))
+}
+
+/// The same on several threads.
+pub fn Files.find_together(f: Files, want: str, most: u64) -> Vec<FileHit> needs { std.tasks.Tasks } {
+    let words = words_of(want)
+    if words.is_empty() || most == 0 { return [] }
+    let s = f.together(words, most)
+    if s.best.is_empty() && loosen(mut words, s.seen) { s = f.together(words, most) }
+    s.best.map(|k| f.hit(k & 0xffffffff))
+}
+
+priv fn Files.alone(f: Files, words: Vec<Word>, most: u64) -> Search {
+    let next = std.sync.Atomic.new(0u64)
+    Search { words: words.clone(), most }.go(f, next)
+}
+
+priv fn Files.together(f: Files, words: Vec<Word>, most: u64) -> Search needs { std.tasks.Tasks } {
+    let all = Search { words: words.clone(), most }
+    let next = std.sync.Atomic.new(0u64)
+    let hands: Vec<u64> = Vec.filled(std.num.clamp(std.tasks.Tasks.width(), 1, 8), 0)
+    for s in std.tasks.par_map_dynamic(hands, 1, |_| Search { words: words.clone(), most }.go(f, next)) {
+        all.seen |= s.seen
+        for key in s.best { all.keep(key) }
+    }
+    all
+}

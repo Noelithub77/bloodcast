@@ -1,0 +1,103 @@
+/// Reading folders beside the drawing, level by level, so that what lies near the top is there first.
+/// Nothing is kept on the disk, and nothing runs while the page is closed.
+namespace bloodcast.files
+
+/// Read these folders, and stop reading earlier ones. None just stops.
+pub struct Ask { pub number: u64, pub roots: Vec<str> }
+
+/// Enough for a very large home; more would cost memory for files nobody looks for by name.
+priv const MOST_FILES: u64 = 2_000_000
+priv const MOST_BYTES: u64 = 100_000_000
+/// Folders read before what they hold is shown.
+priv const AT_ONCE: u64 = 1024
+/// Folders full of what programs made.
+priv const SKIPPED: str = " node_modules target build dist out __pycache__ venv vendor bower_components AppData "
+
+/// What one folder holds.
+priv struct Listing { names: Vec<u8> = [], dirs: Vec<str> = [], own: Vec<u32> = [], count: u64 = 0 }
+
+/// Answers until `asks` is closed. Every `Ask` gets a last batch that is `done`, unless another came.
+pub fn answer(asks: std.sync.Channel<Ask>, found: std.sync.Channel<Batch>) needs { std.sys.Fs, std.tasks.Tasks } {
+    while true {
+        let next = (try std.sync.Channel.recv(asks)).ok()
+        let .Some(a) = next else { return }
+        a.read(asks, found)
+    }
+}
+
+fn Batch.new(number: u64, base: u64) -> Batch { Batch { number, part: Part { base, names: [0] } } }
+
+fn Ask.read(a: Ask, asks: std.sync.Channel<Ask>, found: std.sync.Channel<Batch>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let b = Batch.new(a.number, 0)
+    b.roots = a.roots.clone()
+    b.own.push(0)
+    b.inside.push(0)
+    for r in a.roots {
+        b.own.push(b.part.names.len().to_u32())
+        let parts: Vec<str> = r.split("/")
+        b.part.names.push_bytes(parts[parts.len() - 1])
+        b.part.names.push_bytes([47, 0])
+        b.count += 1
+    }
+    let count: u64 = 0
+    let level = a.roots.clone()
+    let at: u64 = 0
+    let below: Vec<str> = []
+    while at < level.len() && count < MOST_FILES && b.part.base < MOST_BYTES {
+        let next = b.send(found)
+        b = next
+        if asks.len() > 0 || asks.is_closed() { return }
+        let to = if at + AT_ONCE < level.len() { at + AT_ONCE } else { level.len() }
+        let some: [str] = level[at..to]
+        let lists = std.tasks.par_map_dynamic(some, 8, |dir| list(dir))
+        let size: u64 = 1 + PAD
+        for l in lists { size += l.names.len() }
+        b.part.names.reserve_u8(size)
+        for l in lists {
+            let from = b.part.base + b.part.names.len()
+            b.inside.push(from.to_u32())
+            for o in l.own { b.own.push((from + o.to_u64()).to_u32()) }
+            b.part.names.push_bytes(l.names)
+            b.count += l.count
+            for d in l.dirs { below.push(d.clone()) }
+        }
+        count += b.count
+        at = to
+        if at == level.len() {
+            level = std.mem.take(mut below)
+            at = 0
+        }
+    }
+    b.done = true
+    let _ = b.send(found)
+}
+
+/// Hand it over; the answer is an empty one for what comes after.
+priv fn Batch.send(move b: Batch, found: std.sync.Channel<Batch>) -> Batch {
+    let after = Batch.new(b.number, b.part.base + b.part.names.len())
+    let end = b.part.names.len()
+    b.part.names.resize_u8(end + PAD, 0)
+    let _ = std.sync.Channel.send(found, move b)
+    after
+}
+
+priv fn list(dir: str) -> Listing needs { std.sys.Fs } {
+    let out = Listing {}
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        let at = out.names.len().to_u32()
+        out.count += 1
+        out.names.push_bytes(e.name)
+        // Links to folders are not followed, so there are no circles.
+        if e.kind == .Dir {
+            out.names.push('/')
+            if !SKIPPED.contains(" ${e.name} ") {
+                out.own.push(at)
+                out.dirs.push("$dir/${e.name}")
+            }
+        }
+        out.names.push(0)
+    }
+    out
+}

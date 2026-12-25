@@ -33,6 +33,7 @@ out/bloodcast quit; out/bloodcast show
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
 | `src/snippets/` | The snippet file and its placeholders |
 | `src/clips/` | The clipboard history |
+| `src/files/` | File search: which folders (`folders.blood`), reading them beside the drawing (`reader.blood`), the packed names (`index.blood`) and finding among them (`search.blood`) |
 | `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
 | `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
@@ -81,6 +82,7 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 
 - `clipboard`: `record`, `keep_days` (0 keeps all), `most_megabytes`, `pictures`, `skip_passwords`, `skip_apps`, `paste` (Enter pastes instead of copying), `erase_on_start`, `keep_after_close`.
 - `commands` replaces what `lock`, `suspend`, `logout`, `reboot` and `shutdown` run.
+- `search_folders`: folders that file search looks in besides Downloads, Desktop, Documents, Pictures, Videos and Music, such as `["~/Work"]`.
 - `search_seconds`: how long a closed search is kept.
 - `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Raycast's look, or the desktop's own on Omarchy.
 - `aliases` and `hotkeys` by item id, such as `{"processes": "ps"}` and `{"processes": "Super Shift K"}`; `hidden` is a list of ids.

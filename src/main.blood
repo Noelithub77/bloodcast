@@ -17,7 +17,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
 "
 
 pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win } {
+    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win, std.tasks.PoolTasks } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
             "start" => serve(0, "")
@@ -68,7 +68,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
     }
 }
 
-priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio }
+priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 
 priv struct App {
     window: bloodcast.wayland.Window
@@ -86,7 +86,10 @@ priv struct App {
     tray: Vec<bloodcast.sources.TrayApp> = []
     /// Open ports, and the process that has each.
     ports: Vec<(u64, u64)> = []
-    /// When found files are shown again, in nanoseconds.
+    /// Which files were asked for last, the number of that question, and when to show more of them.
+    scope: u64 = 0
+    asked: u64 = 0
+    answered: u64 = 0
     shown_files: u64 = 0
     /// The tray has to be asked again, once the first picture is on the screen.
     look: bool = false
@@ -144,7 +147,29 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     } else if !id.is_empty() {
         a.run_id(id)
     }
+    let asks: std.sync.Channel<bloodcast.files.Ask> = std.sync.Channel.unbounded()
+    let found: std.sync.Channel<bloodcast.files.Batch> = std.sync.Channel.unbounded()
+    let ended = scope {
+        let reader = fork { bloodcast.files.answer(asks, found) }
+        let well = a.stay(asks, found)
+        std.sync.Channel.close(asks)
+        std.tasks.Task.join_ok(move reader)
+        well
+    }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move found)
+    if !ended {
+        std.sys.Stdio.eprintln("bloodcast: the compositor went away")
+        return 1
+    }
+    a.hide()
+    0
+}
+
+/// `false` when the window is gone.
+priv fn App.stay(mut a: App, asks: std.sync.Channel<bloodcast.files.Ask>, found: std.sync.Channel<bloodcast.files.Batch>) -> bool needs { Host } {
     while !a.quit {
+        a.follow_files(asks, found)
         if a.open && a.dirty {
             a.paint()
         }
@@ -154,16 +179,41 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
         if a.open && a.look && a.moved == 0 {
             a.read_tray()
         }
-        let .Some(events) = a.window.wait() else {
-            std.sys.Stdio.eprintln("bloodcast: the compositor went away")
-            return 1
-        }
+        let .Some(events) = a.window.wait() else { return false }
         for e in events {
             a.take(e)
+            a.launcher.seek()
         }
     }
-    a.hide()
-    0
+    true
+}
+
+/// Ask for the files the page needs now, and take in what was found.
+priv fn App.follow_files(mut a: App, asks: std.sync.Channel<bloodcast.files.Ask>, found: std.sync.Channel<bloodcast.files.Batch>) needs { Host } {
+    let wanted = if a.open { a.launcher.file_scope() } else { 0 }
+    if wanted != a.scope {
+        a.scope = wanted
+        a.asked += 1
+        a.launcher.files = bloodcast.files.Files.new()
+        a.shown_files = 0
+        if wanted == 2 { bloodcast.sys.keep_little() }
+        let roots: Vec<str> = if wanted == 0 { [] } else if wanted == 1 { bloodcast.files.useful_folders(a.launcher.settings.search_folders) } else { [bloodcast.sys.home()] }
+        let _ = std.sync.Channel.send(asks, bloodcast.files.Ask { number: a.asked, roots })
+    }
+    let more = false
+    while std.sync.Channel.try_recv(found).ok() is .Some(b) {
+        if b.number != a.asked { continue }
+        if b.done { a.answered = b.number }
+        a.launcher.files.take(b)
+        more = true
+    }
+    let done = a.answered == a.asked
+    if more && wanted != 0 && (done || std.sys.Clock.now() > a.shown_files) {
+        a.shown_files = std.sys.Clock.now() + 60_000_000
+        if a.launcher.refind() { a.dirty = true }
+    }
+    a.window.expecting = !done
+    if done && more && wanted == 0 { bloodcast.sys.give_back() }
 }
 
 /// `false` when the file has a mistake in it; the settings from before stay.
@@ -355,18 +405,6 @@ priv fn App.read_icons(mut a: App) needs { Host } {
 
 /// Newer numbers for the page of programs, and again in a while as long as it is open.
 priv fn App.tick(mut a: App) needs { Host } {
-    if a.open && a.launcher.letter() == 'f' {
-        if !a.launcher.files.done() {
-            a.launcher.files.read(8_000_000)
-            // Newer finds are shown now and then, not on every turn.
-            if a.launcher.files.done() || std.sys.Clock.now() > a.shown_files {
-                a.shown_files = std.sys.Clock.now() + 300_000_000
-                if a.launcher.refind() { a.dirty = true }
-            }
-            a.window.tick_in(1)
-        }
-        return
-    }
     let waiting = a.returning.clone()
     a.returning = []
     for back in waiting {
@@ -582,10 +620,8 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
         'g' => a.launcher.show_settings()
         'l' => a.launcher.show_section(bloodcast.sources.QUICKLINKS, "Search quicklinks...")
         'f' => {
-            a.launcher.newest = bloodcast.sources.recent_files(bloodcast.sys.home(), 40)
+            a.launcher.newest = bloodcast.files.recent(bloodcast.files.useful_folders(a.launcher.settings.search_folders), 40)
             a.launcher.show_files()
-            a.launcher.files = bloodcast.sources.Files.new(bloodcast.sys.home())
-            a.window.tick_in(1)
         }
         'k' => a.launcher.show_themes()
         'e' => {

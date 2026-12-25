@@ -3,11 +3,23 @@ namespace bloodcast.launcher
 
 pub fn Launcher.show_files(mut l: Launcher) {
     l.enter_page(.Files, "Search Files", "Search files and folders...")
+    l.sought = ""
+    l.choose_from(["Useful Folders", "Whole Home"])
     l.search()
 }
 
+/// Which files the page needs: none, those in the useful folders, or all.
+pub fn Launcher.file_scope(l: Launcher) -> u64 { if l.page is .Files { l.choice + 1 } else { 0 } }
+
 pub fn Launcher.search_files(mut l: Launcher, want: str) {
-    l.hits = if want.is_empty() { l.newest.clone() } else { l.files.find(want, MOST) }
+    l.seeking = !want.is_empty() && l.sought != want && l.files.many()
+    if want.is_empty() {
+        l.hits = l.newest.clone()
+        l.sought = ""
+    } else if l.sought != want && !l.seeking {
+        l.hits = l.files.find(want, MOST)
+        l.sought = want.clone()
+    }
     for i in 0..l.hits.len() {
         let h = l.hits[i].clone()
         l.found.push(i)
@@ -20,14 +32,25 @@ pub fn Launcher.search_files(mut l: Launcher, want: str) {
     }
 }
 
+/// Find among many files, with several threads. Has to follow every key, before the next one.
+pub fn Launcher.seek(mut l: Launcher) needs { std.tasks.Tasks } {
+    if l.seeking {
+        l.sought = l.view.field.text.trim().lower()
+        l.hits = l.files.find_together(l.sought, MOST)
+        l.search()
+    }
+}
+
 /// More files are known now. Whether the page changed.
-pub fn Launcher.refind(mut l: Launcher) -> bool {
-    if l.view.field.text.trim().is_empty() || l.view.menu.is_some() {
+pub fn Launcher.refind(mut l: Launcher) -> bool needs { std.tasks.Tasks } {
+    l.sought = ""
+    if !(l.page is .Files) || l.view.field.text.trim().is_empty() || l.view.menu.is_some() {
         return false
     }
     let was = if l.view.selected < l.hits.len() { l.hits[l.view.selected].path.clone() } else { "" }
     let (scroll, first) = (l.view.scroll, l.view.selected == 0)
     l.search()
+    l.seek()
     if !first {
         for i in 0..l.hits.len() {
             if l.hits[i].path == was {
