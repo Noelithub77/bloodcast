@@ -1,0 +1,104 @@
+/// Quicklinks: the form for one, and opening them.
+namespace bloodcast.launcher
+
+/// The form for a new quicklink or a changed one.
+pub fn Launcher.write_link(mut l: Launcher, at: Option<u64>, q: bloodcast.quicklinks.Quicklink) {
+    let fields: Vec<bloodcast.draw.FormField> = [
+        bloodcast.draw.FormField { label: "Link", hint: "https://github.com/search?q={argument name=\"query\"}", field: line(q.link), x: 214, y: 97, w: 397 },
+        bloodcast.draw.FormField { label: "Name", hint: "Search GitHub", field: line(q.name), x: 214, y: 172, w: 397 },
+        bloodcast.draw.FormField { label: "Open With", hint: "The usual program", field: line(q.open_with), x: 214, y: 247, w: 397 }
+    ]
+    l.open_form(.Link(at), fields, if at.is_some() { "Edit Quicklink" } else { "Create Quicklink" }, "Save Quicklink")
+}
+
+pub fn Launcher.keep_link(mut l: Launcher, at: Option<u64>, form: bloodcast.draw.Form) -> Act {
+    let f = form.clone()
+    let q = bloodcast.quicklinks.Quicklink { link: f.fields[0].field.text.trim().clone(), name: f.fields[1].field.text.trim().clone(), open_with: f.fields[2].field.text.trim().clone() }
+    f.fields[0].error = if q.link.is_empty() { "Link cannot be empty" } else { "" }
+    f.fields[1].error = if q.name.is_empty() { "Name cannot be empty" } else { "" }
+    // Use, aliases and hotkeys go by the name.
+    for i in 0..l.links.list.len() {
+        if l.links.list[i].name == q.name && at != .Some(i) { f.fields[1].error = "Name is in use" }
+    }
+    for i in 0..2u64 {
+        if !f.fields[i].error.is_empty() {
+            f.focus = i
+            l.view.form = .Some(f)
+            return .Redraw
+        }
+    }
+    if at is .Some(i) { l.links.list[i] = q } else { l.links.list.push(q) }
+    l.view.field.set("")
+    l.show_root()
+    .SaveLinks(if at.is_some() { "Quicklink Updated" } else { "Quicklink Created" })
+}
+
+priv fn Launcher.link_named(l: Launcher, name: str) -> Option<u64> {
+    for i in 0..l.links.list.len() {
+        if l.links.list[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Open the quicklink with this name. What was typed after its alias is the first answer.
+pub fn Launcher.use_link(mut l: Launcher, name: str) -> Act {
+    let .Some(at) = l.link_named(name) else { return .None }
+    let q = l.links.list[at].clone()
+    let asks = bloodcast.snippets.arguments(q.link, [])
+    let typed = l.after_alias("quicklink:$name")
+    if asks.is_empty() || (asks.len() == 1 && !typed.is_empty()) {
+        let answers: Vec<(str, str)> = if asks.is_empty() { [] } else { [(asks[0].name.clone(), typed)] }
+        return .OpenLink { link: q.link, with: q.open_with, answers }
+    }
+    let names: Vec<str> = asks.map(|a| a.name.clone())
+    l.open_form(.FillLink { at, names }, ask_fields(asks), q.name, "Open")
+    if !typed.is_empty() && l.view.form.clone() is .Some(f) {
+        let form = f
+        form.fields[0].field.set(typed)
+        l.view.form = .Some(form)
+    }
+    .Redraw
+}
+
+/// "gh blood" with the alias "gh": "blood".
+pub fn Launcher.after_alias(l: Launcher, id: str) -> str {
+    let alias = l.settings.aliases.get(id) ?? ""
+    let typed = l.view.field.text.trim().clone()
+    if alias.is_empty() || !typed.lower().starts_with("$alias ") { "" } else { typed[alias.len() + 1..typed.len()].trim().clone() }
+}
+
+pub fn Launcher.link_act(mut l: Launcher, action: str, name: str) -> Act {
+    let .Some(at) = l.link_named(name) else { return .None }
+    let q = l.links.list[at].clone()
+    match action {
+        "link-edit" => {
+            l.write_link(.Some(at), q)
+            .Redraw
+        }
+        "link-copy" => .Say(q.link)
+        "link-duplicate" => {
+            q.name = "${q.name} Copy"
+            l.write_link(.None, q)
+            .Redraw
+        }
+        "link-delete" => {
+            l.confirm("link:$name", "Delete Quicklink", "Are you sure you want to delete \"$name\"?", "Delete")
+            .Redraw
+        }
+        _ => .None
+    }
+}
+
+pub fn Launcher.delete_link(mut l: Launcher, name: str) -> Act {
+    l.links.list.retain(|q| q.name != name)
+    .SaveLinks("Quicklink Deleted")
+}
+
+pub fn link_actions() -> Vec<Action> {
+    [
+        Action { id: "link-edit", title: "Edit Quicklink", icon: "pencil", keys: "Ctrl E", divider: true },
+        Action { id: "link-duplicate", title: "Duplicate Quicklink", icon: "copy" },
+        Action { id: "link-copy", title: "Copy Link", icon: "copy", keys: "Ctrl Shift C" },
+        Action { id: "link-delete", title: "Delete Quicklink", icon: "trash", keys: "Ctrl D", danger: true }
+    ]
+}

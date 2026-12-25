@@ -37,6 +37,7 @@ pub struct Item {
     pub open: Vec<str> = []
 }
 
+pub const QUICKLINKS: str = "Quicklinks"
 pub const CALCULATOR: str = "calculator"
 
 pub bundle Disk = { std.sys.Fs, std.sys.Env }
@@ -61,6 +62,9 @@ priv fn commands() -> Vec<Item> {
         Item { id: "ports", title: "Open Ports", subtitle: "Developer", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plug", words: "dev server localhost listening kill port" },
         Item { id: "tray", title: "Tray Menus", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu" },
         Item { id: "emoji", title: "Search Emoji and Symbols", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:smile", words: "smiley arrows signs picker" },
+        Item { id: "files", title: "Search Files", subtitle: "Files", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:search", words: "find documents folders downloads" },
+        Item { id: "quicklinks", title: "Search Quicklinks", subtitle: "Quicklinks", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:link" },
+        Item { id: "quicklink-new", title: "Create Quicklink", subtitle: "Quicklinks", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
         Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
@@ -87,5 +91,10 @@ priv fn fallbacks(web: str) -> Vec<Item> {
         verb: "Search the Web"
         icon: "glyph:globe"
         run: ["xdg-open", web.clone()]
-    }]
+    }, fallback("files", "Search Files", "glyph:search"), fallback("clipboard", "Clipboard History", "glyph:paste"), fallback("emoji", "Search Emoji and Symbols", "glyph:smile")]
+}
+
+/// One of our own pages, opened with what was typed.
+priv fn fallback(page: str, title: str, icon: str) -> Item {
+    Item { id: "fallback:$page", title: title.clone(), kind: "Fallback", section: "", verb: title.clone(), icon: icon.clone() }
 }

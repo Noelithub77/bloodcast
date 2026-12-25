@@ -1,0 +1,14 @@
+namespace bloodcast.quicklinks
+
+test "what is typed cannot break out of its place in an address" {
+    let c = bloodcast.snippets.Context { answers: [("q", "a&b=c d/é")] }
+    assert finished("https://x.org/?q={argument name=\"q\"}&k=1", c, "/home/a") == "https://x.org/?q=a%26b%3Dc%20d%2F%C3%A9&k=1"
+    // Asked for as it is, for example a whole path.
+    assert finished("https://x.org/{argument name=\"q\" | raw}", c, "/home/a") == "https://x.org/a&b=c d/é"
+}
+
+test "files keep their spaces and bare domains become addresses" {
+    let c = bloodcast.snippets.Context {}
+    assert finished("~/My Files", c, "/home/a") == "/home/a/My Files"
+    assert finished("example.org/a", c, "/home/a") == "https://example.org/a"
+}

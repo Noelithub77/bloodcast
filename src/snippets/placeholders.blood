@@ -22,6 +22,9 @@ pub struct Context {
     /// Names and answers.
     pub answers: Vec<(str, str)> = []
     pub others: Vec<Snippet> = []
+    /// Values go into a web address, so signs with a meaning there are written as `%20` and such,
+    /// except with `| raw`.
+    pub links: bool = false
 }
 
 pub struct Filled {
@@ -194,6 +197,11 @@ priv fn filled(text: str, c: Context, outer: bool, mut ids: std.rand.Rng) -> str
             // A snippet inside a snippet may not bring in a third one.
             if outer || p.name != "snippet" {
                 let value = changed_by(answer(p, c, mut ids), p.changes)
+                if c.links && p.name != "cursor" {
+                    let done = false
+                    for change in p.changes { done = done || change == "raw" || change == "percent-encode" }
+                    if !done { value = percent(value) }
+                }
                 out = "$out${text[plain..i]}$value"
                 plain = p.end
             }

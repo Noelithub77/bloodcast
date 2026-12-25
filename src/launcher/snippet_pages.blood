@@ -8,6 +8,10 @@ pub enum Purpose {
     /// Ask what a snippet needs before using it.
     Fill { at: u64, paste: bool, names: Vec<str> }
     Import
+    /// A quicklink, by its number, or a new one.
+    Link(Option<u64>)
+    /// Ask what a quicklink needs before opening it.
+    FillLink { at: u64, names: Vec<str> }
     /// The words of a setting, or the alias or keys of an item.
     Setting { what: str, id: str, tab: u64 }
 }
@@ -23,6 +27,7 @@ pub enum Page {
     Settings
     Themes
     Emoji
+    Files
     Form { purpose: Purpose, from: u8 }
 }
 
@@ -37,6 +42,8 @@ pub fn Launcher.show_root(mut l: Launcher) {
     l.view.prefs = .None
     l.view.grid = false
     l.emoji = []
+    l.files = bloodcast.sources.Files.new("")
+    l.hits = []
     l.choose_from([])
     l.search()
 }
@@ -216,6 +223,9 @@ pub fn Launcher.confirmed(mut l: Launcher) -> Act {
     if what.starts_with("quit:") {
         return .Quit { key: what[5..what.len()].clone(), how: .Ask }
     }
+    if what.starts_with("link:") {
+        return l.delete_link(what[5..what.len()].clone())
+    }
     if what == "clips-delete" {
         return .DeleteClips
     }
@@ -268,15 +278,20 @@ priv fn Launcher.use_snippet(mut l: Launcher, at: u64, paste: bool) -> Act {
     if asks.is_empty() {
         return .Use { text, answers: [], paste }
     }
+    let names: Vec<str> = asks.map(|a| a.name.clone())
+    l.open_form(.Fill { at, paste, names }, ask_fields(asks), l.library.list[at].name.clone(), if paste { "Paste" } else { "Copy to Clipboard" })
+    .Redraw
+}
+
+/// A field for each thing that has to be asked.
+pub fn ask_fields(asks: Vec<bloodcast.snippets.Argument>) -> Vec<bloodcast.draw.FormField> {
     let fields: Vec<bloodcast.draw.FormField> = []
-    let names: Vec<str> = []
     for i in 0..asks.len() {
         let a = asks[i].clone()
         let f = bloodcast.edit.Field.new()
         if !a.options.is_empty() {
             f.set(if a.default.is_empty() { a.options[0].clone() } else { a.default.clone() })
         }
-        names.push(a.name.clone())
         fields.push(bloodcast.draw.FormField {
             label: if a.name.is_empty() { "Argument" } else { a.name }
             hint: a.default
@@ -287,8 +302,7 @@ priv fn Launcher.use_snippet(mut l: Launcher, at: u64, paste: bool) -> Act {
             w: 397
         })
     }
-    l.open_form(.Fill { at, paste, names }, fields, l.library.list[at].name.clone(), if paste { "Paste" } else { "Copy to Clipboard" })
-    .Redraw
+    fields
 }
 
 pub fn Launcher.open_form(mut l: Launcher, purpose: Purpose, fields: Vec<bloodcast.draw.FormField>, title: str, button: str) {
@@ -314,7 +328,7 @@ priv fn listed(tags: Vec<str>) -> str {
     out
 }
 
-priv fn line(text: str) -> bloodcast.edit.Field {
+pub fn line(text: str) -> bloodcast.edit.Field {
     let f = bloodcast.edit.Field.new()
     f.set(text)
     f
@@ -344,6 +358,12 @@ pub fn Launcher.submit(mut l: Launcher) -> Act {
     let .Some(f) = l.view.form.clone() else { return .None }
     let .Form { purpose, .. } = l.page.clone() else { return .None }
     match purpose {
+        .Link(at) => l.keep_link(at, f)
+        .FillLink { at, names } => {
+            let answers: Vec<(str, str)> = []
+            for i in 0..names.len() { answers.push((names[i].clone(), f.fields[i].field.text.clone())) }
+            .OpenLink { link: l.links.list[at].link.clone(), with: l.links.list[at].open_with.clone(), answers }
+        }
         .Setting { what, id, tab } => l.keep_setting(what, id, tab, f)
         .Import => {
             let path = f.fields[0].field.text.trim().clone()

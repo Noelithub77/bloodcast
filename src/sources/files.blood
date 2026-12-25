@@ -1,0 +1,146 @@
+/// The files in the person's folders, gathered while the page for them is open. Nothing is kept on
+/// the disk and nothing runs in the background: folders are read level by level in short turns, so
+/// what lies near the top is found first and typing never waits.
+namespace bloodcast.sources
+
+pub struct Files {
+    /// All names after each other, with a line break behind each.
+    priv names: Vec<u8> = []
+    /// Where each name starts, the folder it is in, and whether it is a folder itself.
+    priv starts: Vec<u32> = []
+    priv parents: Vec<u32> = []
+    priv folder: Vec<bool> = []
+    /// Folders found so far; those from `next` on are still to be read.
+    priv dirs: Vec<str> = []
+    priv next: u64 = 0
+}
+
+pub struct FileHit { pub name: str, pub path: str, pub folder: bool }
+
+/// Enough for a large home; more would cost memory for files nobody looks for by name.
+priv const MOST_FILES: u64 = 600000
+/// Folders full of what programs made.
+priv const SKIPPED: str = " node_modules target build dist out __pycache__ venv vendor bower_components AppData "
+
+/// Nothing to read without a folder.
+pub fn Files.new(home: str) -> Files { Files { dirs: if home.is_empty() { [] } else { [home.clone()] } } }
+
+pub fn Files.done(f: Files) -> bool { f.next >= f.dirs.len() || f.starts.len() >= MOST_FILES }
+
+pub fn Files.count(f: Files) -> u64 { f.starts.len() }
+
+/// Read more folders for `span` nanoseconds.
+pub fn Files.read(mut f: Files, span: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let end = std.sys.Clock.now() + span
+    while !f.done() && std.sys.Clock.now() < end {
+        let at = f.next
+        f.next += 1
+        let dir = f.dirs[at].clone()
+        let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+        for e in found {
+            if e.name.starts_with(".") {
+                continue
+            }
+            let folder = e.kind == .Dir
+            f.starts.push(f.names.len().to_u32())
+            f.parents.push(at.to_u32())
+            f.folder.push(folder)
+            for b in std.bytes.of_str(e.name) { f.names.push(b) }
+            f.names.push('\n')
+            // Links to folders are not followed, so there are no circles.
+            if folder && !SKIPPED.contains(" ${e.name} ") { f.dirs.push("$dir/${e.name}") }
+        }
+    }
+}
+
+priv fn small(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+priv fn Files.name(f: Files, i: u64) -> str {
+    let from = f.starts[i].to_u64()
+    let to = if i + 1 < f.starts.len() { f.starts[i + 1].to_u64() - 1 } else { f.names.len() - 1 }
+    let out: Vec<u8> = []
+    for k in from..to { out.push(f.names[k]) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The entry a byte belongs to.
+priv fn Files.owner(f: Files, at: u64) -> u64 {
+    let (low, high) = (0u64, f.starts.len())
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if f.starts[middle].to_u64() <= at { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// Files whose name has the first word typed and whose path has the others, the best first.
+pub fn Files.find(f: Files, want: str, most: u64) -> Vec<FileHit> {
+    let words: Vec<str> = []
+    for w in want.trim().lower().split(" ") {
+        if !w.is_empty() { words.push(w.clone()) }
+    }
+    let out: Vec<FileHit> = []
+    if words.is_empty() {
+        return out
+    }
+    let first = std.bytes.of_str(words[0]).clone()
+    let hits: Vec<(u64, u64)> = []
+    let (at, n) = (0u64, f.names.len())
+    while at + first.len() <= n && hits.len() < 4000 {
+        if small(f.names[at]) != first[0] {
+            at += 1
+            continue
+        }
+        let k: u64 = 1
+        while k < first.len() && small(f.names[at + k]) == first[k] { k += 1 }
+        if k < first.len() {
+            at += 1
+            continue
+        }
+        let i = f.owner(at)
+        let start = f.starts[i].to_u64()
+        let end = if i + 1 < f.starts.len() { f.starts[i + 1].to_u64() - 1 } else { n - 1 }
+        let fits = true
+        if words.len() > 1 {
+            let path = "${f.dirs[f.parents[i].to_u64()]}/${f.name(i)}".lower()
+            for w in words { fits = fits && path.contains(w) }
+        }
+        if fits {
+            // A whole name, then the start of one, then the start of a word; short names first.
+            let edge = at == start || f.names[at - 1] == ' ' || f.names[at - 1] == '-' || f.names[at - 1] == '_' || f.names[at - 1] == '.'
+            let after = at + first.len()
+            let whole = at == start && (after == end || f.names[after] == '.')
+            let rank: u64 = if whole { 0 } else if at == start { 1 } else if edge { 2 } else { 3 }
+            hits.push((rank * 1_000_000 + (end - start) * 100 + (if f.folder[i] { 0 } else { 1 }), i))
+        }
+        // The next file: one name counts once.
+        at = end + 1
+    }
+    hits.sort_by_key(|h| (h.0, h.1))
+    for (_, i) in hits {
+        if out.len() >= most { break }
+        let name = f.name(i)
+        out.push(FileHit { path: "${f.dirs[f.parents[i].to_u64()]}/$name", name, folder: f.folder[i] })
+    }
+    out
+}
+
+/// What was put into the usual folders last, for before anything is typed.
+pub fn recent_files(home: str, most: u64) -> Vec<FileHit> needs { std.sys.Fs } {
+    let all: Vec<(u64, str, str, bool)> = []
+    for dir in ["Downloads", "Desktop", "Documents", "Pictures", "Pictures/Screenshots", "Videos"] {
+        let found: Vec<std.sys.DirEntry> = std.sys.Fs.list("$home/$dir") ?? []
+        for e in found {
+            if e.name.starts_with(".") || all.len() > 3000 { continue }
+            let path = "$home/$dir/${e.name}"
+            let when = try { std.sys.Fs.stat(path)?.modified.ns.to_u64() } catch { _ => 0 }
+            all.push((u64.MAX - when, e.name.clone(), path, e.kind == .Dir))
+        }
+    }
+    all.sort_by_key(|a| (a.0, a.1.clone()))
+    let out: Vec<FileHit> = []
+    for (_, name, path, folder) in all {
+        if out.len() < most { out.push(FileHit { name: name.clone(), path: path.clone(), folder }) }
+    }
+    out
+}

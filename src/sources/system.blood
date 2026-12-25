@@ -2,7 +2,14 @@
 namespace bloodcast.sources
 
 /// Id, title, icon, what runs, and the question asked first.
-priv const PLAIN: str = "lock|Lock Screen|lock|loginctl lock-session|
+priv const PLAIN: str = "mute|Toggle Mute|speaker|wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle|
+volume-up|Turn Volume Up|speaker|wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+|
+volume-down|Turn Volume Down|speaker|wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-|
+play|Play or Pause|play|playerctl play-pause|
+next-track|Next Track|play|playerctl next|
+previous-track|Previous Track|play|playerctl previous|
+trash|Empty Trash|trash|gio trash --empty|Everything in the trash is deleted and cannot be brought back.
+lock|Lock Screen|lock|loginctl lock-session|
 suspend|Sleep|moon|systemctl suspend|
 logout|Log Out|logout|loginctl terminate-session self|Log out and close everything?
 reboot|Restart|reset|systemctl reboot|Restart the computer now?

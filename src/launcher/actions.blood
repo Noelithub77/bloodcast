@@ -34,6 +34,9 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
         }
         return out
     }
+    if i.section == bloodcast.sources.QUICKLINKS {
+        for a in link_actions() { out.push(a.clone()) }
+    }
     if !i.path.is_empty() {
         out.push(Action { id: "reveal", title: "Show in File Manager", icon: "folder", keys: "Ctrl Alt ↵" })
     }

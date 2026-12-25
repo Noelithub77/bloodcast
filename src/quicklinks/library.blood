@@ -1,0 +1,50 @@
+/// Links with places to fill in, in `~/.config/bloodcast/quicklinks.json`. The format is the one
+/// Raycast exports; other programs and agents may edit the file.
+namespace bloodcast.quicklinks
+
+@derive(std.Json, Eq, Show)
+pub struct Quicklink {
+    pub name: str
+    /// A web address, a file, a folder or a link of a program, with placeholders as in snippets.
+    pub link: str
+    /// The program to open it with, such as "firefox"; empty for the usual one.
+    @std.Json(rename: "openWith", omit_empty: true) pub open_with: str = ""
+}
+
+pub struct Links {
+    pub list: Vec<Quicklink> = []
+    /// The file is there but makes no sense, so it must not be written over.
+    pub broken: bool = false
+}
+
+pub fn Links.load() -> Links needs { std.sys.Fs, std.sys.Env } {
+    let path = "${bloodcast.snippets.library_dir()}/quicklinks.json"
+    let text = std.sys.Fs.read_text(path) ?? "[]"
+    match (try std.json.decode<Vec<Quicklink>>(text)).ok() {
+        .Some(list) => Links { list }
+        .None => Links { broken: true }
+    }
+}
+
+/// `false` when nothing was written.
+pub fn Links.save(l: Links) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if l.broken {
+        return false
+    }
+    bloodcast.launcher.replace_file(bloodcast.snippets.library_dir(), "quicklinks.json", "${std.json.encode_pretty(l.list)}\n")
+    true
+}
+
+/// Whether it leads to the web or a program, where values have to be written with `%20` and such.
+pub fn is_address(link: str) -> bool { link.contains("://") || link.starts_with("mailto:") }
+
+/// The link filled in. A bare domain gets its "https://", and `~/` its folder.
+pub fn finished(link: str, c: bloodcast.snippets.Context, home: str) -> str {
+    let context = c.clone()
+    context.links = is_address(link)
+    let text = bloodcast.snippets.fill(link, context).text.trim().clone()
+    if text.starts_with("~/") {
+        return "$home${text[1..text.len()]}"
+    }
+    if is_address(text) || text.starts_with("/") || !text.contains(".") || text.contains(" ") { text } else { "https://$text" }
+}

@@ -7,7 +7,8 @@ priv const HELP: str = "bloodcast: a launcher for Hyprland
 
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
-  bloodcast toggle clipboard|projects|snippets|windows|processes|ports|tray|emoji|themes|settings
+  bloodcast toggle clipboard|projects|snippets|windows|processes|ports|tray|files|
+                   emoji|quicklinks|themes|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast show     open it, starting it if needed
@@ -37,6 +38,8 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "ports" => 'o'
                     "themes" => 'k'
                     "emoji" => 'e'
+                    "files" => 'f'
+                    "quicklinks" => 'l'
                     "settings" => 'g'
                     _ => 0
                 }
@@ -83,6 +86,8 @@ priv struct App {
     tray: Vec<bloodcast.sources.TrayApp> = []
     /// Open ports, and the process that has each.
     ports: Vec<(u64, u64)> = []
+    /// When found files are shown again, in nanoseconds.
+    shown_files: u64 = 0
     /// The tray has to be asked again, once the first picture is on the screen.
     look: bool = false
     sample: bloodcast.sources.Sample = bloodcast.sources.Sample {}
@@ -218,6 +223,8 @@ priv fn App.run_id(mut a: App, id: str) needs { Host } {
 priv fn App.prepare(mut a: App) -> bool needs { Host } {
     // Read again on every opening, so that new apps and projects are there at once.
     let readable = a.read_settings()
+    a.launcher.links = bloodcast.quicklinks.Links.load()
+    a.launcher.library = bloodcast.snippets.Library.load()
     let items = a.gather()
     a.launcher.target = match bloodcast.sys.active_window() {
         .Some(w) => w.app()
@@ -226,7 +233,6 @@ priv fn App.prepare(mut a: App) -> bool needs { Host } {
     if std.sys.Clock.now() - a.closed > a.launcher.settings.search_seconds * 1_000_000_000 {
         a.launcher.clear()
     }
-    a.launcher.library = bloodcast.snippets.Library.load()
     a.launcher.ahead = seconds_ahead()
     a.launcher.now = now_ns().to_u64() / 1_000_000_000
     a.favorites = bloodcast.launcher.Favorites.load()
@@ -256,6 +262,9 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     if s.show_running {
         for i in bloodcast.sources.program_items(running) { items.push(i.clone()) }
+    }
+    for q in a.launcher.links.list {
+        items.push(bloodcast.sources.Item { id: "quicklink:${q.name}", title: q.name.clone(), kind: "Quicklink", section: bloodcast.sources.QUICKLINKS, verb: "Open Quicklink", icon: "glyph:link", words: q.link.clone() })
     }
     if s.show_snippets {
         for n in a.launcher.library.list {
@@ -327,6 +336,18 @@ priv fn App.read_icons(mut a: App) needs { Host } {
 
 /// Newer numbers for the page of programs, and again in a while as long as it is open.
 priv fn App.tick(mut a: App) needs { Host } {
+    if a.open && a.launcher.letter() == 'f' {
+        if !a.launcher.files.done() {
+            a.launcher.files.read(8_000_000)
+            // Newer finds are shown now and then, not on every turn.
+            if a.launcher.files.done() || std.sys.Clock.now() > a.shown_files {
+                a.shown_files = std.sys.Clock.now() + 300_000_000
+                if a.launcher.refind() { a.dirty = true }
+            }
+            a.window.tick_in(1)
+        }
+        return
+    }
     let waiting = a.returning.clone()
     a.returning = []
     for back in waiting {
@@ -438,14 +459,38 @@ priv fn App.hide(mut a: App) needs { Host } {
     a.open = false
     a.closed = std.sys.Clock.now()
     a.running_known = false
+    // The index can be large, and is out of date by the next time.
+    if a.launcher.letter() == 'f' { a.launcher.clear() }
 }
 
 priv fn App.paint(mut a: App) needs { Host } {
     a.dirty = false
+    let path = a.launcher.wants_preview()
+    if !path.is_empty() { a.launcher.preview(beginning(path)) }
     let material = a.launcher.settings.material.clone()
     a.painter.wear(a.launcher.theme(), material, bloodcast.sys.blurs(), if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
+}
+
+/// The first lines of a text file; nothing of any other.
+priv fn beginning(path: str) -> str needs { std.sys.Fs } {
+    let got = std.bytes.Bytes.new()
+    let _ = try {
+        // Pipes and devices would make us wait, so only plain files are opened.
+        if std.sys.Fs.stat(path)?.kind != .File { return "" }
+        let file = std.sys.Fs.open(path, .Read)?
+        let n = std.sys.Fs.read_at(file, 0, 2000, mut got) ?? 0
+        std.sys.Fs.close(move file) ?? ()
+        n
+    } catch { _ => 0 }
+    let bytes = (move got).into_vec()
+    for b in bytes {
+        if b == 0 { return "" }
+    }
+    let text = std.text.from_utf8_lossy(bytes)
+    // The last letter may be cut in half; a file with more broken ones is no text.
+    if text[0..text.floor_char_boundary(if text.len() > 8 { text.len() - 8 } else { text.len() })].contains("\u{fffd}") { "" } else { text }
 }
 
 /// Do what a letter from `bloodcast toggle` and friends asks for.
@@ -479,6 +524,13 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
             a.window.tick_in(2000)
         }
         'g' => a.launcher.show_settings()
+        'l' => a.launcher.show_section(bloodcast.sources.QUICKLINKS, "Search quicklinks...")
+        'f' => {
+            a.launcher.newest = bloodcast.sources.recent_files(bloodcast.sys.home(), 40)
+            a.launcher.show_files()
+            a.launcher.files = bloodcast.sources.Files.new(bloodcast.sys.home())
+            a.window.tick_in(1)
+        }
         'k' => a.launcher.show_themes()
         'e' => {
             a.launcher.often = a.usage.best("emoji:", seconds(), 16)
@@ -572,6 +624,15 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
         .End { program, how } => a.end(program, how)
         .Quit { key, how } => {
             if a.launcher.behind(key) is .Some(p) { a.end(p, how) }
+        }
+        .SaveLinks(said) => {
+            if a.launcher.links.save() { a.tell(said) } else { a.complain("quicklinks.json has a mistake in it, so nothing was saved") }
+            a.look = true
+        }
+        .OpenLink { link, with, answers } => a.open_link(link, with, answers)
+        .CopyFile(path) => {
+            a.window.set_clipboard_data("text/uri-list", std.bytes.of_str("file://${bloodcast.snippets.percent(path).replace("%2F", "/")}\r\n"))
+            a.tell("File Copied")
         }
         .UseEmoji { text, paste } => {
             a.usage.add("emoji:$text", seconds())
@@ -676,6 +737,8 @@ priv fn page_of(id: str) -> u8 {
         "ports" => 'o'
         "themes" => 'k'
         "emoji" => 'e'
+        "files" => 'f'
+        "quicklinks" => 'l'
         _ => 0
     }
 }
@@ -715,6 +778,21 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
                 let _ = a.launcher.snippet_act(item.id, 0)
             }
         }
+        return
+    }
+    if item.id == "quicklink-new" {
+        a.launcher.write_link(.None, bloodcast.quicklinks.Quicklink { name: "", link: "" })
+        return
+    }
+    if item.id.starts_with("quicklink:") {
+        a.usage.add(item.id, seconds())
+        a.act(a.launcher.use_link(item.title))
+        return
+    }
+    if item.id.starts_with("fallback:") && item.run.is_empty() {
+        let typed = a.launcher.view.field.text.clone()
+        a.turn_to(page_of(item.id[9..item.id.len()].clone()))
+        let _ = a.launcher.insert(typed)
         return
     }
     let query = bloodcast.snippets.percent(a.launcher.view.field.text.trim())
@@ -842,6 +920,21 @@ priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: 
         a.before_id = old_id
         a.window.wake_in(700)
     }
+}
+
+priv fn App.open_link(mut a: App, link: str, with: str, answers: Vec<(str, str)>) needs { Host } {
+    let c = bloodcast.snippets.Context {
+        clipboard: a.recent(a.window.copied_text())
+        selection: a.window.marked_text()
+        now: now_ns()
+        ahead: a.launcher.ahead
+        seed: random()
+        answers: answers.clone()
+    }
+    let to = bloodcast.quicklinks.finished(link, c, bloodcast.sys.home())
+    a.launcher.clear()
+    a.hide()
+    launch(if with.is_empty() { ["xdg-open", to] } else { [with.clone(), to] })
 }
 
 /// The texts copied last, for `{clipboard offset=1}`.

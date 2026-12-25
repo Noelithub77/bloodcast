@@ -192,12 +192,13 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
     match l.page {
         .Clips => 'c'
         .Snippets => 'n'
-        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else if s == bloodcast.sources.PORTS { 'o' } else { 'w' }
+        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else if s == bloodcast.sources.PORTS { 'o' } else if s == bloodcast.sources.QUICKLINKS { 'l' } else { 'w' }
         .Programs => 'p'
         .TrayMenu => 'y'
         .Settings => 'g'
         .Themes => 'k'
         .Emoji => 'e'
+        .Files => 'f'
         _ => 't'
     }
 }
