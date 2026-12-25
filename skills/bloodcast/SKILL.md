@@ -28,10 +28,12 @@ out/bloodcast quit; out/bloodcast show
 | `src/sources/` | What can be found: one file for each source |
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
 | `src/snippets/` | The snippet file and its placeholders |
+| `src/clips/` | The clipboard history |
+| `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
 | `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
-| `src/sys/` | The control socket, and the only file that calls C |
+| `src/sys/` | The control socket, Hyprland, D-Bus, and the only file that calls C |
 | `src/main.blood` | The command line and the event loop |
 
 ## Add a source
@@ -51,10 +53,28 @@ out/bloodcast quit; out/bloodcast show
 | File | Holds |
 |---|---|
 | `~/.config/bloodcast/snippets.json` | Snippets, see below |
+| `~/.config/bloodcast/settings.json` | Settings, see below |
 | `~/.config/bloodcast/favorites` | Item ids, one a line, in order |
 | `~/.local/state/bloodcast/usage` | Times opened, last time, id |
+| `~/.local/share/bloodcast/clipboard/` | The clipboard history. It is private: do not read or print it unless asked |
 
 `plan/launcher/raycast.md` has the sizes, colours and keys to follow.
+
+## Change settings
+
+`~/.config/bloodcast/settings.json` is read on every opening. Leave out what should stay as it is:
+
+```json
+{ "clipboard": { "keep_days": 90, "skip_apps": ["KeePassXC"] }, "commands": { "suspend": "my-suspend" } }
+```
+
+- `clipboard`: `record`, `keep_days` (0 keeps all), `most_megabytes`, `pictures`, `skip_passwords`, `skip_apps`, `paste` (Enter pastes instead of copying), `erase_on_start`, `keep_after_close`.
+- `commands` replaces what `lock`, `suspend`, `logout`, `reboot` and `shutdown` run.
+- `search_seconds`: how long a closed search is kept.
+
+## Bind keys
+
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `processes` or `tray` for one page. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 

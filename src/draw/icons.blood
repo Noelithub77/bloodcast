@@ -57,6 +57,7 @@ priv fn Icons.find(i: Icons, name: str) -> str needs { Disk } {
         return name.clone()
     }
     let dirs = icon_dirs()
+    let wrapped = ""
     for theme in i.themes {
         for dir in dirs {
             let base = "$dir/$theme"
@@ -67,7 +68,10 @@ priv fn Icons.find(i: Icons, name: str) -> str needs { Disk } {
                 for kind in ["svg", "png"] {
                     let path = "$base/$place/$name.$kind"
                     if there(path) {
-                        return path
+                        if kind == "png" || !loses_parts(path) {
+                            return path
+                        }
+                        if wrapped.is_empty() { wrapped = path }
                     }
                 }
             }
@@ -79,7 +83,13 @@ priv fn Icons.find(i: Icons, name: str) -> str needs { Disk } {
             return path
         }
     }
-    ""
+    wrapped
+}
+
+/// The renderer leaves out pictures inside an SVG and does not clip. Another theme's icon is better.
+priv fn loses_parts(path: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    text.contains("<image") || text.contains("clip-path")
 }
 
 /// `size` pixels square. Empty when there is no such icon or it cannot be read.

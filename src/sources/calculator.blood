@@ -242,9 +242,15 @@ pub fn calculate(text: str) -> Option<Answer> {
             continue
         }
         let v = if a.kind == "c" { from_celsius(to_celsius(n, a.name), b.name) } else { n * a.size / b.size }
-        return .Some(Answer { question: text.trim().clone(), answer: "${said_number(v)} ${parts[1].trim()}", left: a.name, right: b.name })
+        return .Some(Answer { question: text.trim().clone(), answer: "${said_number(rounded(v))} ${parts[1].trim()}", left: a.name, right: b.name })
     }
     .None
+}
+
+/// Four places are plenty for a length or a temperature, unless it is tiny.
+priv fn rounded(v: f64) -> f64 {
+    let a = std.f64.abs(v)
+    if a < 0.01 || a > 1.0e9 { v } else { std.f64.floor(v * 10000.0 + 0.5) / 10000.0 }
 }
 
 priv fn to_celsius(v: f64, name: str) -> f64 {
