@@ -1,0 +1,126 @@
+/// The names of files, packed so that all of them can be searched between two pictures. Names lie
+/// after each other, folder by folder, each with a zero behind it and a `/` before that for a
+/// folder. Where a name lies tells its folder, so nothing else is kept for each file.
+namespace bloodcast.files
+
+pub struct Files {
+    /// As they came, so that taking more in copies nothing.
+    priv parts: Vec<Part> = []
+    /// For each folder, where its own name is and where the names in it begin, both rising. Folder 0
+    /// stands for nothing and holds the names of `roots`, which are folders 1, 2 and so on.
+    priv own: Vec<u32> = []
+    priv inside: Vec<u32> = []
+    priv roots: Vec<str> = []
+    pub count: u64 = 0
+    /// Everything has been read.
+    pub done: bool = false
+}
+
+/// Names that lie from `base` on. Begins with a zero and ends with `PAD` of them, so looking around
+/// a name never leaves it.
+priv struct Part { base: u64, names: Vec<u8> }
+
+pub struct FileHit { pub name: str, pub path: str, pub folder: bool }
+
+/// What the reader found since the last time; places count from the beginning of all names.
+pub struct Batch {
+    /// Which `Ask` this answers.
+    pub number: u64
+    priv roots: Vec<str> = []
+    priv part: Part
+    priv own: Vec<u32> = []
+    priv inside: Vec<u32> = []
+    priv count: u64 = 0
+    pub done: bool = false
+}
+
+/// Zeros behind the last name. A word looks at most this far ahead.
+priv const PAD: u64 = 192
+
+pub fn Files.new() -> Files { Files {} }
+
+/// Copied, because libc gives memory back to the system only when the thread that made the window
+/// asked for it.
+pub fn Files.take(mut f: Files, b: Batch) {
+    if !b.roots.is_empty() { f.roots = b.roots.clone() }
+    let names: Vec<u8> = Vec.with_capacity(b.part.names.len())
+    names.push_bytes(b.part.names)
+    f.parts.push(Part { base: b.part.base, names })
+    f.own.append_copy(b.own)
+    f.inside.append_copy(b.inside)
+    f.count += b.count
+    f.done = b.done
+}
+
+/// So many that one thread takes too long to search them.
+pub fn Files.many(f: Files) -> bool { f.count > 50_000 }
+
+/// The last of `rising` that is not above `at`.
+priv fn last_up_to(rising: Vec<u32>, at: u64) -> u64 {
+    let (low, high) = (0u64, rising.len())
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if rising[middle].to_u64() <= at { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// Where the name around a byte begins, and the zero behind it.
+@inline
+priv fn begin_of(names: [u8], at: u64) -> u64 {
+    let from = at
+    while from >= 32 {
+        let zeros = (std.simd.u8x32.load(names, from - 32) == 0u8).bitmask()
+        if zeros != 0 { return from - zeros.leading_zeros().to_u64() }
+        from -= 32
+    }
+    while from > 0 && names[from - 1] != 0 { from -= 1 }
+    from
+}
+
+@inline
+priv fn end_of(names: [u8], at: u64) -> u64 {
+    let to = at
+    while to + 32 <= names.len {
+        let zeros = (std.simd.u8x32.load(names, to) == 0u8).bitmask()
+        if zeros != 0 { return to + zeros.trailing_zeros().to_u64() }
+        to += 32
+    }
+    names.len
+}
+
+/// The name at `from`, with the `/` of a folder.
+fn Files.name(f: Files, from: u64) -> [u8] {
+    let (low, high) = (0u64, f.parts.len())
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if f.parts[middle].base <= from { low = middle } else { high = middle }
+    }
+    let names: [u8] = f.parts[low].names
+    let at = from - f.parts[low].base
+    names[at..end_of(names, at)]
+}
+
+fn Files.hit(f: Files, from: u64) -> FileHit {
+    let all = f.name(from)
+    let folder = all.len > 0 && all[all.len - 1] == '/'
+    let name = std.text.from_utf8_lossy(all[0..(if folder { all.len - 1 } else { all.len })].to_vec())
+    let dir = last_up_to(f.inside, from)
+    let path = if dir == 0 { f.path(last_up_to(f.own, from)) } else { "${f.path(dir)}/$name" }
+    FileHit { name, path, folder }
+}
+
+fn Files.path(f: Files, dir: u64) -> str {
+    let names: Vec<str> = []
+    let at = dir
+    while at > f.roots.len() {
+        let from = f.own[at].to_u64()
+        let name = f.name(from)
+        names.push(std.text.from_utf8_lossy(name[0..name.len - 1].to_vec()))
+        at = last_up_to(f.inside, from)
+    }
+    let out = if at > 0 { f.roots[at - 1].clone() } else { "" }
+    names.reverse()
+    for n in names { out.push("/$n") }
+    out
+}

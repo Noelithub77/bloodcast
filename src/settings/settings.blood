@@ -33,6 +33,8 @@ pub struct Settings {
     pub show_running: bool = true
     pub show_snippets: bool = true
     pub show_projects: bool = true
+    /// Folders that file search looks in besides Downloads, Documents and the like; `~/` is the home.
+    pub search_folders: Vec<str> = []
     /// Where "Search the Web" goes; `{query}` becomes what was typed.
     pub web: str = "https://www.google.com/search?q={query}"
     /// The name of a theme, and what the panel is made of: solid, glass, acrylic or mica. Empty for

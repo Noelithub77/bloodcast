@@ -22,9 +22,12 @@ pub struct Launcher {
     /// Nothing fitted, so slips of the finger are forgiven.
     priv loose: bool = false
     /// The index of files while their page is open, what was there first, and what is shown.
-    pub files: bloodcast.sources.Files = bloodcast.sources.Files.new("")
-    pub newest: Vec<bloodcast.sources.FileHit> = []
-    pub hits: Vec<bloodcast.sources.FileHit> = []
+    pub files: bloodcast.files.Files = bloodcast.files.Files.new()
+    pub newest: Vec<bloodcast.files.FileHit> = []
+    pub hits: Vec<bloodcast.files.FileHit> = []
+    /// What `hits` were found for, and whether `seek` has to find others.
+    priv sought: str = ""
+    priv seeking: bool = false
     /// Those used most, best first.
     pub often: Vec<str> = []
     /// The theme from before one is tried out.

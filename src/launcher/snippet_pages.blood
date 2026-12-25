@@ -44,7 +44,7 @@ pub fn Launcher.show_root(mut l: Launcher) {
     l.view.prefs = .None
     l.view.grid = false
     l.emoji = []
-    l.files = bloodcast.sources.Files.new("")
+    l.files = bloodcast.files.Files.new()
     l.hits = []
     l.choose_from([])
     l.search()
