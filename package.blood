@@ -4,15 +4,15 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.23"
     entry: "bloodcast.main"
-    // `src/sys/descriptors.blood` uses the first four, `src/win32/api.blood` the rest, on Windows only.
+    // `src/sys/descriptors.blood` uses the first five, `src/win32/api.blood` the rest, on Windows only.
     ffi: Ffi {
-        symbols: ["malloc", "memcpy", "sendmsg", "recvmsg",
+        symbols: ["malloc", "malloc_trim", "memcpy", "sendmsg", "recvmsg",
             "AddClipboardFormatListener", "AllowSetForegroundWindow", "CloseClipboard", "CloseHandle", "CoInitializeEx",
             "CreateCompatibleDC", "CreateDIBSection", "CreateToolhelp32Snapshot", "CreateWindowExW", "DeleteDC",
             "DeleteObject", "DestroyIcon", "DispatchMessageW", "DragQueryFileW", "DwmFlush", "DwmGetWindowAttribute",
             "EmptyClipboard", "FindWindowW", "GetClipboardData", "GetClipboardOwner", "GetCursorPos",
             "GetDC", "GetDIBits", "GetDpiForMonitor", "GetForegroundWindow", "GetIconInfo",
-            "GetKeyState", "GetModuleHandleW", "GetMonitorInfoW", "GetProcAddress", "GetProcessTimes",
+            "GetKeyState", "GetModuleHandleW", "GetMonitorInfoW", "GetObjectW", "GetProcAddress", "GetProcessTimes",
             "GetTopWindow", "GetWindow", "GetWindowLongPtrW", "GetWindowTextW", "GetWindowThreadProcessId",
             "GlobalAlloc", "GlobalFree", "GlobalLock", "GlobalSize", "GlobalUnlock",
             "IsClipboardFormatAvailable", "IsIconic", "IsWindowVisible", "K32GetProcessMemoryInfo", "LoadCursorW",

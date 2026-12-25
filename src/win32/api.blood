@@ -122,6 +122,10 @@ pub struct FileInfo {
 @repr(C) @derive(Copy)
 pub struct IconInfo { pub is_icon: i32 = 0, pub x: u32 = 0, pub y: u32 = 0, pub gap: u32 = 0, pub mask: u64 = 0, pub color: u64 = 0 }
 
+/// `BITMAP`
+@repr(C) @derive(Copy)
+pub struct Picture { pub kind: i32 = 0, pub w: i32 = 0, pub h: i32 = 0, pub row: i32 = 0, pub depth: u64 = 0, pub bits: u64 = 0 }
+
 pub extern service Win {
     fn module(name: u64) -> u64 = "GetModuleHandleW";
     fn function(module: u64, @ptr name: [u8]) -> u64 = "GetProcAddress";
@@ -168,6 +172,7 @@ pub extern service Win {
     fn get_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut bits: [u32], mut info: Bitmap, usage: u32) -> i32 = "GetDIBits";
     fn select(dc: u64, thing: u64) -> u64 = "SelectObject";
     fn delete(thing: u64) -> i32 = "DeleteObject";
+    fn picture(thing: u64, size: i32, mut out: Picture) -> i32 = "GetObjectW";
 
     fn hotkey(window: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey";
     fn no_hotkey(window: u64, id: i32) -> i32 = "UnregisterHotKey";

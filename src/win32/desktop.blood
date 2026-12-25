@@ -85,13 +85,15 @@ pub fn icon_of(path: str) -> (u64, u64, Vec<u8>) needs { Win } {
     let parts = IconInfo {}
     let _ = Win.icon_info(info.icon, mut parts)
     let _ = Win.drop_icon(info.icon)
-    let size: i32 = 32
+    // Bigger than 32 on a scaled screen.
+    let real = Picture {}
+    let known = parts.color != 0 && Win.picture(parts.color, 32, mut real) != 0
     let out: Vec<u8> = []
-    if parts.color != 0 {
+    if known && real.w > 0 && real.h > 0 && real.w <= 512 && real.h <= 512 {
         let dc = Win.dc(0)
-        let pixels: Vec<u32> = Vec.filled(1024, 0u32)
-        let ask = Bitmap { w: size, h: 0 - size }
-        if Win.get_bits(dc, parts.color, 0, 32, mut pixels, mut ask, 0) == 32 {
+        let pixels: Vec<u32> = Vec.filled(real.w.to_u64() * real.h.to_u64(), 0u32)
+        let ask = Bitmap { w: real.w, h: 0 - real.h }
+        if Win.get_bits(dc, parts.color, 0, real.h.to_u32(), mut pixels, mut ask, 0) == real.h {
             let clear = true
             for v in pixels { clear = clear && v >> 24 == 0 }
             for v in pixels {
@@ -102,12 +104,14 @@ pub fn icon_of(path: str) -> (u64, u64, Vec<u8>) needs { Win } {
             }
         }
         let _ = Win.release(0, dc)
+    }
+    if parts.color != 0 {
         let _ = Win.delete(parts.color)
     }
     if parts.mask != 0 {
         let _ = Win.delete(parts.mask)
     }
-    if out.is_empty() { (0, 0, []) } else { (32, 32, out) }
+    if out.is_empty() { (0, 0, []) } else { (real.w.to_u64(), real.h.to_u64(), out) }
 }
 
 @derive(Copy)

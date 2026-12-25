@@ -502,6 +502,7 @@ priv fn App.hide(mut a: App) needs { Host } {
     a.running_known = false
     // The index can be large, and is out of date by the next time.
     if a.launcher.letter() == 'f' { a.launcher.clear() }
+    bloodcast.sys.give_back()
 }
 
 priv fn App.paint(mut a: App) needs { Host } {

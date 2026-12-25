@@ -195,6 +195,7 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
 /// Give back what is only needed while the panel is open.
 pub fn Painter.rest(mut p: Painter) {
     p.canvas = Canvas {}
+    p.moves.before = Canvas {}
     p.icons.rest()
     p.fonts.emoji.rest()
 }
