@@ -652,7 +652,7 @@ pub fn Desk.body(mut d: Desk) needs { Desktop } {
             d.painter.text(text, x, cy, size, weight, color, 0.0)
             if r.done || p.kind == .Struck || p.kind == .Link {
                 let at = if p.kind == .Link && !r.done { cy + (size * 0.5).to_i32() } else { cy + 1 }
-                let (rx, ry, rw) = (d.painter.real(x), d.painter.down(at), d.painter.real(x + p.wide))
+                let (rx, ry, rw) = (d.painter.real(x), d.painter.down(at), d.painter.real(x + d.painter.width(text.trim_end().clone(), size, weight)))
                 let thick = (d.painter.scale + 0.5).to_i32()
                 d.painter.canvas.fill(rx, ry, rw, ry + thick, 0.0, if p.kind == .Link { (color & 0xffffff) | 0x66000000 } else { color })
             }

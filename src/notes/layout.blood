@@ -52,6 +52,14 @@ pub fn lay(mut p: bloodcast.draw.Painter, text: str, caret: u64, room: f32, zoom
         let s = style(line, code && !fence)
         if fence { code = !code }
         let here = caret >= at && caret <= at + line.len()
+        if fence && !here {
+            // Only the edge of the block shows.
+            let edge = (7.0 * zoom).to_i32()
+            rows.push(Row { from: at, to: at + line.len(), y, high: edge, level: 5 })
+            y += edge
+            at += line.len() + 1
+            continue
+        }
         if s.level >= 1 && s.level <= 3 && y > 0 { y += (8.0 * zoom).to_i32() }
         let high = height(s.level, zoom)
         let row = Row { from: at, to: at, y, high, level: s.level }

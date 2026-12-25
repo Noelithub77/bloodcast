@@ -117,6 +117,8 @@ priv struct App {
     asking: u64 = 0
     /// Files are still being read.
     finding: bool = false
+    /// Something copied passed through memory, and may have been large.
+    tidy: bool = false
     /// The settings changed. Writing them down can take a tenth of a second, so it waits until
     /// nothing moves.
     unsaved: bool = false
@@ -128,6 +130,7 @@ priv struct Returning { program: bloodcast.sources.Program, until: u64 }
 /// Stay and answer until told to quit.
 /// Opens the page `open` stands for first, or does the item `id`, if any.
 priv fn serve(open: u8, id: str) -> u8 needs { Host } {
+    bloodcast.sys.share_heap()
     let control = match bloodcast.sys.control_listen("bloodcast") {
         .Yes(fd) => fd
         .AlreadyRunning => {
@@ -252,6 +255,10 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
         if a.open && a.look && a.moved == 0 {
             a.read_tray()
         }
+        if a.tidy && !a.open {
+            a.tidy = false
+            bloodcast.sys.give_back()
+        }
         let .Some(events) = a.window.wait() else { return false }
         for e in events {
             a.take(e)
@@ -269,7 +276,6 @@ priv fn App.follow_files(mut a: App, asks: std.sync.Channel<bloodcast.files.Ask>
         a.asked += 1
         a.launcher.files = bloodcast.files.Files.new()
         a.shown_files = 0
-        if wanted == 2 { bloodcast.sys.keep_little() }
         let roots: Vec<str> = if wanted == 0 { [] } else if wanted == 1 { bloodcast.files.useful_folders(a.launcher.settings.search_folders) } else { [bloodcast.sys.home()] }
         let _ = std.sync.Channel.send(asks, bloodcast.files.Ask { number: a.asked, roots })
     }
@@ -1068,6 +1074,7 @@ priv fn App.keep(mut a: App, form: str, data: Vec<u8>) needs { Host } {
     }
     a.launcher.history.add(form, data, app, seconds())
     a.launcher.history.make_room(rules)
+    a.tidy = true
     if a.open {
         a.launcher.reclip()
         a.dirty = true
