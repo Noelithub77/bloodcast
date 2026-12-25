@@ -1,0 +1,61 @@
+/// What can be done with the selected item, and the keys for it.
+namespace bloodcast.launcher
+
+pub struct Action {
+    pub id: str
+    pub title: str
+    pub icon: str
+    /// As shown on the key caps, such as "Ctrl Shift O". It is also what the keys are read from.
+    pub keys: str = ""
+    /// Starts a new group.
+    pub divider: bool = false
+    pub danger: bool = false
+}
+
+/// The order decides what Enter, Ctrl+Enter and Ctrl+Shift+Enter do.
+pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec<Action> {
+    let out: Vec<Action> = [Action { id: "run", title: i.verb.clone(), icon: "open", keys: "↵" }]
+    if !i.path.is_empty() {
+        out.push(Action { id: "reveal", title: "Show in File Manager", icon: "folder", keys: "Ctrl Alt ↵" })
+    }
+    if favorite {
+        out.push(Action { id: "favorite", title: "Remove from Favorites", icon: "star", keys: "Ctrl Shift F", divider: true })
+        out.push(Action { id: "favorite-up", title: "Move Up in Favorites", icon: "up", keys: "Ctrl Shift ↑" })
+        out.push(Action { id: "favorite-down", title: "Move Down in Favorites", icon: "down", keys: "Ctrl Shift ↓" })
+    } else {
+        out.push(Action { id: "favorite", title: "Add to Favorites", icon: "star", keys: "Ctrl Shift F", divider: true })
+    }
+    if !i.path.is_empty() {
+        out.push(Action { id: "copy-path", title: "Copy Path", icon: "copy", keys: "Ctrl Alt C", divider: true })
+    }
+    out.push(Action { id: "copy-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: i.path.is_empty() })
+    if used {
+        out.push(Action { id: "forget", title: "Reset Ranking", icon: "reset", divider: true })
+    }
+    out
+}
+
+/// The keys that change what another key does; locks do not count.
+priv const HELD: u32 = bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT | bloodcast.wayland.ALT | bloodcast.wayland.SUPER
+
+/// Whether the pressed keys are the ones written as `keys`.
+pub fn pressed(keys: str, sym: u32, mods: u32) -> bool {
+    if keys.is_empty() {
+        return false
+    }
+    let (want, key): (u32, u32) = (0, 0)
+    for word in keys.split(" ") {
+        match word {
+            "Ctrl" => want |= bloodcast.wayland.CTRL
+            "Shift" => want |= bloodcast.wayland.SHIFT
+            "Alt" => want |= bloodcast.wayland.ALT
+            "Super" => want |= bloodcast.wayland.SUPER
+            "↵" => key = 0xff0d
+            "↑" => key = 0xff52
+            "↓" => key = 0xff54
+            _ => key = word.byte(0).to_u32()
+        }
+    }
+    let got = if sym >= 'a' && sym <= 'z' { sym - 32 } else if sym == 0xff8d { 0xff0d } else { sym }
+    got == key && mods & HELD == want
+}

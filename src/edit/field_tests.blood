@@ -1,0 +1,30 @@
+namespace bloodcast.edit
+
+priv const LEFT: u32 = 0xff51
+
+test "typing replaces the selection, and undo brings it back" {
+    let f = Field.new()
+    f.set("héllo")
+    let _ = f.key(LEFT, bloodcast.wayland.SHIFT, "")
+    let _ = f.key(LEFT, bloodcast.wayland.SHIFT, "")
+    let _ = f.key(0, 0, "p")
+    assert f.text == "hélp"
+    let _ = f.key('z', bloodcast.wayland.CTRL, "")
+    assert f.text == "héllo"
+    let _ = f.key('Z', bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT, "")
+    assert f.text == "hélp"
+}
+
+test "an arrow drops the selection at its near end instead of moving" {
+    let f = Field.new()
+    f.set("one two")
+    let _ = f.key('a', bloodcast.wayland.CTRL, "")
+    let _ = f.key(LEFT, 0, "")
+    assert f.caret == 0 && f.anchor == 0
+}
+
+test "pasted lines become one line" {
+    let f = Field.new()
+    f.insert("a\r\nb")
+    assert f.text == "a b"
+}

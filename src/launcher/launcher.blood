@@ -5,35 +5,65 @@ pub struct Launcher {
     priv items: Vec<bloodcast.sources.Item> = []
     /// How much each item is used, in the same order.
     priv weights: Vec<u64> = []
+    priv favorites: Vec<str> = []
     priv found: Vec<u64> = []
+    /// What the open Actions panel can do, and which of it fits what was typed there.
+    priv actions: Vec<Action> = []
+    priv offered: Vec<u64> = []
     pub view: bloodcast.draw.View = bloodcast.draw.View {}
 }
 
 /// Typing "a" can fit hundreds; nobody scrolls that far.
 priv const MOST: u64 = 60
 priv const SUGGESTIONS: u64 = 5
+/// Rows that Alt+Up and Alt+Down jump over.
+priv const PAGE: u64 = 5
+priv const FALLBACK: str = "fallback:"
 
 @derive(Eq, Show)
 pub enum Act {
     None
     Redraw
     Hide
-    Run(str)
+    /// Do `action` with the item `id`.
+    Do { action: str, id: str }
+    Copy(str)
+    /// Fetch the clipboard and call `insert`.
+    Paste
 }
 
 pub fn Launcher.new() -> Launcher { Launcher {} }
 
-/// Start an empty search over `items`; `weights` says how much each one is used.
-pub fn Launcher.open(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, move weights: Vec<u64>) {
+/// Start the next search empty.
+pub fn Launcher.clear(mut l: Launcher) { l.view.field.set("") }
+
+/// Search over `items`, for what was typed before unless `clear` was called; `weights` says how much each one is used.
+pub fn Launcher.open(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, move weights: Vec<u64>, favorites: Vec<str>) {
     l.items = move items
     l.weights = move weights
-    l.view.query = ""
-    l.view.caret = 0
+    l.favorites = favorites.clone()
+    l.view.menu = .None
+    l.view.toast = ""
+    l.view.hover = .Nothing
     l.search()
 }
 
+/// Favourites or use changed: sort again, but stay on the same item.
+pub fn Launcher.refresh(mut l: Launcher, move weights: Vec<u64>, favorites: Vec<str>) {
+    let was = if l.view.selected < l.found.len() { l.found[l.view.selected] } else { 0 }
+    l.weights = move weights
+    l.favorites = favorites.clone()
+    l.search()
+    for row in 0..l.found.len() {
+        if l.found[row] == was {
+            l.pick(row)
+            return
+        }
+    }
+}
+
 priv fn Launcher.search(mut l: Launcher) {
-    let want = l.view.query.trim().lower()
+    let want = l.view.field.text.trim().lower()
     l.found = []
     l.view.rows = []
     if want.is_empty() {
@@ -41,6 +71,9 @@ priv fn Launcher.search(mut l: Launcher) {
     } else {
         let scores: Vec<(u64, u64)> = []
         for i in 0..l.items.len() {
+            if l.items[i].id.starts_with(FALLBACK) {
+                continue
+            }
             let score = fit(l.items[i].title.lower(), want) * 4
             if score == 0 && fit(l.items[i].words.lower(), want) >= 800 {
                 score = 1200
@@ -57,16 +90,39 @@ priv fn Launcher.search(mut l: Launcher) {
                 l.add(i, "Results")
             }
         }
+        if l.found.is_empty() {
+            for i in 0..l.items.len() {
+                if l.items[i].id.starts_with(FALLBACK) {
+                    l.add(i, "Use \"${l.view.field.text.trim()}\" with...")
+                }
+            }
+        }
     }
     l.view.scroll = 0
     l.pick(0)
 }
 
-/// Before anything is typed: what is used most, then everything by section.
+priv fn Launcher.is_favorite(l: Launcher, id: str) -> bool {
+    for f in l.favorites {
+        if f == id {
+            return true
+        }
+    }
+    false
+}
+
+/// Before anything is typed: favourites, what is used most, then everything else by section.
 priv fn Launcher.overview(mut l: Launcher) {
+    for id in l.favorites.clone() {
+        for i in 0..l.items.len() {
+            if l.items[i].id == id {
+                l.add(i, "Favorites")
+            }
+        }
+    }
     let used: Vec<(u64, u64)> = []
     for i in 0..l.items.len() {
-        if l.weights[i] > 0 {
+        if l.weights[i] > 0 && !l.items[i].id.starts_with(FALLBACK) && !l.is_favorite(l.items[i].id) {
             used.push((l.weights[i], i))
         }
     }
@@ -77,9 +133,20 @@ priv fn Launcher.overview(mut l: Launcher) {
         }
     }
     for i in 0..l.items.len() {
-        let section = l.items[i].section.clone()
-        l.add(i, section)
+        if !l.items[i].id.starts_with(FALLBACK) && !shown(l.found, i) {
+            let section = l.items[i].section.clone()
+            l.add(i, section)
+        }
     }
+}
+
+priv fn shown(rows: Vec<u64>, at: u64) -> bool {
+    for r in rows {
+        if r == at {
+            return true
+        }
+    }
+    false
 }
 
 /// Show an item as the next row, starting `section` unless the last row was in it.
@@ -108,19 +175,7 @@ priv fn Launcher.pick(mut l: Launcher, at: u64) {
     l.view.primary = if at < l.found.len() { l.items[l.found[at]].verb.clone() } else { "" }
 }
 
-/// Turn the wheel: the list moves, the selection stays.
-pub fn Launcher.wheel(mut l: Launcher, by: f32) -> Act {
-    let to = l.view.scroll + (by * 3.0).to_i32()
-    let most = l.view.scroll_most()
-    let next = if to < 0 { 0 } else if to > most { most } else { to }
-    if next == l.view.scroll {
-        return .None
-    }
-    l.view.scroll = next
-    .Redraw
-}
-
-/// What a `Run` stands for.
+/// What a `Do` is about.
 pub fn Launcher.item(l: Launcher, id: str) -> Option<bloodcast.sources.Item> {
     for i in l.items {
         if i.id == id {
@@ -130,123 +185,304 @@ pub fn Launcher.item(l: Launcher, id: str) -> Option<bloodcast.sources.Item> {
     .None
 }
 
-/// Replace `from..to` of the search text, leaving the caret after `with`.
-priv fn Launcher.edit(mut l: Launcher, from: u64, to: u64, with: str) -> Act {
-    let q = l.view.query.clone()
-    l.view.query = "${q[0..from]}$with${q[to..q.len()]}"
-    l.view.caret = from + with.len()
-    l.search()
-    .Redraw
-}
+pub fn Launcher.all(l: Launcher) -> Vec<bloodcast.sources.Item> { l.items.clone() }
 
-/// The start of the letter before `at`.
-priv fn before(s: str, at: u64) -> u64 {
-    if at == 0 { 0 } else { s.floor_char_boundary(at - 1) }
-}
+// ---- moving
 
-priv fn after(s: str, at: u64) -> u64 {
-    let i = at
-    while i < s.len() {
-        i += 1
-        if s.is_char_boundary(i) {
-            break
-        }
-    }
-    i
-}
-
-/// The start of the word before `at`.
-priv fn word_before(s: str, at: u64) -> u64 {
-    let i = at
-    while i > 0 && s.byte(i - 1) == ' ' {
-        i -= 1
-    }
-    while i > 0 && s.byte(i - 1) != ' ' {
-        i -= 1
-    }
-    i
-}
-
-priv fn Launcher.move_to(mut l: Launcher, caret: u64) -> Act {
-    l.view.caret = caret
-    .Redraw
-}
-
-pub fn Launcher.enter(l: Launcher) -> Act {
-    if l.view.selected < l.found.len() { .Run(l.items[l.found[l.view.selected]].id.clone()) } else { .None }
-}
-
-/// Move the selection by one, round the ends.
-priv fn Launcher.step(mut l: Launcher, down: bool) -> Act {
-    let n = l.found.len()
-    if n == 0 {
+/// Move the selection by `by` rows, stopping at the ends.
+priv fn Launcher.step(mut l: Launcher, down: bool, by: u64) -> Act {
+    let to = stepped(l.view.selected, l.found.len(), down, by)
+    if to == l.view.selected {
         return .None
     }
+    l.pick(to)
+    .Redraw
+}
+
+priv fn stepped(at: u64, n: u64, down: bool, by: u64) -> u64 {
+    if down { if at + by < n { at + by } else if n > 0 { n - 1 } else { 0 } } else if at > by { at - by } else { 0 }
+}
+
+/// Down goes to the next section, up to the start of this one and then to the one before.
+priv fn Launcher.section(mut l: Launcher, down: bool) -> Act {
+    let n = l.found.len()
     let at = l.view.selected
-    l.pick(if down { (at + 1) % n } else { (at + n - 1) % n })
+    if down {
+        for i in at + 1..n {
+            if !l.view.rows[i].heading.is_empty() {
+                l.pick(i)
+                return .Redraw
+            }
+        }
+        return .None
+    }
+    while at > 0 {
+        at -= 1
+        if !l.view.rows[at].heading.is_empty() {
+            l.pick(at)
+            return .Redraw
+        }
+    }
+    .None
+}
+
+// ---- actions
+
+/// Everything that can be done with the selected item.
+priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
+    if l.view.selected >= l.found.len() {
+        return []
+    }
+    let at = l.found[l.view.selected]
+    actions_for(l.items[at], l.is_favorite(l.items[at].id), l.weights[at] > 0)
+}
+
+/// Do the first, second or third action.
+pub fn Launcher.enter(mut l: Launcher, nth: u64) -> Act {
+    let all = l.possible()
+    if nth < all.len() { l.carry(all[nth].id) } else { .None }
+}
+
+priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
+    l.view.menu = .None
+    .Do { action: action.clone(), id: l.items[l.found[l.view.selected]].id.clone() }
+}
+
+priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
+    if l.view.menu.is_some() {
+        l.view.menu = .None
+        return .Redraw
+    }
+    l.actions = l.possible()
+    if l.actions.is_empty() {
+        return .None
+    }
+    l.view.menu = .Some(bloodcast.draw.Menu { title: l.items[l.found[l.view.selected]].title.clone() })
+    l.filter()
+    .Redraw
+}
+
+/// Show the actions that fit what is typed in the panel.
+priv fn Launcher.filter(mut l: Launcher) {
+    let .Some(m) = l.view.menu.clone() else { return }
+    let want = m.field.text.trim().lower()
+    l.offered = []
+    m.rows = []
+    let new_group = false
+    for i in 0..l.actions.len() {
+        let a = l.actions[i].clone()
+        new_group = new_group || a.divider
+        if want.is_empty() || fit(a.title.lower(), want) > 0 {
+            m.rows.push(bloodcast.draw.MenuRow {
+                title: a.title
+                icon: a.icon
+                keys: a.keys
+                divider: new_group && !m.rows.is_empty()
+                danger: a.danger
+            })
+            l.offered.push(i)
+            new_group = false
+        }
+    }
+    m.selected = 0
+    m.reveal()
+    l.view.menu = .Some(m)
+}
+
+priv fn Launcher.menu_pick(mut l: Launcher, at: u64, reveal: bool) -> Act {
+    let .Some(m) = l.view.menu.clone() else { return .None }
+    m.selected = at
+    if reveal {
+        m.reveal()
+    }
+    l.view.menu = .Some(m)
+    .Redraw
+}
+
+priv fn Launcher.menu_enter(mut l: Launcher) -> Act {
+    let .Some(m) = l.view.menu.clone() else { return .None }
+    if m.selected < l.offered.len() { l.carry(l.actions[l.offered[m.selected]].id.clone()) } else { .None }
+}
+
+priv fn Launcher.menu_key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
+    let .Some(m) = l.view.menu.clone() else { return .None }
+    let alt = mods & HELD == bloodcast.wayland.ALT
+    let n = m.rows.len()
+    if sym == ESCAPE {
+        return l.toggle_menu()
+    }
+    if mods & HELD == 0 && (sym == RETURN || sym == KEYPAD_ENTER) {
+        return l.menu_enter()
+    }
+    let up = (sym == UP && mods & HELD == 0) || (alt && sym == 'p')
+    let down = (sym == DOWN && mods & HELD == 0) || (alt && sym == 'n')
+    if up || down {
+        return l.menu_pick(stepped(m.selected, n, down, 1), true)
+    }
+    for a in l.actions.clone() {
+        if pressed(a.keys, sym, mods) {
+            return l.carry(a.id)
+        }
+    }
+    let done = line_key(mut m.field, sym, mods, typed)
+    l.view.menu = .Some(m)
+    l.edited(done)
+}
+
+// ---- keys
+
+priv const RETURN: u32 = 0xff0d
+priv const KEYPAD_ENTER: u32 = 0xff8d
+priv const ESCAPE: u32 = 0xff1b
+priv const LEFT: u32 = 0xff51
+priv const RIGHT: u32 = 0xff53
+priv const UP: u32 = 0xff52
+priv const DOWN: u32 = 0xff54
+priv const PAGE_UP: u32 = 0xff55
+priv const PAGE_DOWN: u32 = 0xff56
+
+/// Alt+B and Alt+F move the caret like the arrows.
+priv fn line_key(mut f: bloodcast.edit.Field, sym: u32, mods: u32, typed: str) -> bloodcast.edit.Edit {
+    if mods & HELD == bloodcast.wayland.ALT && (sym == 'b' || sym == 'f') {
+        return f.key(if sym == 'b' { LEFT } else { RIGHT }, 0, "")
+    }
+    f.key(sym, mods, typed)
+}
+
+/// The line in use changed: look again.
+priv fn Launcher.edited(mut l: Launcher, e: bloodcast.edit.Edit) -> Act {
+    match e {
+        .Ignored => .None
+        .Moved => .Redraw
+        .Changed => {
+            l.look()
+            .Redraw
+        }
+        .Copy(text) => {
+            l.look()
+            .Copy(text.clone())
+        }
+        .Paste => .Paste
+    }
+}
+
+priv fn Launcher.look(mut l: Launcher) {
+    if l.view.menu.is_some() { l.filter() } else { l.search() }
+}
+
+/// What a `Paste` brought.
+pub fn Launcher.insert(mut l: Launcher, text: str) -> Act {
+    if l.view.menu.clone() is .Some(m) {
+        let menu = m
+        menu.field.insert(text)
+        l.view.menu = .Some(menu)
+    } else {
+        l.view.field.insert(text)
+    }
+    l.look()
     .Redraw
 }
 
 /// `sym` is an xkb keysym; `typed` is the text the key stands for.
 pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
-    let ctrl = mods & bloodcast.wayland.CTRL != 0
-    let at = l.view.caret
-    let end = l.view.query.len()
+    let held = mods & HELD
+    let ctrl = held == bloodcast.wayland.CTRL
+    let alt = held == bloodcast.wayland.ALT
+    if (ctrl && sym == 'w') || (sym == ESCAPE && held == bloodcast.wayland.SHIFT) {
+        return .Hide
+    }
+    if ctrl && sym == 'k' {
+        return l.toggle_menu()
+    }
+    if l.view.menu.is_some() {
+        return l.menu_key(sym, mods, typed)
+    }
     match sym {
         // Escape clears first and closes second.
-        0xff1b => if end > 0 { l.edit(0, end, "") } else { .Hide }
-        0xff0d | 0xff8d => l.enter()
-        0xff52 => l.step(false)
-        0xff54 => l.step(true)
-        0xff08 if at > 0 => {
-            let from = if ctrl { word_before(l.view.query, at) } else { before(l.view.query, at) }
-            l.edit(from, at, "")
-        }
-        0xffff if at < end => {
-            let to = after(l.view.query, at)
-            l.edit(at, to, "")
-        }
-        0xff51 => {
-            let to = if ctrl { word_before(l.view.query, at) } else { before(l.view.query, at) }
-            l.move_to(to)
-        }
-        0xff53 => {
-            let to = after(l.view.query, at)
-            l.move_to(to)
-        }
-        0xff50 => l.move_to(0)
-        0xff57 => l.move_to(end)
-        _ => {
-            if ctrl && (sym == 'n' || sym == 'p') {
-                l.step(sym == 'n')
-            } else if typed.is_empty() || mods & (bloodcast.wayland.CTRL | bloodcast.wayland.ALT | bloodcast.wayland.SUPER) != 0 {
-                .None
-            } else {
-                l.edit(at, at, typed)
+        ESCAPE => {
+            if l.view.field.text.is_empty() {
+                return .Hide
             }
+            l.view.field.set("")
+            l.search()
+            return .Redraw
+        }
+        RETURN | KEYPAD_ENTER => {
+            return if held == 0 { l.enter(0) } else if ctrl { l.enter(1) } else if held == bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT { l.enter(2) } else { .None }
+        }
+        UP | DOWN if held == 0 => return l.step(sym == DOWN, 1)
+        UP | DOWN if ctrl => return l.section(sym == DOWN)
+        UP | DOWN if alt => return l.step(sym == DOWN, PAGE)
+        PAGE_UP | PAGE_DOWN if held == 0 => return l.step(sym == PAGE_DOWN, PAGE)
+        _ => {}
+    }
+    if alt && (sym == 'n' || sym == 'p') {
+        return l.step(sym == 'n', 1)
+    }
+    for a in l.possible() {
+        if pressed(a.keys, sym, mods) {
+            return l.carry(a.id)
         }
     }
+    let done = line_key(mut l.view.field, sym, mods, typed)
+    l.edited(done)
 }
 
-/// The pointer moved over a row.
+// ---- pointer
+
+/// Turn the wheel: the list moves, the selection stays.
+pub fn Launcher.wheel(mut l: Launcher, by: f32) -> Act {
+    let step = (by * 3.0).to_i32()
+    if l.view.menu.clone() is .Some(m) {
+        let menu = m
+        menu.scroll = held_in(menu.scroll + step, menu.scroll_most())
+        l.view.menu = .Some(menu)
+        return .Redraw
+    }
+    let next = held_in(l.view.scroll + step, l.view.scroll_most())
+    if next == l.view.scroll {
+        return .None
+    }
+    l.view.scroll = next
+    .Redraw
+}
+
+priv fn held_in(v: i32, most: i32) -> i32 { if v < 0 { 0 } else if v > most { most } else { v } }
+
+/// The pointer moved.
 pub fn Launcher.hover(mut l: Launcher, x: f32, y: f32) -> Act {
-    match bloodcast.draw.row_at(l.view, x, y) {
-        .Some(at) if at != l.view.selected => {
-            // The row under the pointer is in sight already; scrolling would pull it away.
+    let spot = l.view.spot(x, y)
+    if spot == l.view.hover {
+        return .None
+    }
+    l.view.hover = spot
+    match spot {
+        // The row under the pointer is in sight already; scrolling would pull it away.
+        .Row(at) => {
             let scroll = l.view.scroll
             l.pick(at)
             l.view.scroll = scroll
             .Redraw
         }
-        _ => .None
+        .MenuRow(at) => l.menu_pick(at, false)
+        _ => .Redraw
     }
 }
 
 pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
-    if bloodcast.draw.row_at(l.view, x, y) is .Some(at) {
-        l.pick(at)
-        l.enter()
-    } else {
-        .None
+    match l.view.spot(x, y) {
+        .Row(at) => {
+            l.pick(at)
+            l.enter(0)
+        }
+        .Primary => l.enter(0)
+        .Actions => l.toggle_menu()
+        .MenuRow(at) => {
+            let _ = l.menu_pick(at, false)
+            l.menu_enter()
+        }
+        .Menu => .None
+        // Beside the open panel: close it.
+        .Nothing => if l.view.menu.is_some() { l.toggle_menu() } else { .None }
     }
 }

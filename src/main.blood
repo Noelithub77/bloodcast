@@ -38,8 +38,11 @@ priv struct App {
     window: bloodcast.wayland.Window
     launcher: bloodcast.launcher.Launcher
     usage: bloodcast.launcher.Usage
+    favorites: bloodcast.launcher.Favorites
     painter: bloodcast.draw.Painter
     open: bool = false
+    /// When it closed, in nanoseconds.
+    closed: u64 = 0
     dirty: bool = false
     quit: bool = false
 }
@@ -69,6 +72,7 @@ priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
         window: move window
         launcher: bloodcast.launcher.Launcher.new()
         usage: bloodcast.launcher.Usage.load()
+        favorites: bloodcast.launcher.Favorites.load()
         painter: bloodcast.draw.Painter.new()
     }
     a.painter.icons.use_theme(icon_theme())
@@ -91,6 +95,9 @@ priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
     0
 }
 
+/// How long a search waits for you after closing.
+priv const KEEP: u64 = 90_000_000_000
+
 priv fn App.show(mut a: App) needs { Host } {
     if a.open {
         return
@@ -98,25 +105,35 @@ priv fn App.show(mut a: App) needs { Host } {
     let m = bloodcast.draw.MARGIN
     // Read again on every opening, so that new apps and projects are there at once.
     let items = bloodcast.sources.all()
+    if std.sys.Clock.now() - a.closed > KEEP {
+        a.launcher.clear()
+    }
+    a.favorites = bloodcast.launcher.Favorites.load()
+    let weights = a.weigh(items)
+    a.launcher.open(move items, move weights, a.favorites.ids)
+    a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
+    a.dirty = true
+}
+
+priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs { std.sys.Clock } {
     let now = seconds()
     let weights: Vec<u64> = []
     for i in items {
         weights.push(bloodcast.launcher.weight(a.usage.of(i.id), now))
     }
-    a.launcher.open(move items, move weights)
-    a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
-    a.dirty = true
+    weights
 }
 
 priv fn App.hide(mut a: App) needs { Host } {
     a.window.hide()
     a.painter.rest()
     a.open = false
+    a.closed = std.sys.Clock.now()
 }
 
 priv fn App.paint(mut a: App) needs { Host } {
     a.dirty = false
-    a.painter.paint(a.launcher.view, a.window.scale120)
+    a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }
 
@@ -132,6 +149,10 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
         _ if !a.open => {}
         .Dismiss => a.hide()
         .Redraw => a.dirty = true
+        .Alarm => {
+            a.launcher.view.toast = ""
+            a.dirty = true
+        }
         .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
         .Move { x, y } => a.act(a.launcher.hover(x, y))
         .Click { x, y } => a.act(a.launcher.click(x, y))
@@ -144,19 +165,102 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
         .None => {}
         .Redraw => a.dirty = true
         .Hide => a.hide()
-        .Run(id) => a.run(id)
+        .Copy(text) => {
+            a.window.set_clipboard(text)
+            a.dirty = true
+        }
+        .Paste => {
+            let text = a.window.paste()
+            if !text.is_empty() {
+                a.act(a.launcher.insert(text))
+            }
+        }
+        .Do { action, id } => a.carry(action, id)
     }
 }
 
-priv fn App.run(mut a: App, id: str) needs { Host } {
+/// Carry out one of the actions in `launcher/actions.blood`.
+priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
     let .Some(item) = a.launcher.item(id) else { return }
+    match action {
+        "run" => a.run(item)
+        "reveal" => {
+            a.hide()
+            launch(["xdg-open", folder_of(item.path)])
+        }
+        "copy-name" => a.copy_text(item.title)
+        "copy-path" => a.copy_text(item.path)
+        "favorite" => {
+            let now = a.favorites.toggle(id)
+            a.favorites.save()
+            a.tell(if now { "Added to Favorites" } else { "Removed from Favorites" })
+        }
+        "favorite-up" | "favorite-down" => {
+            a.favorites.shift(id, action == "favorite-down")
+            a.favorites.save()
+        }
+        "forget" => {
+            a.usage.forget(id)
+            a.tell("Ranking Reset")
+        }
+        _ => {}
+    }
+    if a.open {
+        let weights = a.weigh(a.launcher.all())
+        a.launcher.refresh(move weights, a.favorites.ids)
+        a.dirty = true
+    }
+}
+
+priv fn App.copy_text(mut a: App, text: str) needs { Host } {
+    a.window.set_clipboard(text)
+    a.tell("Copied to Clipboard")
+}
+
+/// Say what happened at the bottom, for a moment.
+priv fn App.tell(mut a: App, what: str) needs { Host } {
+    a.launcher.view.toast = what.clone()
+    a.window.wake_in(3000)
+    a.dirty = true
+}
+
+/// A folder itself, or the folder a file is in.
+priv fn folder_of(path: str) -> str needs { std.sys.Fs } {
+    let folder = try { std.sys.Fs.stat(path)?.kind == .Dir } catch { _ => false }
+    if folder {
+        return path.clone()
+    }
+    let parts: Vec<str> = path.split("/")
+    path[0..path.len() - parts[parts.len() - 1].len()].clone()
+}
+
+priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
+    let query = percent(a.launcher.view.field.text.trim())
+    a.launcher.clear()
     a.hide()
-    a.usage.add(id, seconds())
-    if id == "quit" {
+    a.usage.add(item.id, seconds())
+    if item.id == "quit" {
         a.quit = true
     } else if !item.run.is_empty() {
-        launch(item.run)
+        launch(item.run.map(|w| w.replace("{query}", query)))
     }
+}
+
+/// Text as part of a web address.
+priv fn percent(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~'
+        if plain {
+            out = "$out${s[i..i + 1]}"
+        } else {
+            let (high, low) = ((c / 16).to_u64(), (c % 16).to_u64())
+            out = "$out%${hex[high..high + 1]}${hex[low..low + 1]}"
+        }
+    }
+    out
 }
 
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.

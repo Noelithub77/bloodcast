@@ -101,6 +101,7 @@ priv fn project(f: Found, command: str, editor: str, home: str) -> Item {
         section: "Recent Projects"
         verb: "Open in $editor"
         icon: if command == "code" { "visual-studio-code" } else { command.clone() }
+        path: if local { path.clone() } else { "" }
         words: "$editor project"
         run: [command.clone(), if f.workspace { "--file-uri" } else { "--folder-uri" }, f.link.clone()]
     }

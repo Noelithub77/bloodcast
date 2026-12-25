@@ -1,0 +1,64 @@
+/// The items the person wants on top, in their order: one id a line, easy to edit by hand.
+namespace bloodcast.launcher
+
+pub struct Favorites { pub ids: Vec<str> = [] }
+
+priv fn config_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/bloodcast"
+}
+
+pub fn Favorites.load() -> Favorites needs { std.sys.Fs, std.sys.Env } {
+    let f = Favorites {}
+    for line in (std.sys.Fs.read_text("${config_dir()}/favorites") ?? "").split("\n") {
+        if !line.is_empty() {
+            f.ids.push(line.clone())
+        }
+    }
+    f
+}
+
+pub fn Favorites.save(f: Favorites) needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for id in f.ids {
+        text = "$text$id\n"
+    }
+    replace_file(config_dir(), "favorites", text)
+}
+
+/// Written aside first, so that a crash cannot leave half a file.
+pub fn replace_file(dir: str, name: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    std.sys.Fs.write("$dir/$name.new", std.bytes.of_str(text)) ?? ()
+    std.sys.Fs.rename("$dir/$name.new", "$dir/$name") ?? ()
+}
+
+pub fn Favorites.place(f: Favorites, id: str) -> Option<u64> {
+    for i in 0..f.ids.len() {
+        if f.ids[i] == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Add or remove. Whether it is a favourite now.
+pub fn Favorites.toggle(mut f: Favorites, id: str) -> bool {
+    if f.place(id) is .Some(at) {
+        let _ = try f.ids.remove(at)
+        return false
+    }
+    f.ids.push(id.clone())
+    true
+}
+
+pub fn Favorites.shift(mut f: Favorites, id: str, down: bool) {
+    let .Some(at) = f.place(id) else { return }
+    if (down && at + 1 >= f.ids.len()) || (!down && at == 0) {
+        return
+    }
+    let other = if down { at + 1 } else { at - 1 }
+    let moved = f.ids[other].clone()
+    f.ids[other] = id.clone()
+    f.ids[at] = moved
+}

@@ -128,7 +128,9 @@ pub fn apps() -> Vec<Item> needs { Disk } {
             }
             seen.insert(f.name.clone(), true)
             let text = std.sys.Fs.read_text("$dir/applications/${f.name}") ?? ""
-            if app(f.name, read_entry(text), desktop) is .Some(item) {
+            if app(f.name, read_entry(text), desktop) is .Some(found) {
+                let item = found
+                item.path = "$dir/applications/${f.name}"
                 items.push(item)
             }
         }

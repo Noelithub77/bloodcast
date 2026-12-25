@@ -1,0 +1,134 @@
+/// Copying and pasting text through the compositor.
+namespace bloodcast.wayland
+
+pub struct Clipboard {
+    /// The manager, our seat's device, and the source we offer; 0 while missing.
+    pub manager: u32 = 0
+    pub device: u32 = 0
+    priv source: u32 = 0
+    /// What we offer, for as long as nobody else copies something.
+    priv text: str = ""
+    /// Offers announced but not yet used, with whether they hold text.
+    priv fresh: u32 = 0
+    priv fresh_text: bool = false
+    priv offer: u32 = 0
+    priv offer_text: bool = false
+}
+
+priv const PLAIN: str = "text/plain;charset=utf-8"
+
+pub fn Window.clipboard_ready(mut w: Window) {
+    if w.clipboard.manager != 0 && w.clipboard.device == 0 && w.seat != 0 {
+        w.clipboard.device = w.id()
+        w.socket.request(w.clipboard.manager, 1, [.U(w.clipboard.device), .U(w.seat)])
+    }
+}
+
+/// Make `text` what the next paste anywhere gives. It lasts until something else is copied or we quit.
+pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
+    if w.clipboard.device == 0 {
+        return
+    }
+    w.drop_source()
+    let source = w.id()
+    w.socket.request(w.clipboard.manager, 0, [.U(source)])
+    for kind in [PLAIN, "text/plain", "UTF8_STRING", "STRING", "TEXT"] {
+        w.socket.request(source, 0, [.S(kind.clone())])
+    }
+    w.socket.request(w.clipboard.device, 1, [.U(source), .U(w.serial)])
+    w.clipboard.source = source
+    w.clipboard.text = text.clone()
+    let _ = w.socket.flush()
+}
+
+priv fn Window.drop_source(mut w: Window) {
+    if w.clipboard.source != 0 {
+        w.socket.request(w.clipboard.source, 1, [])
+        w.clipboard.source = 0
+        w.clipboard.text = ""
+    }
+}
+
+/// The text on the clipboard, or empty. Waits a moment at most for the program that holds it.
+pub fn Window.paste(mut w: Window) -> str needs { System } {
+    if w.clipboard.source != 0 {
+        return w.clipboard.text.clone()
+    }
+    if w.clipboard.offer == 0 || !w.clipboard.offer_text {
+        return ""
+    }
+    let ends = (try std.sys.Unix.pair_nonblocking()).ok()
+    let .Some((ours, theirs)) = move ends else { return "" }
+    let give = std.os.into_raw(move theirs)
+    w.socket.request(w.clipboard.offer, 1, [.S(PLAIN), .Fd(give)])
+    let _ = w.socket.flush()
+    bloodcast.sys.close(give)
+    let got = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + 300_000_000
+    while std.sys.Clock.now() < until && got.len() < 1 << 20 {
+        let n: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(ours, mut got, 65536)
+        match n {
+            .Ok(0) => break
+            .Ok(_) => {}
+            .Err(e) => {
+                if e.kind != .WouldBlock {
+                    break
+                }
+                std.sys.Clock.sleep(std.time.millis(2))
+            }
+        }
+    }
+    std.sys.Net.close(move ours) ?? ()
+    (move got).into_str_lossy()
+}
+
+/// `true` when the event was about the clipboard.
+pub fn Window.hear_clipboard(mut w: Window, mut m: Message) -> bool needs { System } {
+    let from = m.object
+    if from == 0 {
+        return false
+    }
+    if from == w.clipboard.device {
+        if m.code == 0 {
+            w.clipboard.fresh = m.u()
+            w.clipboard.fresh_text = false
+        } else if m.code == 5 {
+            let chosen = m.u()
+            if w.clipboard.offer != 0 && w.clipboard.offer != chosen {
+                w.socket.request(w.clipboard.offer, 2, [])
+            }
+            w.clipboard.offer = chosen
+            w.clipboard.offer_text = chosen == w.clipboard.fresh && w.clipboard.fresh_text
+        }
+        return true
+    }
+    if from == w.clipboard.fresh || from == w.clipboard.offer {
+        if m.code == 0 && m.s() == PLAIN {
+            w.clipboard.fresh_text = true
+        }
+        return true
+    }
+    if from == w.clipboard.source {
+        if m.code == 1 {
+            let _ = m.s()
+            if !w.socket.got_files.is_empty() {
+                w.give(w.socket.got_files.remove(0) ?? -1)
+            }
+        } else if m.code == 2 {
+            w.drop_source()
+        }
+        return true
+    }
+    false
+}
+
+/// Somebody pastes what we copied. They may close early, which must not end us.
+priv fn Window.give(w: Window, file: i32) needs { System } {
+    let out = std.os.from_raw(file)
+    let guard = (try std.sys.ignore_sigpipe_scoped()).ok()
+    if move guard is .Some(g) {
+        std.sys.Fs.write_all(out, std.bytes.of_str(w.clipboard.text)) ?? ()
+        std.sys.SigpipeGuard.restore(move g)
+    }
+    std.sys.Fs.close(move out) ?? ()
+}

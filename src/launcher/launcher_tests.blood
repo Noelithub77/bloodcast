@@ -1,10 +1,6 @@
 namespace bloodcast.launcher
 
 priv const BACKSPACE: u32 = 0xff08
-priv const LEFT: u32 = 0xff51
-priv const UP: u32 = 0xff52
-priv const DOWN: u32 = 0xff54
-priv const ESCAPE: u32 = 0xff1b
 
 priv fn with(titles: Vec<str>) -> Launcher {
     let items: Vec<bloodcast.sources.Item> = []
@@ -13,7 +9,7 @@ priv fn with(titles: Vec<str>) -> Launcher {
     }
     let weights: Vec<u64> = Vec.filled(items.len(), 0u64)
     let l = Launcher {}
-    l.open(move items, move weights)
+    l.open(move items, move weights, [])
     l
 }
 
@@ -24,45 +20,47 @@ test "deleting removes whole letters, not bytes" {
     let _ = l.key(0, 0, "x")
     let _ = l.key(LEFT, 0, "")
     let _ = l.key(BACKSPACE, 0, "")
-    assert l.view.query == "cafx"
-    assert l.view.caret == 3
+    assert l.view.field.text == "cafx"
+    assert l.view.field.caret == 3
 }
 
 test "ctrl and backspace deletes one word and the spaces after it" {
     let l = with(["A"])
     let _ = l.key(0, 0, "one two  ")
     let _ = l.key(BACKSPACE, bloodcast.wayland.CTRL, "")
-    assert l.view.query == "one "
+    assert l.view.field.text == "one "
 }
 
 test "escape clears the search before it closes" {
     let l = with(["A"])
     let _ = l.key(0, 0, "zzz")
     assert l.key(ESCAPE, 0, "") == .Redraw
-    assert l.view.query.is_empty() && l.view.rows.len() == 1
+    assert l.view.field.text.is_empty() && l.view.rows.len() == 1
     assert l.key(ESCAPE, 0, "") == .Hide
 }
 
 test "enter does nothing when nothing matches" {
     let l = with(["A"])
     let _ = l.key(0, 0, "zzz")
-    assert l.enter() == .None
+    assert l.enter(0) == .None
     assert l.key(DOWN, 0, "") == .None
 }
 
-test "the selection goes round the ends and stays in sight" {
-    let l = with(["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"])
-    let _ = l.key(UP, 0, "")
-    assert l.view.selected == 9 && l.view.scroll == l.view.scroll_most()
-    let _ = l.key(DOWN, 0, "")
-    assert l.view.selected == 0 && l.view.scroll == 0
+test "the selection stops at the ends and stays in sight" {
+    let l = with(["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "b0", "b1"])
+    assert l.key(UP, 0, "") == .None
+    for _ in 0..5 {
+        let _ = l.key(PAGE_DOWN, 0, "")
+    }
+    assert l.view.selected == 11 && l.view.scroll == l.view.scroll_most()
+    assert l.view.scroll > 0
 }
 
 test "shortcuts with ctrl or super type nothing" {
     let l = with(["A"])
-    assert l.key('k', bloodcast.wayland.CTRL, "k") == .None
+    assert l.key('j', bloodcast.wayland.CTRL, "k") == .None
     assert l.key('k', bloodcast.wayland.SUPER, "k") == .None
-    assert l.view.query.is_empty()
+    assert l.view.field.text.is_empty()
 }
 
 test "a clearly better match beats habit, and habit decides between equals" {
@@ -79,4 +77,53 @@ test "initials and gaps find names, letters out of order do not" {
     assert fit("visual studio code", "vsc") > fit("visual studio code", "vstdio")
     assert fit("visual studio code", "vstdio") > 0
     assert fit("visual studio code", "cvs") == 0
+}
+
+test "with no match the search is offered elsewhere, never otherwise" {
+    let items: Vec<bloodcast.sources.Item> = [
+        bloodcast.sources.Item { id: "a", title: "Files", kind: "App", section: "Apps", verb: "Open" },
+        bloodcast.sources.Item { id: "fallback:web", title: "Search the Web", kind: "Fallback", section: "", verb: "Search" }
+    ]
+    let l = Launcher {}
+    l.open(move items, [0, 0], [])
+    assert l.view.rows.len() == 1
+    let _ = l.key(0, 0, "web")
+    assert l.view.rows[0].heading == "Use \"web\" with..."
+    assert l.enter(0) == .Do { action: "run", id: "fallback:web" }
+}
+
+test "a shortcut works with the actions panel closed and open, and closes it" {
+    let l = with(["A", "B"])
+    let _ = l.key(DOWN, 0, "")
+    let want: Act = .Do { action: "favorite", id: "B" }
+    assert l.key('F', bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT, "") == want
+    let _ = l.key('k', bloodcast.wayland.CTRL, "")
+    assert l.view.menu.is_some()
+    assert l.key('F', bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT, "") == want
+    assert l.view.menu.is_none()
+}
+
+test "typing in the actions panel filters it and leaves the search alone" {
+    let l = with(["A"])
+    let _ = l.key('k', bloodcast.wayland.CTRL, "")
+    let _ = l.key(0, 0, "copy")
+    assert l.view.field.text.is_empty()
+    assert l.key(RETURN, 0, "") == .Do { action: "copy-name", id: "A" }
+}
+
+test "escape closes the actions panel before it touches the search" {
+    let l = with(["A"])
+    let _ = l.key(0, 0, "a")
+    let _ = l.key('k', bloodcast.wayland.CTRL, "")
+    assert l.key(ESCAPE, 0, "") == .Redraw
+    assert l.view.menu.is_none() && l.view.field.text == "a"
+}
+
+test "the selection stays on its item when favourites reorder the list" {
+    let l = with(["A", "B", "C"])
+    let _ = l.key(PAGE_DOWN, 0, "")
+    l.refresh([0, 0, 0], ["C"])
+    assert l.view.rows[l.view.selected].title == "C"
+    assert l.view.rows[0].heading == "Favorites"
+    assert l.view.rows.len() == 3
 }

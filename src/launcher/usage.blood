@@ -37,16 +37,21 @@ priv fn count(s: str) -> u64 {
 
 pub fn Usage.add(mut u: Usage, id: str, now: u64) needs { std.sys.Fs, std.sys.Env } {
     u.used.insert(id.clone(), Used { times: u.of(id).times + 1, last: now })
+    u.save()
+}
+
+priv fn Usage.save(u: Usage) needs { std.sys.Fs, std.sys.Env } {
     let text = ""
     for key in u.used.keys() {
         let used = u.of(key)
         text = "$text${used.times}\t${used.last}\t$key\n"
     }
-    let dir = usage_dir()
-    std.sys.Fs.make_dir_all(dir) ?? ()
-    // Written aside first, so that a crash cannot leave half a file.
-    std.sys.Fs.write("$dir/usage.new", std.bytes.of_str(text)) ?? ()
-    std.sys.Fs.rename("$dir/usage.new", "$dir/usage") ?? ()
+    replace_file(usage_dir(), "usage", text)
+}
+
+pub fn Usage.forget(mut u: Usage, id: str) needs { std.sys.Fs, std.sys.Env } {
+    let _ = u.used.remove(id)
+    u.save()
 }
 
 pub fn Usage.of(u: Usage, id: str) -> Used { u.used.get(id) ?? Used { times: 0, last: 0 } }

@@ -12,11 +12,13 @@ pub enum Event {
     Dismiss
     /// The scale changed, or a buffer is free again.
     Redraw
+    /// The time set with `Window.wake_in` is over.
+    Alarm
     /// The first letter of `toggle`, `show`, `hide` or `quit`.
     Command(u8)
 }
 
-pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock }
+pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process }
 
 /// One memory file the compositor reads pixels from.
 priv struct Buffer {
@@ -46,6 +48,11 @@ pub struct Window {
     priv caller: i32 = -1
     priv poller: std.sys.Poller
     priv keys: Keys = Keys {}
+    pub clipboard: Clipboard = Clipboard {}
+    /// The number of the last key or button press, which copying has to name.
+    priv serial: u32 = 0
+    /// When to send `.Alarm`, in nanoseconds; 0 for never.
+    priv alarm: u64 = 0
     priv events: Vec<Event> = []
 
     priv last_id: u32 = 2
@@ -88,7 +95,7 @@ priv const COMPOSITOR: std.sys.Token = std.sys.Token { raw: 1 }
 priv const CONTROL: std.sys.Token = std.sys.Token { raw: 2 }
 priv const CALLER: std.sys.Token = std.sys.Token { raw: 3 }
 
-priv fn Window.id(mut w: Window) -> u32 {
+pub fn Window.id(mut w: Window) -> u32 {
     if w.free_ids.is_empty() {
         w.last_id += 1
         return w.last_id
@@ -116,6 +123,7 @@ pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
     if !w.settle() || !w.settle() {
         return .Err("the compositor hung up")
     }
+    w.clipboard_ready()
     if w.compositor == 0 || w.shm == 0 || w.seat == 0 || w.layers == 0 || w.viewporter == 0 {
         return .Err("this compositor has no layer-shell support")
     }
@@ -155,6 +163,9 @@ priv fn Window.dispatch(mut w: Window) -> bool needs { System } {
 /// Act on one event. `false` after a protocol error, which ends the connection.
 priv fn Window.hear(mut w: Window, mut m: Message) -> bool needs { System } {
     let from = m.object
+    if w.hear_clipboard(mut m) {
+        return true
+    }
     if from == 1 {
         if m.code == 0 {
             let object = m.u()
@@ -222,6 +233,7 @@ priv fn Window.global(mut w: Window, mut m: Message) {
     let want: u32 = match what {
         "wl_compositor" => 4
         "wl_shm" | "wp_viewporter" | "wp_fractional_scale_manager_v1" | "wp_cursor_shape_manager_v1" => 1
+        "wl_data_device_manager" => 3
         "zwlr_layer_shell_v1" => 4
         "wl_seat" => if w.seat == 0 { 5 } else { 0 }
         _ => 0
@@ -238,6 +250,7 @@ priv fn Window.global(mut w: Window, mut m: Message) {
         "wp_fractional_scale_manager_v1" => w.scaler = id
         "wp_cursor_shape_manager_v1" => w.cursors = id
         "zwlr_layer_shell_v1" => w.layers = id
+        "wl_data_device_manager" => w.clipboard.manager = id
         _ => w.seat = id
     }
 }
@@ -284,7 +297,7 @@ priv fn Window.hear_keyboard(mut w: Window, mut m: Message) needs { System } {
         }
         2 => w.repeat_stop()
         3 => {
-            let _ = m.u()
+            w.serial = m.u()
             let _ = m.u()
             let key = m.u()
             if m.u() == 1 {
@@ -349,7 +362,7 @@ priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
             }
         }
         3 => {
-            let _ = m.u()
+            w.serial = m.u()
             let _ = m.u()
             let button = m.u()
             if m.u() != 1 || w.under == 0 {
@@ -539,7 +552,8 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
             return .None
         }
         let now = std.sys.Clock.now()
-        let limit: Option<u64> = if w.repeat_at == 0 { .None } else if w.repeat_at > now { .Some(w.repeat_at - now) } else { .Some(0) }
+        let next = if w.repeat_at == 0 || (w.alarm != 0 && w.alarm < w.repeat_at) { w.alarm } else { w.repeat_at }
+        let limit: Option<u64> = if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) }
         let ready: Vec<std.sys.PollEvent> = []
         // A signal ends the wait early, which does no harm.
         let _ = std.sys.Poll.wait(mut w.poller, mut ready, limit) ?? 0
@@ -554,6 +568,10 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
                 w.hear_caller()
             }
         }
+        if w.alarm != 0 && std.sys.Clock.now() >= w.alarm {
+            w.alarm = 0
+            w.events.push(.Alarm)
+        }
         if w.repeat_at != 0 && std.sys.Clock.now() >= w.repeat_at {
             w.repeat_at = std.sys.Clock.now() + 1_000_000_000 / w.repeat_rate.to_u64()
             let key = w.repeat_key
@@ -561,6 +579,11 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
         }
     }
     .Some(std.mem.take(mut w.events))
+}
+
+/// Ask for an `.Alarm`. A later call replaces an earlier one; 0 calls it off.
+pub fn Window.wake_in(mut w: Window, ms: u64) needs { std.sys.Clock } {
+    w.alarm = if ms == 0 { 0 } else { std.sys.Clock.now() + ms * 1_000_000 }
 }
 
 /// Somebody connected. They may take their time, so we wait for their letter with everything else.

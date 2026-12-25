@@ -4,6 +4,7 @@ A keyboard launcher for Hyprland, written in Blood, with Raycast's layout and be
 
 ## Decided
 
+- **Logo:** blood thrown like a comet, in `assets/icon.svg`. The same shape is the `mark` glyph in the search bar.
 - **Own code, GPL-3.0-only.** Do not copy code from other launchers. Third-party packages keep their own licence notices.
 - **Full Raycast parity** in layout, behaviour and shortcuts, with our own name, mark and icons. Raycast is the design, so new screens follow it rather than a mockup round.
 - **Blood 0.0.23, pinned.** Blood is pre-alpha and makes no compatibility promise.
@@ -32,12 +33,13 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 
 1. Window, text, keyboard and `toggle`, sharp at 1.25x (done)
 2. App search and launch, icons, VS Code recent projects (done)
-3. Actions panel, settings and shortcuts
-4. More for the agent skill in `skills/bloodcast`, once actions and settings exist
+3. Actions panel, favourites, fallback search, copy and paste (done)
+4. Snippets: list, form, placeholders, import and export
 5. Clipboard history, then pasting into the previous window
-6. Window switching
-7. Snippets, first picked from a list, then expanded while typing
-8. Files, calculator, emoji, tray and media
+6. Settings, aliases and hotkeys
+7. Calculator, emoji, quicklinks and window switching
+8. Snippet expansion while typing
+9. Files, system commands, tray and media
 
 ## Trap
 

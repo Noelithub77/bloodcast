@@ -15,6 +15,8 @@ pub struct Item {
     pub verb: str
     /// A name from the icon theme or a path.
     pub icon: str = ""
+    /// The file or folder it stands for, if any.
+    pub path: str = ""
     /// More words that find it.
     pub words: str = ""
     /// The program and its arguments, or empty for something Bloodcast does itself.
@@ -28,10 +30,24 @@ pub fn all() -> Vec<Item> needs { Disk } {
     for i in apps() { items.push(i.clone()) }
     for i in projects() { items.push(i.clone()) }
     for i in commands() { items.push(i.clone()) }
+    for i in fallbacks() { items.push(i.clone()) }
     items
 }
 
 /// What Bloodcast itself can do.
 priv fn commands() -> Vec<Item> {
     [Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "application-exit" }]
+}
+
+/// Offered when nothing matches. `{query}` in `run` becomes what was typed.
+priv fn fallbacks() -> Vec<Item> {
+    [Item {
+        id: "fallback:web"
+        title: "Search the Web"
+        kind: "Fallback"
+        section: ""
+        verb: "Search the Web"
+        icon: "web-browser"
+        run: ["xdg-open", "https://www.google.com/search?q={query}"]
+    }]
 }

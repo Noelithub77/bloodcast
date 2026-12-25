@@ -1,84 +1,14 @@
-/// The main screen. Sizes are logical units, turned into whole pixels here.
+/// Draws the main screen. Sizes are logical units, turned into whole pixels here.
 namespace bloodcast.draw
 
-pub const WIDTH: i32 = 750
-pub const HEIGHT: i32 = 474
-/// Room for the shadow on every side.
-pub const MARGIN: i32 = 48
-
-priv const HEADER: i32 = 56
-priv const FOOTER: i32 = 40
-priv const SECTION: i32 = 30
-priv const ROW: i32 = 40
 priv const RADIUS: i32 = 12
-
 priv const TEXT: u32 = 0xfff2f2f3
-priv const MUTED: u32 = 0xff929299
-priv const LINE: u32 = 0x17ffffff
+priv const MUTED: u32 = 0xff98989d
+priv const LINE: u32 = 0xff313031
+priv const SELECTED: u32 = 0xff313031
 priv const CAP: u32 = 0x1cffffff
-
-/// What there is to show.
-pub struct Row {
-    /// The section that starts here, or empty.
-    pub heading: str = ""
-    pub icon: str = ""
-    pub title: str
-    pub subtitle: str = ""
-    pub kind: str
-}
-
-pub struct View {
-    pub query: str = ""
-    /// Byte offset into `query`.
-    pub caret: u64 = 0
-    pub rows: Vec<Row> = []
-    pub selected: u64 = 0
-    /// How far the list is scrolled down.
-    pub scroll: i32 = 0
-    /// What Enter does, or empty.
-    pub primary: str = ""
-}
-
-/// Space above the first and below the last row, and above a later section.
-priv const EDGE: i32 = 5
-
-pub const LIST_HEIGHT: i32 = HEIGHT - HEADER - FOOTER
-
-/// Where a row starts, counted from the top of the unscrolled list. Its heading is just above.
-pub fn View.row_top(v: View, at: u64) -> i32 {
-    let y = EDGE
-    for i in 0..at + 1 {
-        if i > 0 {
-            y += ROW
-        }
-        if i < v.rows.len() && !v.rows[i].heading.is_empty() {
-            y += SECTION + (if i > 0 { EDGE } else { 0 })
-        }
-    }
-    y
-}
-
-/// The furthest it makes sense to scroll.
-pub fn View.scroll_most(v: View) -> i32 {
-    if v.rows.is_empty() {
-        return 0
-    }
-    let over = v.row_top(v.rows.len() - 1) + ROW + EDGE + 3 - LIST_HEIGHT
-    if over > 0 { over } else { 0 }
-}
-
-/// Scroll just far enough to show the selected row, with its heading if it has one.
-pub fn View.reveal(mut v: View) {
-    let top = v.row_top(v.selected)
-    let headed = v.selected < v.rows.len() && !v.rows[v.selected].heading.is_empty()
-    let above = top - (if headed { SECTION + EDGE } else { EDGE })
-    if v.scroll > above {
-        v.scroll = above
-    }
-    if v.scroll < top + ROW + EDGE + 3 - LIST_HEIGHT {
-        v.scroll = top + ROW + EDGE + 3 - LIST_HEIGHT
-    }
-}
+priv const DANGER: u32 = 0xffff6363
+priv const GOOD: u32 = 0xff59d499
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
@@ -95,37 +25,99 @@ priv fn Painter.at(p: Painter, v: i32) -> i32 {
     ((v + MARGIN).to_f32() * p.scale + 0.5).to_i32()
 }
 
-priv fn Painter.box(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
+pub fn Painter.box(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
     let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
     p.canvas.fill(x0, y0, x1, y1, r.to_f32() * p.scale, color)
 }
 
 /// One real pixel high at any scale.
-priv fn Painter.rule(mut p: Painter, y: i32) {
-    let (x0, y0, x1) = (p.at(0), p.at(y), p.at(WIDTH))
-    p.canvas.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0.0, LINE)
+pub fn Painter.rule(mut p: Painter, x: i32, y: i32, wide: i32) {
+    let (x0, y0, x1) = (p.at(x), p.at(y), p.at(x + wide))
+    p.canvas.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0.0, if x > 0 { 0xff4a494a } else { LINE })
 }
 
-priv fn Painter.width(mut p: Painter, s: str, size: f32, weight: i32) -> f32 needs { Disk } {
+/// Draw only between two heights; both 0 to draw everywhere again.
+pub fn Painter.clip(mut p: Painter, from: i32, to: i32) {
+    p.canvas.top = if to == 0 { 0 } else { p.at(from) }
+    p.canvas.bottom = if to == 0 { p.canvas.h } else { p.at(to) }
+}
+
+/// The ground of something that floats over the rest.
+pub fn Painter.float(mut p: Painter, x: i32, y: i32, w: i32, h: i32) {
+    // A few faint boxes make a shadow without touching every pixel.
+    for i in 1..7i32 {
+        p.box(x - i * 2, y - i * 2 + 4, w + i * 4, h + i * 4, 10 + i * 2, 0x0d000000)
+    }
+    p.box(x, y, w, h, 10, 0xff363636)
+    let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
+    p.canvas.outline(x0, y0, x1, y1, 10.0 * p.scale, 1.0, 0x1fffffff)
+}
+
+pub fn Painter.glyph(mut p: Painter, name: str, x: i32, y: i32, size: i32, color: u32) {
+    let (x0, y0) = (p.at(x), p.at(y))
+    let picture = p.icons.glyph(name, (size.to_f32() * p.scale + 0.5).to_u64())
+    p.canvas.tint(x0, y0, picture, color)
+}
+
+pub fn Painter.width(mut p: Painter, s: str, size: f32, weight: i32) -> f32 needs { Disk } {
     p.fonts.width(s, size * p.scale, weight) / p.scale
 }
 
 /// Text centred on `cy`, from `x` on, at most `most` wide (0: no limit).
-priv fn Painter.text(mut p: Painter, s: str, x: f32, cy: i32, size: f32, weight: i32, color: u32, most: f32) needs { Disk } {
+pub fn Painter.text(mut p: Painter, s: str, x: f32, cy: i32, size: f32, weight: i32, color: u32, most: f32) needs { Disk } {
     let left = (x + MARGIN.to_f32()) * p.scale
     let base = ((cy + MARGIN).to_f32() + size * 0.36) * p.scale
     p.fonts.draw(mut p.canvas, s, left, base, size * p.scale, weight, color, most * p.scale)
 }
 
-/// A key cap that ends at `right`. Returns where it starts.
-priv fn Painter.cap(mut p: Painter, key: str, right: f32, cy: i32) -> f32 needs { Disk } {
-    let w = p.width(key, 11.5, 500)
-    let wide = if w + 12.0 < 22.0 { 22.0 } else { w + 12.0 }
-    let x = (right - wide).to_i32()
-    p.box(x, cy - 11, wide.to_i32(), 22, 6, CAP)
-    p.text(key, x.to_f32() + (wide - w) / 2.0, cy, 11.5, 500, 0xffcfcfd4, 0.0)
-    x.to_f32()
+/// A key cap for each word, the last one ending at `right`. Returns where the first one starts.
+pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs { Disk } {
+    let x = right
+    if keys.is_empty() {
+        return x
+    }
+    let words: Vec<str> = keys.split(" ")
+    for i in 0..words.len() {
+        let key = words[words.len() - 1 - i].clone()
+        let w = p.width(key, 11.5, 500)
+        let wide = if w + 12.0 < 22.0 { 22.0 } else { w + 12.0 }
+        x = (x - wide).to_i32().to_f32()
+        p.box(x.to_i32(), cy - 11, wide.to_i32(), 22, 6, CAP)
+        p.text(key, x + (wide - w) / 2.0, cy, 11.5, 500, 0xffcfcfd4, 0.0)
+        x -= 4.0
+    }
+    x + 4.0
 }
+
+/// An edited line `room` wide: its text or else `hint`, the selection, and the caret if `live`.
+pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32, cy: i32, room: f32, size: f32, live: bool) needs { Disk } {
+    if f.text.is_empty() {
+        p.text(hint, x + 2.0, cy, size, 400, 0xff85858c, room)
+    }
+    // Too long to show whole: keep the letters just before the caret in sight.
+    let from: u64 = 0
+    while p.width(f.text[from..f.caret].clone(), size, 400) > room {
+        from = f.text.floor_char_boundary(from + 4)
+    }
+    let high = (size * 0.65).to_i32()
+    let (a, b) = f.selection()
+    if b > a && b > from {
+        let start = if a > from { p.width(f.text[from..a].clone(), size, 400) } else { 0.0 }
+        let stop = p.width(f.text[from..b].clone(), size, 400)
+        let (x0, x1) = (p.real(x + start), p.real(x + (if stop > room { room } else { stop })))
+        let (y0, y1) = (p.at(cy - high), p.at(cy + high))
+        p.canvas.fill(x0, y0, x1, y1, 2.0, 0xff5c3336)
+    }
+    p.text(f.text[from..f.text.len()].clone(), x, cy, size, 400, TEXT, room + 1.0)
+    if live && a == b {
+        let x0 = p.real(x + p.width(f.text[from..f.caret].clone(), size, 400))
+        let (y0, y1) = (p.at(cy - high), p.at(cy + high))
+        let wide = (1.5 * p.scale + 0.5).to_i32()
+        p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, TEXT)
+    }
+}
+
+priv fn Painter.real(p: Painter, x: f32) -> i32 { ((x + MARGIN.to_f32()) * p.scale).to_i32() }
 
 priv fn Painter.prepare(mut p: Painter, scale120: u32) {
     let scale = scale120.to_f32() / 120.0
@@ -139,7 +131,7 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
         let r = RADIUS.to_f32() * scale
         let down = (10.0 * scale).to_i32()
         c.shadow(x0, y0 + down, x1, y1 + down, r, 38.0 * scale, 0.42)
-        c.fill(x0, y0, x1, y1, r, 0xff1c1c1f)
+        c.fill(x0, y0, x1, y1, r, 0xff1a1a1a)
         c.outline(x0, y0, x1, y1, r, 1.0, 0x24ffffff)
         p.empty = c
     }
@@ -151,45 +143,28 @@ pub fn Painter.rest(mut p: Painter) {
     p.canvas = Canvas {}
 }
 
-pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) needs { Disk } {
+/// Returns where the footer's buttons ended up.
+pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { Disk } {
     p.prepare(scale120)
-    p.header(v)
+    p.glyph("mark", 18, HEADER / 2 - 12, 24, 0xffa2a2a9)
+    p.input(v.field, "Search for apps and commands...", 55.0, HEADER / 2, (WIDTH - 75).to_f32(), 20.0, v.menu.is_none())
+    p.rule(0, HEADER, WIDTH)
     p.list(v)
-    p.footer(v)
-}
-
-priv fn Painter.header(mut p: Painter, v: View) needs { Disk } {
-    let cy = HEADER / 2
-    let size: f32 = 17.0
-    let room = (WIDTH - 36).to_f32()
-    let caret = p.width(v.query[0..v.caret].clone(), size, 400)
-    if v.query.is_empty() {
-        p.text("Search for apps and commands...", 19.0, cy, size, 400, 0xff85858c, room)
-    } else if caret <= room {
-        p.text(v.query, 18.0, cy, size, 400, TEXT, room + 1.0)
-    } else {
-        // Too long to show whole: keep the letters just before the caret in sight.
-        let from: u64 = 0
-        while p.width(v.query[from..v.caret].clone(), size, 400) > room {
-            from = v.query.floor_char_boundary(from + 4)
-        }
-        p.text(v.query[from..v.caret].clone(), 18.0, cy, size, 400, TEXT, 0.0)
+    let buttons = p.footer(v)
+    if v.menu is .Some(m) {
+        p.menu(m)
     }
-    let x = 18.0 + (if caret > room { room } else { caret })
-    let (x0, y0, y1) = (((x + MARGIN.to_f32()) * p.scale).to_i32(), p.at(cy - 11), p.at(cy + 11))
-    let wide = (1.5 * p.scale + 0.5).to_i32()
-    p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, TEXT)
-    p.rule(HEADER)
+    buttons
 }
 
 priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     if v.rows.is_empty() {
-        let w = p.width("No results", 14.0, 500)
-        p.text("No results", (WIDTH.to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
+        let w = p.width("No Results", 14.0, 500)
+        p.text("No Results", (WIDTH.to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
         return
     }
-    p.canvas.top = p.at(HEADER) + 1
-    p.canvas.bottom = p.at(HEIGHT - FOOTER)
+    p.clip(HEADER, HEIGHT - FOOTER)
+    p.canvas.top += 1
     let y = HEADER - v.scroll
     for i in 0..v.rows.len() {
         let top = y + (if i == 0 { v.row_top(0) } else { ROW })
@@ -204,34 +179,33 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
             p.row(v.rows[i], top, i == v.selected)
         }
     }
-    p.canvas.top = 0
-    p.canvas.bottom = p.canvas.h
+    p.clip(0, 0)
 }
 
 priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool) needs { Disk } {
     let cy = top + ROW / 2
     if !r.heading.is_empty() {
-        p.text(r.heading, 17.0, top - SECTION / 2 + 1, 12.0, 600, MUTED, 0.0)
+        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (WIDTH - 36).to_f32())
     }
     if selected {
-        p.box(8, top, WIDTH - 16, ROW, 8, 0x1affffff)
+        p.box(INSET, top, WIDTH - 2 * INSET, ROW, 6, SELECTED)
     }
-    p.icon(r, 17, cy - 11)
-    let right = (WIDTH - 18).to_f32() - p.width(r.kind, 13.0, 400)
-    let left: f32 = 50.0
-    let title = p.width(r.title, 14.0, 500)
+    p.icon(r, 18, cy - 12)
+    let right = (WIDTH - 20).to_f32() - p.width(r.kind, 14.0, 400)
+    let left: f32 = 55.0
+    let title = p.width(r.title, 14.5, 500)
     let room = right - 24.0 - left
-    p.text(r.title, left, cy, 14.0, 500, TEXT, room)
+    p.text(r.title, left, cy, 14.5, 500, TEXT, room)
     if !r.subtitle.is_empty() && title + 60.0 < room {
-        p.text(r.subtitle, left + title + 10.0, cy, 13.0, 400, MUTED, room - title - 10.0)
+        p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, MUTED, room - title - 10.0)
     }
-    p.text(r.kind, right, cy, 13.0, 400, MUTED, 0.0)
+    p.text(r.kind, right, cy, 14.0, 400, MUTED, 0.0)
 }
 
-/// 22 units square. Without a usable icon, the first letter on a tile stands in.
+/// 24 units square. Without a usable icon, the first letter on a tile stands in.
 priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     let (x0, y0) = (p.at(x), p.at(y))
-    let size = (22.0 * p.scale + 0.5).to_i32()
+    let size = (24.0 * p.scale + 0.5).to_i32()
     let picture = p.icons.get(r.icon, size.to_u64())
     if picture.w > 0 {
         p.canvas.picture(x0, y0, picture)
@@ -240,37 +214,43 @@ priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     p.canvas.fill(x0, y0, x0 + size, y0 + size, 5.0 * p.scale, 0xff3a3a40)
     if !r.title.is_empty() {
         let letter = r.title[0..std.text.decode_char(r.title, 0).len].clone().upper()
-        let w = p.width(letter, 12.0, 600)
-        p.text(letter, x.to_f32() + (22.0 - w) / 2.0, y + 11, 12.0, 600, 0xffcfcfd4, 0.0)
+        let w = p.width(letter, 13.0, 600)
+        p.text(letter, x.to_f32() + (24.0 - w) / 2.0, y + 12, 13.0, 600, 0xffcfcfd4, 0.0)
     }
 }
 
-priv fn Painter.footer(mut p: Painter, v: View) needs { Disk } {
+priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     let top = HEIGHT - FOOTER
-    let cy = top + FOOTER / 2
-    p.rule(top)
-    let (x, y, size) = (p.at(14), p.at(cy - 10), (20.0 * p.scale).to_i32())
-    p.canvas.drop(x, y, size, 0xffa2a2a9)
-    if !v.primary.is_empty() {
-        let left = p.cap("↵", (WIDTH - 12).to_f32(), cy)
-        let w = p.width(v.primary, 13.0, 600)
-        p.text(v.primary, left - 8.0 - w, cy, 13.0, 600, TEXT, 0.0)
+    let cy = top + FOOTER / 2 + 1
+    p.rule(0, top, WIDTH)
+    let spots = Buttons {}
+    if !v.toast.is_empty() {
+        p.box(18, cy - 4, 8, 8, 4, GOOD)
+        p.text(v.toast, 35.0, cy, 13.5, 500, TEXT, 360.0)
     }
+    if v.primary.is_empty() {
+        return spots
+    }
+    spots.actions = p.button("Actions", "Ctrl K", (WIDTH - 8).to_f32(), cy, v.hover == .Actions || v.menu.is_some())
+    let line = spots.actions.to_i32() - 5
+    p.box(line, cy - 8, 1, 16, 0, 0xff4a494a)
+    spots.primary = p.button(v.primary, "↵", (line - 5).to_f32(), cy, v.hover == .Primary)
+    spots
 }
 
-/// The row under a point in surface coordinates.
-pub fn row_at(v: View, x: f32, y: f32) -> Option<u64> {
-    let down = y - (MARGIN + HEADER).to_f32()
-    let across = x - MARGIN.to_f32()
-    if down < 0.0 || down >= LIST_HEIGHT.to_f32() || across < 8.0 || across > (WIDTH - 8).to_f32() {
-        return .None
+/// A label and its keys, ending at `right`. Returns where it starts.
+priv fn Painter.button(mut p: Painter, label: str, keys: str, right: f32, cy: i32, lit: bool) -> f32 needs { Disk } {
+    let w = p.width(label, 13.5, 500)
+    let caps: f32 = 0.0
+    for key in keys.split(" ") {
+        let wide = p.width(key, 11.5, 500) + 12.0
+        caps += (if wide < 22.0 { 22.0 } else { wide }) + 4.0
     }
-    let inside = down.to_i32() + v.scroll
-    for i in 0..v.rows.len() {
-        let top = v.row_top(i)
-        if inside >= top && inside < top + ROW {
-            return .Some(i)
-        }
+    let left = right - caps - w - 20.0
+    if lit {
+        p.box(left.to_i32(), cy - 16, (right - left).to_i32(), 32, 7, SELECTED)
     }
-    .None
+    let _ = p.caps(keys, right - 7.0, cy)
+    p.text(label, left + 9.0, cy, 13.5, 500, TEXT, 0.0)
+    left
 }

@@ -128,34 +128,8 @@ pub fn Canvas.picture(mut c: Canvas, x0: i32, y0: i32, p: Canvas) {
     }
 }
 
-/// Our mark, a drop, in a box of `size` pixels.
-pub fn Canvas.drop(mut c: Canvas, x0: i32, y0: i32, size: i32, color: u32) {
-    let s = size.to_f32()
-    let r = s * 0.34
-    let middle = s * 0.62
-    for y in 0..size {
-        for x in 0..size {
-            let hits: u32 = 0
-            for j in 0..4i32 {
-                let py = y.to_f32() + j.to_f32() * 0.25 + 0.125
-                let half = if py > middle {
-                    let d = py - middle
-                    if d < r { std.f32.sqrt(r * r - d * d) } else { 0.0 }
-                } else {
-                    let t = py / middle
-                    r * t * (1.5 - 0.5 * t * t)
-                }
-                for k in 0..4i32 {
-                    if std.f32.abs(x.to_f32() + k.to_f32() * 0.25 + 0.125 - s / 2.0) < half {
-                        hits += 1
-                    }
-                }
-            }
-            let (px, py) = (x0 + x, y0 + y)
-            if hits > 0 && px >= 0 && py >= 0 && px < c.w && py < c.h {
-                let i = (py * c.w + px).to_u64()
-                c.px[i] = over(c.px[i], color, hits * 255 / 16)
-            }
-        }
-    }
+/// Lay `color` wherever a picture has something, as strongly as the picture does.
+pub fn Canvas.tint(mut c: Canvas, x0: i32, y0: i32, p: Canvas, color: u32) {
+    let cover: Vec<u8> = p.px.map(|v| (v >> 24).to_u8())
+    c.stamp(x0, y0, p.w.to_u64(), p.h.to_u64(), cover, color)
 }

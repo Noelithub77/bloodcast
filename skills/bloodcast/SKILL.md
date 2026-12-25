@@ -26,7 +26,8 @@ out/bloodcast quit; out/bloodcast show
 |---|---|
 | `src/sources/` | What can be found: one file for each source |
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
-| `src/draw/` | Panel layout and colours (`panel.blood`), text, icons, shapes |
+| `src/edit/` | One line of text being edited |
+| `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), our line icons (`glyphs.blood`), text |
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
 | `src/sys/` | The control socket, and the only file that calls C |
 | `src/main.blood` | The command line and the event loop |
@@ -37,6 +38,20 @@ out/bloodcast quit; out/bloodcast show
 2. Add one line for it to `all` in `src/sources/item.blood`.
 
 `id` must stay the same between runs, because use is counted by it. `run` is the program and its arguments, one word each; it is never passed through a shell. Sources are read again every time the panel opens, so keep them to a few milliseconds.
+
+## Add an action
+
+1. Add it to `actions_for` in `src/launcher/actions.blood`. The words in `keys` are both the key caps and the shortcut.
+2. Carry it out in `App.carry` in `src/main.blood`, and call `tell` if the person should see that it worked.
+
+## The person's own data
+
+| File | Holds |
+|---|---|
+| `~/.config/bloodcast/favorites` | Item ids, one a line, in order |
+| `~/.local/state/bloodcast/usage` | Times opened, last time, id |
+
+`plan/launcher/raycast.md` has the sizes, colours and keys to follow.
 
 ## Rules
 

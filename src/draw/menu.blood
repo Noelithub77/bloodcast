@@ -1,0 +1,113 @@
+/// The Actions panel: a list that floats above the footer, with its own search at the bottom.
+namespace bloodcast.draw
+
+pub struct MenuRow {
+    pub title: str
+    /// One of our glyphs; see `glyphs.blood`.
+    pub icon: str
+    /// Words that become key caps, such as "Ctrl Shift O".
+    pub keys: str = ""
+    /// Starts a new group.
+    pub divider: bool = false
+    pub danger: bool = false
+}
+
+pub struct Menu {
+    pub title: str = ""
+    pub field: bloodcast.edit.Field = bloodcast.edit.Field.new()
+    pub rows: Vec<MenuRow> = []
+    pub selected: u64 = 0
+    pub scroll: i32 = 0
+}
+
+priv const M_WIDE: i32 = 385
+priv const M_MOST: i32 = 308
+priv const M_LEFT: i32 = WIDTH - INSET - M_WIDE
+priv const M_BOTTOM: i32 = HEIGHT - FOOTER - 6
+priv const M_HEAD: i32 = 34
+priv const M_FIELD: i32 = 42
+priv const M_ROW: i32 = 35
+priv const M_GAP: i32 = 11
+
+priv fn Menu.row_top(m: Menu, at: u64) -> i32 {
+    let y = at.to_i32() * M_ROW
+    for i in 1..at + 1 {
+        if i < m.rows.len() && m.rows[i].divider {
+            y += M_GAP
+        }
+    }
+    y
+}
+
+/// How high the unscrolled list is.
+priv fn Menu.full(m: Menu) -> i32 {
+    // One row's room for "No Results".
+    if m.rows.is_empty() { M_ROW + 6 } else { m.row_top(m.rows.len() - 1) + M_ROW + 6 }
+}
+
+priv fn Menu.list_height(m: Menu) -> i32 {
+    let most = M_MOST - M_HEAD - M_FIELD
+    if m.full() < most { m.full() } else { most }
+}
+
+priv fn Menu.list_top(m: Menu) -> i32 { M_BOTTOM - M_FIELD - m.list_height() }
+
+pub fn Menu.reveal(mut m: Menu) {
+    let top = m.row_top(m.selected)
+    m.scroll = if m.rows.is_empty() { 0 } else { scrolled(m.scroll, top, top + M_ROW + 6, m.list_height()) }
+}
+
+pub fn Menu.scroll_most(m: Menu) -> i32 { m.full() - m.list_height() }
+
+/// `.None` when the point is not on the panel.
+pub fn Menu.spot(m: Menu, x: i32, y: i32) -> Option<Spot> {
+    let list = m.list_top()
+    if x < M_LEFT || x >= M_LEFT + M_WIDE || y < list - M_HEAD || y >= M_BOTTOM {
+        return .None
+    }
+    if y >= list && y < M_BOTTOM - M_FIELD {
+        for i in 0..m.rows.len() {
+            let top = list + m.row_top(i) - m.scroll
+            if y >= top && y < top + M_ROW {
+                return .Some(.MenuRow(i))
+            }
+        }
+    }
+    .Some(.Menu)
+}
+
+pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
+    let list = m.list_top()
+    let top = list - M_HEAD
+    p.float(M_LEFT, top, M_WIDE, M_BOTTOM - top)
+    p.text(m.title, (M_LEFT + 16).to_f32(), top + M_HEAD / 2 + 1, 12.0, 600, MUTED, (M_WIDE - 32).to_f32())
+
+    p.clip(list, M_BOTTOM - M_FIELD)
+    if m.rows.is_empty() {
+        let w = p.width("No Results", 13.0, 400)
+        p.text("No Results", (M_LEFT + M_WIDE / 2).to_f32() - w / 2.0, list + M_ROW / 2, 13.0, 400, MUTED, 0.0)
+    }
+    for i in 0..m.rows.len() {
+        let y = list + m.row_top(i) - m.scroll
+        if y > M_BOTTOM || y + M_ROW < list - M_GAP {
+            continue
+        }
+        let r = m.rows[i].clone()
+        let cy = y + M_ROW / 2
+        if r.divider && i > 0 {
+            p.rule(M_LEFT, y - M_GAP / 2 - 1, M_WIDE)
+        }
+        if i == m.selected {
+            p.box(M_LEFT + 6, y, M_WIDE - 12, M_ROW, 6, 0xff4a494a)
+        }
+        let color = if r.danger { DANGER } else { TEXT }
+        p.glyph(r.icon, M_LEFT + 15, cy - 8, 16, color)
+        let right = p.caps(r.keys, (M_LEFT + M_WIDE - 14).to_f32(), cy)
+        let left = (M_LEFT + 41).to_f32()
+        p.text(r.title, left, cy, 13.5, 400, color, right - 10.0 - left)
+    }
+    p.clip(0, 0)
+
+    p.rule(M_LEFT, M_BOTTOM - M_FIELD, M_WIDE)
+    p.input(m.field, "Search for actions...", (M_LEFT + 16).to_f32(), M_BOTTOM - M_FIELD / 2, (M_WIDE - 32).to_f32(), 13.5, true)
+}

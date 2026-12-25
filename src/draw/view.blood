@@ -1,0 +1,121 @@
+/// What the main screen shows and where everything lies. Sizes are logical units, measured on
+/// Raycast; see `plan/launcher/raycast.md`.
+namespace bloodcast.draw
+
+pub const WIDTH: i32 = 825
+pub const HEIGHT: i32 = 523
+/// Room for the shadow on every side.
+pub const MARGIN: i32 = 48
+
+priv const HEADER: i32 = 72
+priv const FOOTER: i32 = 45
+priv const SECTION: i32 = 30
+priv const ROW: i32 = 42
+/// Between a row and the side of the window.
+priv const INSET: i32 = 9
+/// Above the first and below the last row, and above a later section.
+priv const EDGE: i32 = 6
+
+pub const LIST_HEIGHT: i32 = HEIGHT - HEADER - FOOTER
+
+pub struct Row {
+    /// The section that starts here, or empty.
+    pub heading: str = ""
+    pub icon: str = ""
+    pub title: str
+    pub subtitle: str = ""
+    pub kind: str
+}
+
+pub struct View {
+    pub field: bloodcast.edit.Field = bloodcast.edit.Field.new()
+    pub rows: Vec<Row> = []
+    pub selected: u64 = 0
+    /// How far the list is scrolled down.
+    pub scroll: i32 = 0
+    /// What Enter does, or empty.
+    pub primary: str = ""
+    /// What just happened, or empty.
+    pub toast: str = ""
+    /// The Actions panel, while it is open.
+    pub menu: Option<Menu> = .None
+    pub hover: Spot = .Nothing
+    /// Where the two footer buttons start, known once they are drawn.
+    pub buttons: Buttons = Buttons {}
+}
+
+@derive(Copy)
+pub struct Buttons { pub primary: f32 = 9999.0, pub actions: f32 = 9999.0 }
+
+/// Something the pointer can be on.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    Nothing
+    Row(u64)
+    Primary
+    Actions
+    MenuRow(u64)
+    /// Elsewhere on the Actions panel.
+    Menu
+}
+
+/// Where a row starts, counted from the top of the unscrolled list. Its heading is just above.
+pub fn View.row_top(v: View, at: u64) -> i32 {
+    let y = EDGE
+    for i in 0..at + 1 {
+        if i > 0 {
+            y += ROW
+        }
+        if i < v.rows.len() && !v.rows[i].heading.is_empty() {
+            y += SECTION + (if i > 0 { EDGE } else { 0 })
+        }
+    }
+    y
+}
+
+/// The furthest it makes sense to scroll.
+pub fn View.scroll_most(v: View) -> i32 {
+    if v.rows.is_empty() {
+        return 0
+    }
+    let over = v.row_top(v.rows.len() - 1) + ROW + EDGE - LIST_HEIGHT
+    if over > 0 { over } else { 0 }
+}
+
+/// Scroll just far enough to show the selected row, with its heading if it has one.
+pub fn View.reveal(mut v: View) {
+    let top = v.row_top(v.selected)
+    let headed = v.selected < v.rows.len() && !v.rows[v.selected].heading.is_empty()
+    v.scroll = scrolled(v.scroll, top - (if headed { SECTION + EDGE } else { EDGE }), top + ROW + EDGE, LIST_HEIGHT)
+}
+
+/// The nearest scroll position to `now` that shows `from..to` in a list `high` units high.
+pub fn scrolled(now: i32, from: i32, to: i32, high: i32) -> i32 {
+    let low = if now > from { from } else { now }
+    if low < to - high { to - high } else { low }
+}
+
+/// What lies at a point in surface coordinates.
+pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
+    let across = x - MARGIN.to_f32()
+    let down = (y - MARGIN.to_f32()).to_i32()
+    if v.menu is .Some(m) {
+        if m.spot(across.to_i32(), down) is .Some(found) {
+            return found
+        }
+    }
+    if down >= HEIGHT - FOOTER {
+        return if across >= v.buttons.actions { .Actions } else if across >= v.buttons.primary { .Primary } else { .Nothing }
+    }
+    if v.menu.is_some() || down < HEADER || across < INSET.to_f32() || across > (WIDTH - INSET).to_f32() {
+        return .Nothing
+    }
+    let inside = down - HEADER + v.scroll
+    for i in 0..v.rows.len() {
+        let top = v.row_top(i)
+        if inside >= top && inside < top + ROW {
+            return .Row(i)
+        }
+    }
+    .Nothing
+}
