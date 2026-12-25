@@ -4,13 +4,14 @@ namespace bloodcast.wayland
 priv const INSERT: u32 = 110
 priv const LEFT_KEY: u32 = 105
 priv const V_KEY: u32 = 47
+priv const BACKSPACE_KEY: u32 = 14
 
 /// Just the keys we press, under the numbers real keyboards use.
 priv const SMALL_KEYMAP: str = "xkb_keymap {
-xkb_keycodes \"bloodcast\" { minimum = 8; maximum = 255; <LCTL> = 37; <LFSH> = 50; <V> = 55; <LEFT> = 113; <INS> = 118; };
+xkb_keycodes \"bloodcast\" { minimum = 8; maximum = 255; <BKSP> = 22; <LCTL> = 37; <LFSH> = 50; <V> = 55; <LEFT> = 113; <INS> = 118; };
 xkb_types \"bloodcast\" { include \"complete\" };
 xkb_compatibility \"bloodcast\" { include \"complete\" };
-xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; key <LFSH> { [ Shift_L ] }; key <LEFT> { [ Left ] }; key <INS> { [ Insert ] }; modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; };
+xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; key <LFSH> { [ Shift_L ] }; key <LEFT> { [ Left ] }; key <INS> { [ Insert ] }; key <BKSP> { [ BackSpace ] }; modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; };
 };
 "
 
@@ -25,11 +26,33 @@ pub fn Window.press_paste(mut w: Window, picture: bool, back: u64) -> bool needs
         return bloodcast.mac.press_paste(back)
     }
     if w.panel_x.on() { return w.panel_x.press_paste(picture, back) }
+    let .Some(board) = w.board() else { return false }
+    // 1 is Shift, 4 is Ctrl.
+    w.socket.request(board, 2, [.U(if picture { 4 } else { 1 }), .U(0), .U(0), .U(0)])
+    w.tap(board, if picture { V_KEY } else { INSERT })
+    w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
+    for _ in 0..back {
+        w.tap(board, LEFT_KEY)
+    }
+    w.put_away(board)
+}
+
+/// Press Backspace `count` times. `false` when the compositor does not let us.
+pub fn Window.erase(mut w: Window, count: u64) -> bool needs { System } {
+    let .Some(board) = w.board() else { return false }
+    // The person may still hold Shift for the last sign.
+    w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
+    for _ in 0..count { w.tap(board, BACKSPACE_KEY) }
+    w.put_away(board)
+}
+
+/// A keyboard of our own, for a moment.
+priv fn Window.board(mut w: Window) -> Option<u32> needs { System } {
     if w.typists == 0 || w.seat == 0 {
-        return false
+        return .None
     }
     let size = SMALL_KEYMAP.len() + 1
-    let .Some(fd) = memory_file(size) else { return false }
+    let .Some(fd) = memory_file(size) else { return .None }
     let file = std.os.from_raw(fd)
     let _ = std.sys.Fs.write_at(file, 0, std.bytes.of_str(SMALL_KEYMAP)) ?? 0
     let raw = std.os.into_raw(move file)
@@ -39,13 +62,10 @@ pub fn Window.press_paste(mut w: Window, picture: bool, back: u64) -> bool needs
     w.socket.request(board, 0, [.U(1), .Fd(raw), .U(size.to_u32())])
     let _ = w.socket.flush()
     bloodcast.sys.close(raw)
-    // 1 is Shift, 4 is Ctrl.
-    w.socket.request(board, 2, [.U(if picture { 4 } else { 1 }), .U(0), .U(0), .U(0)])
-    w.tap(board, if picture { V_KEY } else { INSERT })
-    w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
-    for _ in 0..back {
-        w.tap(board, LEFT_KEY)
-    }
+    .Some(board)
+}
+
+priv fn Window.put_away(mut w: Window, board: u32) -> bool needs { System } {
     let ok = w.settle()
     w.socket.request(board, 3, [])
     let _ = w.socket.flush()

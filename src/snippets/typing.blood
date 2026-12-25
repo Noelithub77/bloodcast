@@ -1,0 +1,69 @@
+/// Spots a snippet's keyword in what is being typed. Only the last few letters are held, in memory.
+namespace bloodcast.snippets
+
+priv const MOST: u64 = 64
+
+pub struct Typing { priv text: str = "" }
+
+/// Which keyword it was, how many letters have to go, and the sign after it that has to stay.
+@derive(Eq, Show)
+pub struct Hit { pub at: u64, pub erase: u64, pub tail: str }
+
+pub fn Typing.new() -> Typing { Typing {} }
+
+pub fn Typing.forget(mut t: Typing) { t.text = "" }
+
+pub fn Typing.is_empty(t: Typing) -> bool { t.text.is_empty() }
+
+pub fn Typing.back(mut t: Typing) {
+    if !t.text.is_empty() { t.text = t.text[0..last_letter(t.text)].clone() }
+}
+
+/// Where the last letter starts.
+priv fn last_letter(s: str) -> u64 { s.floor_char_boundary(s.len() - 1) }
+
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) { if b & 0xc0 != 0x80 { n += 1 } }
+    n
+}
+
+priv fn wordy(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128 }
+
+priv fn plain_word(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if !wordy(b) { return false } }
+    true
+}
+
+priv fn starts_longer(s: str, keywords: Vec<str>) -> bool {
+    for k in keywords { if k.len() > s.len() && k.starts_with(s) { return true } }
+    false
+}
+
+/// Take in one more letter. A keyword with a sign in it, such as "!re", counts at once. One that is a
+/// plain word, or the start of another, counts when a space or sign follows. None counts inside a word.
+pub fn Typing.add(mut t: Typing, typed: str, keywords: Vec<str>) -> Option<Hit> {
+    t.text = "${t.text}$typed"
+    if t.text.len() > MOST { t.text = t.text[t.text.floor_char_boundary(t.text.len() - MOST)..t.text.len()].clone() }
+    let best: Option<Hit> = .None
+    let longest: u64 = 0
+    for i in 0..keywords.len() {
+        let k = keywords[i].clone()
+        if k.is_empty() || k.len() <= longest {
+            continue
+        }
+        let waits = plain_word(k) || starts_longer(k, keywords)
+        let whole = if waits { "$k$typed" } else { k.clone() }
+        if !t.text.ends_with(whole) || (waits && (plain_word(typed) || starts_longer(whole, keywords))) {
+            continue
+        }
+        let from = t.text.len() - whole.len()
+        if from > 0 && wordy(t.text.byte(from - 1)) {
+            continue
+        }
+        longest = k.len()
+        best = .Some(Hit { at: i, erase: letters(whole), tail: if waits { typed.clone() } else { "" } })
+    }
+    if best is .Some(_) { t.forget() }
+    best
+}

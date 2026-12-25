@@ -31,3 +31,8 @@ test "an event shorter than it claims reads as zero, not past its end" {
     assert m.s() == ""
     assert m.u() == 0
 }
+
+test "only real keyboards are listened to" {
+    let list = "N: Name=\"Power Button\"\nH: Handlers=kbd event0 \nB: EV=3\n\nN: Name=\"Mouse\"\nH: Handlers=event5 mouse0\nB: EV=17\n\nN: Name=\"AT keyboard\"\nH: Handlers=sysrq kbd leds event4 \nB: EV=120013\nB: KEY=4\n\nN: Name=\"another launcher's virtual keyboard\"\nH: Handlers=sysrq kbd event24 rfkill \nB: EV=3\n"
+    assert keyboards_in(list) == ["event4"]
+}

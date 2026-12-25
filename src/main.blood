@@ -7,8 +7,8 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
 
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
-  bloodcast toggle clipboard|projects|snippets|windows|killer|ports|tray|files|
-                   emoji|quicklinks|themes|omarchy|settings
+  bloodcast toggle clipboard|projects|snippets|windows|layouts|killer|ports|tray|
+                   files|emoji|quicklinks|themes|omarchy|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast notes    open or close the notes window
@@ -40,6 +40,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "projects" => 'r'
                     "snippets" => 'n'
                     "windows" => 'w'
+                    "layouts" => 'a'
                     "killer" | "processes" => 'p'
                     "tray" => 'y'
                     "ports" => 'o'
@@ -113,6 +114,15 @@ priv struct App {
     moved: u64 = 0
     /// The classes of the windows used last.
     front: Vec<str> = []
+    /// Windows we gave a place, to bring them back.
+    moved_windows: Vec<bloodcast.arrange.Moved> = []
+    /// What was typed last in other programs, and the keywords it may be, with their snippets' names.
+    typing: bloodcast.snippets.Typing = bloodcast.snippets.Typing.new()
+    keywords: Vec<str> = []
+    keyword_names: Vec<str> = []
+    /// Which snippet file they are from, and when to look for a newer one.
+    keywords_from: i64 = -1
+    keywords_until: u64 = 0
     /// Scripts that have not answered yet.
     asking: u64 = 0
     /// Files are still being read.
@@ -301,6 +311,7 @@ priv fn App.read_settings(mut a: App) -> bool needs { Host } {
     if !got.broken {
         a.launcher.settings = got.settings.clone()
         a.window.clipboard.secrets = !got.settings.clipboard.skip_passwords
+        a.window.listen_to_keys(got.settings.expand_snippets)
     }
     !got.broken
 }
@@ -393,6 +404,8 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     let items = bloodcast.sources.all(s.commands, s.web)
     // Other desktops do not tell which windows there are.
     if std.os.target() is .Linux && !bloodcast.sys.blurs() { items.retain(|i| i.id != "windows") }
+    // Only Hyprland is asked to move them so far.
+    if !(std.os.target() is .Linux) || !bloodcast.sys.blurs() { items.retain(|i| i.id != "layouts" && i.section != bloodcast.arrange.SECTION) }
     if a.launcher.omarchy.list.is_empty() {
         items.retain(|i| i.id != "omarchy")
     } else if s.show_omarchy {
@@ -639,6 +652,10 @@ priv fn App.save_settings(mut a: App) needs { Host } {
         bloodcast.settings.save(s)
     }
     a.window.clipboard.secrets = !s.clipboard.skip_passwords
+    a.window.listen_to_keys(s.expand_snippets)
+    if s.expand_snippets && !a.window.hears_keys() {
+        a.complain("Snippets cannot expand yet: this account may not read the keyboard")
+    }
     a.launcher.history.make_room(s.clipboard)
     a.follow_keys()
 }
@@ -728,6 +745,7 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
         'n' => a.launcher.show_snippets()
         'r' => a.launcher.show_section(bloodcast.sources.PROJECTS, "Search recent projects...")
         'w' => a.launcher.show_section(bloodcast.sources.WINDOWS, "Search windows...")
+        'a' => a.launcher.show_section(bloodcast.arrange.SECTION, "Search window layouts...")
         'y' => a.launcher.show_section(bloodcast.sources.TRAY, "Search tray menus...")
         'o' => {
             a.launcher.show_section(bloodcast.sources.PORTS, "Search open ports...")
@@ -779,6 +797,7 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
             a.dirty = true
         }
         .Tick => a.tick()
+        .Heard(typed) => a.follow_typing(typed)
         _ if !a.open => {}
         .Dismiss => a.hide()
         .Redraw => a.dirty = true
@@ -970,6 +989,7 @@ priv fn page_of(id: str) -> u8 {
         "clipboard" => 'c'
         "projects" => 'r'
         "windows" => 'w'
+        "layouts" => 'a'
         "processes" => 'p'
         "tray" => 'y'
         "ports" => 'o'
@@ -1020,6 +1040,16 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     if item.id.starts_with("omarchy:") {
         a.usage.add(item.id, seconds(), hour())
         a.act(a.launcher.use_omarchy(item.id[8..item.id.len()].clone()))
+        return
+    }
+    if item.id.starts_with("layout:") {
+        a.usage.add(item.id, seconds(), hour())
+        if a.open {
+            a.launcher.clear()
+            a.hide()
+            let _ = a.window.settle()
+        }
+        let _ = bloodcast.arrange.arrange(item.id[7..item.id.len()].clone(), mut a.moved_windows)
         return
     }
     if item.id.starts_with("window:") {
@@ -1149,6 +1179,59 @@ priv fn App.use_clip(mut a: App, id: str, paste: bool) needs { Host } {
 
 priv const UNREADABLE: str = "snippets.json has a mistake in it, so nothing was saved"
 
+/// Somebody types in another program. Replace a keyword as soon as it is complete.
+priv fn App.follow_typing(mut a: App, typed: str) needs { Host } {
+    if typed.is_empty() || a.open {
+        a.typing.forget()
+        return
+    }
+    if typed == "\u{8}" {
+        a.typing.back()
+        return
+    }
+    if a.typing.is_empty() { a.read_keywords() }
+    let .Some(hit) = a.typing.add(typed, a.keywords) else { return }
+    let name = a.keyword_names[hit.at].clone()
+    // The program below hears the last key at the same moment as we do, and has to be first.
+    std.sys.Clock.sleep(std.time.millis(12))
+    if !a.window.erase(hit.erase) {
+        return
+    }
+    a.launcher.ahead = seconds_ahead()
+    a.usage.add("snip:$name", seconds(), hour())
+    match a.launcher.expansion(name) {
+        .Some(text) => a.use_snippet("$text${hit.tail}", [], true)
+        // Something has to be asked first.
+        .None => {
+            a.show()
+            a.launcher.clear()
+            a.act(a.launcher.use_named(name))
+        }
+    }
+}
+
+/// The snippets may be edited by others at any time, so their file is looked at now and then.
+priv fn App.read_keywords(mut a: App) needs { Host } {
+    if std.sys.Clock.now() < a.keywords_until {
+        return
+    }
+    a.keywords_until = std.sys.Clock.now() + 2_000_000_000
+    let changed: i64 = try { std.sys.Fs.stat("${bloodcast.snippets.library_dir()}/snippets.json")?.modified.ns } catch { _ => 0 }
+    if changed == a.keywords_from {
+        return
+    }
+    a.keywords_from = changed
+    a.launcher.library = bloodcast.snippets.Library.load()
+    a.keywords = []
+    a.keyword_names = []
+    for s in a.launcher.library.list {
+        if !s.keyword.is_empty() {
+            a.keywords.push(s.keyword.clone())
+            a.keyword_names.push(s.name.clone())
+        }
+    }
+}
+
 /// Fill in a snippet and hand it over.
 priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: bool) needs { Host } {
     let old = a.window.copied_text()
@@ -1163,8 +1246,11 @@ priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: 
         others: a.launcher.library.list.clone()
     }
     let done = bloodcast.snippets.fill(text, c)
-    a.launcher.clear()
-    a.hide()
+    let over = a.open
+    if over {
+        a.launcher.clear()
+        a.hide()
+    }
     if !paste {
         a.keep_ours(done.text)
         return
@@ -1173,7 +1259,7 @@ priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: 
     a.window.set_marked(done.text)
     // The window below needs a moment to get the keyboard back.
     let _ = a.window.settle()
-    std.sys.Clock.sleep(std.time.millis(60))
+    if over { std.sys.Clock.sleep(std.time.millis(60)) }
     if a.window.press_paste(false, done.back) {
         a.before = old
         a.before_id = old_id

@@ -10,6 +10,7 @@ priv const SETTINGS: str = "0|theme|Appearance|Theme|Colours for everything, als
 0|animations||Animations||on-off
 0|search_seconds|Search|Keep the Search|How long what you typed stays after closing|Right Away:0,30 Seconds:30,90 Seconds:90,3 Minutes:180
 0|web||Search the Web With||Google:0,DuckDuckGo:1,Bing:2,Brave:3,Kagi:4
+0|expand_snippets|Snippets|Expand While You Type|Listens to every key for a keyword and keeps none|on-off
 0|skin_tone|Emoji|Skin Tone||Yellow:0,Light:1,Medium Light:2,Medium:3,Medium Dark:4,Dark:5
 1|show_omarchy||Omarchy Menu|Every entry of the Omarchy menu is found by its name|on-off
 1|show_ports|Show in the Main Search|Open Ports|Servers you started are listed before you type|on-off
@@ -52,6 +53,7 @@ priv fn Launcher.setting(l: Launcher, id: str) -> str {
         "material" => l.material()
         "icons" => flag(l.themed_icons())
         "animations" => flag(s.animations)
+        "expand_snippets" => flag(s.expand_snippets)
         "search_seconds" => "${s.search_seconds}"
         "web" => {
             let at: u64 = 0
@@ -87,6 +89,7 @@ pub fn Launcher.set(mut l: Launcher, id: str, value: str) {
         "material" => l.settings.material = value.clone()
         "icons" => l.settings.icons = if on { "themed" } else { "own" }
         "animations" => l.settings.animations = on
+        "expand_snippets" => l.settings.expand_snippets = on
         "search_seconds" => l.settings.search_seconds = number
         "web" => {
             let all: Vec<str> = ENGINES.split(" ")
@@ -195,6 +198,8 @@ pub fn Launcher.search_settings(mut l: Launcher, want: str) {
     let heading = ""
     for line in SETTINGS.split("\n") {
         let p: Vec<str> = line.split("|")
+        // Only Linux lets us hear the keys so far.
+        if p[1] == "expand_snippets" && !(std.os.target() is .Linux) { continue }
         if !p[2].is_empty() { heading = p[2].clone() }
         let here = (std.num.parse_u64(p[0]) ?? 0) == f.tab
         if if want.is_empty() { !here } else { l.fits("${p[3]} ${p[4]}".lower(), want) == 0 } {

@@ -1,0 +1,116 @@
+/// Moving windows on Hyprland. A tiled window floats while it has a place of its own, and goes
+/// back among the others with Restore.
+namespace bloodcast.arrange
+
+@derive(std.Json)
+priv struct Shown {
+    address: str = ""
+    at: Vec<i64> = []
+    size: Vec<i64> = []
+    floating: bool = false
+    fullscreen: i64 = 0
+    monitor: i64 = -1
+}
+
+@derive(std.Json)
+priv struct Screen {
+    id: i64 = -1
+    x: i64 = 0
+    y: i64 = 0
+    width: i64 = 0
+    height: i64 = 0
+    scale: f64 = 1.0
+    transform: i64 = 0
+    /// What bars take at the left, the top, the right and the bottom.
+    reserved: Vec<i64> = []
+}
+
+@derive(std.Json)
+priv struct Choice {
+    css: str = ""
+    r#int: i64 = 0
+}
+
+/// A window we moved: how it was before, and where we put it.
+pub struct Moved { address: str, was: Area, floated: bool, now: Area }
+
+priv const MOST: u64 = 64
+
+priv fn choice(name: str) -> i64 needs { bloodcast.sys.Sockets } {
+    let c = (try std.json.decode<Choice>(bloodcast.sys.hyprland("j/getoption $name"))).ok() ?? Choice {}
+    // Four sides, which are nearly always the same.
+    let sides: Vec<str> = c.css.split(" ")
+    if c.css.is_empty() { c.r#int } else { (std.num.parse_u64(sides[0]) ?? 0).to_i64() }
+}
+
+priv fn screen_of(monitor: i64) -> Option<Area> needs { bloodcast.sys.Sockets } {
+    let all: Vec<Screen> = (try std.json.decode<Vec<Screen>>(bloodcast.sys.hyprland("j/monitors"))).ok() ?? []
+    for m in all {
+        if m.id == monitor && m.scale > 0.0 && m.reserved.len() == 4 {
+            let (w, h) = if m.transform % 2 == 1 { (m.height, m.width) } else { (m.width, m.height) }
+            let (wide, high) = ((w.to_f64() / m.scale + 0.5).to_i64(), (h.to_f64() / m.scale + 0.5).to_i64())
+            let r = m.reserved.clone()
+            return .Some(Area { x: m.x + r[0], y: m.y + r[1], w: wide - r[0] - r[2], h: high - r[1] - r[3] })
+        }
+    }
+    .None
+}
+
+/// Do `what`, an id from `items` without "layout:", with the window in use. `false` without one.
+pub fn arrange(what: str, mut moved: Vec<Moved>) -> bool needs { bloodcast.sys.Sockets } {
+    let .Some(w) = (try std.json.decode<Shown>(bloodcast.sys.hyprland("j/activewindow"))).ok() else { return false }
+    if w.address.is_empty() || w.at.len() != 2 || w.size.len() != 2 {
+        return false
+    }
+    let it = "window = 'address:${w.address}'"
+    match what {
+        "fullscreen" => {
+            let _ = bloodcast.sys.hyprland("dispatch hl.dsp.window.fullscreen({ $it })")
+            return true
+        }
+        "next-display" | "previous-display" => {
+            let to = if what == "next-display" { "+1" } else { "-1" }
+            let _ = bloodcast.sys.hyprland("dispatch hl.dsp.window.move({ monitor = '$to', $it })")
+            return true
+        }
+        _ => {}
+    }
+    // Hyprland leaves a full screen by itself only when asked.
+    let leave = if w.fullscreen != 0 { "hl.dispatch(hl.dsp.window.fullscreen({ $it }));" } else { "" }
+    let now = Area { x: w.at[0], y: w.at[1], w: w.size[0], h: w.size[1] }
+    let known: Option<u64> = .None
+    for i in 0..moved.len() { if moved[i].address == w.address { known = .Some(i) } }
+    if what == "restore" {
+        if known is .Some(i) {
+            let was = moved[i].was
+            let _ = if moved[i].floated { put(it, leave, was) } else { bloodcast.sys.hyprland("eval $leave hl.dispatch(hl.dsp.window.float({ action = 'off', $it }))") }
+            let _ = try moved.remove(i)
+        }
+        return true
+    }
+    let .Some(screen) = screen_of(w.monitor) else { return false }
+    let border = choice("general:border_size")
+    let gaps = Gaps { edge: choice("general:gaps_out") + border, side: choice("general:gaps_in") + border }
+    let to = match what {
+        "center" => centered(now, screen, gaps)
+        "larger" | "smaller" => grown(now, screen, gaps, what == "larger")
+        _ => match place(what, screen, gaps) { .Some(p) => p, .None => return false }
+    }
+    // Moved by hand or tiled again since, it has a new place to go back to.
+    let ours = false
+    if known is .Some(i) {
+        ours = w.floating && (moved[i].now == now || w.fullscreen != 0)
+        if ours { moved[i].now = to } else { let _ = try moved.remove(i) }
+    }
+    if !ours {
+        if moved.len() == MOST { let _ = try moved.remove(0) }
+        moved.push(Moved { address: w.address.clone(), was: now, floated: w.floating, now: to })
+    }
+    let _ = put(it, leave, to)
+    true
+}
+
+/// All in one go, so that nothing is seen in between.
+priv fn put(it: str, leave: str, to: Area) -> str needs { bloodcast.sys.Sockets } {
+    bloodcast.sys.hyprland("eval $leave hl.dispatch(hl.dsp.window.float({ action = 'on', $it })); hl.dispatch(hl.dsp.window.resize({ x = ${to.w}, y = ${to.h}, $it })); hl.dispatch(hl.dsp.window.move({ x = ${to.x}, y = ${to.y}, $it }))")
+}

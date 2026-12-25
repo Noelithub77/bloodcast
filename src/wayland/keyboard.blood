@@ -7,7 +7,7 @@ pub const SHIFT: u32 = 4
 pub const SUPER: u32 = 8
 
 pub struct Keys {
-    priv map: Keymap = Keymap {}
+    pub map: Keymap = Keymap {}
     priv compose: Compose = Compose {}
     priv mods: u32 = 0
     priv group: u32 = 0
@@ -27,7 +27,7 @@ pub fn Keys.hold(mut k: Keys, mods: u32, group: u32) {
 pub fn Keys.reset(mut k: Keys) { k.compose.reset() }
 
 // Layouts number keys 8 higher than the kernel does.
-priv fn Keys.symbol(k: Keys, key: u32) -> Symbol { k.map.meaning(key + 8, k.mods, k.group) }
+pub fn Keys.symbol(k: Keys, key: u32) -> Symbol { k.map.meaning(key + 8, k.mods, k.group) }
 
 /// Everything repeats except modifiers and dead keys.
 pub fn Keys.repeats(k: Keys, key: u32) -> bool {

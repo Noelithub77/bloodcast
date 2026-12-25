@@ -26,6 +26,9 @@ pub enum Event {
     Copied { form: str, data: Vec<u8> }
     /// The clipboard is empty and stays so, often because the program that filled it closed.
     Emptied
+    /// Somebody typed this in another program: a letter, "\u{8}" for Backspace, or nothing for a key
+    /// after which the letters before it no longer count.
+    Heard(str)
     /// The first letter of `toggle`, `show`, `hide` or `quit`.
     Command(u8)
     /// Do the item with this id.
@@ -73,6 +76,7 @@ pub struct Window {
     priv poller: std.sys.Poller
     priv keys: Keys = Keys {}
     pub clipboard: Clipboard = Clipboard {}
+    pub listening: Listening = Listening {}
     /// Does all the work on Windows, where the rest of this stays unused.
     priv panel_win: bloodcast.win32.Panel = bloodcast.win32.Panel {}
     /// The same on macOS.
@@ -144,6 +148,8 @@ priv const COMPOSITOR: std.sys.Token = std.sys.Token { raw: 1 }
 priv const CONTROL: std.sys.Token = std.sys.Token { raw: 2 }
 priv const CALLER: std.sys.Token = std.sys.Token { raw: 3 }
 priv const INCOMING: std.sys.Token = std.sys.Token { raw: 4 }
+priv const KEYBOARDS: std.sys.Token = std.sys.Token { raw: 5 }
+priv const KEYBOARD_LIST: std.sys.Token = std.sys.Token { raw: 6 }
 
 pub fn Window.id(mut w: Window) -> u32 {
     if w.free_ids.is_empty() {
@@ -388,6 +394,7 @@ priv fn Window.hear_keyboard(mut w: Window, mut m: Message) needs { System } {
                 if n > 0 {
                     w.repeat_stop()
                     w.keys.load((move text).into_vec())
+                    w.learn_layout()
                 }
             }
             std.sys.Fs.close(move file) ?? ()
@@ -781,7 +788,7 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
             return .None
         }
         let now = std.sys.Clock.now()
-        let timers = sooner(sooner(sooner(sooner(w.alarm, w.repeat_at), w.tick), w.blink), w.refill)
+        let timers = sooner(sooner(sooner(sooner(w.alarm, w.repeat_at), w.tick), w.blink), sooner(w.refill, w.listening.rescan))
         let next = sooner(sooner(timers, if w.expecting { now + 3_000_000 } else { 0 }), if w.panel_x.reading { 0 } else { w.frame })
         let limit: Option<u64> = if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) }
         let ready: Vec<std.sys.PollEvent> = []
@@ -802,10 +809,15 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
                 w.hear_caller()
             } else if e.token == INCOMING {
                 w.keep_on()
+            } else if e.token == KEYBOARDS {
+                w.hear_typing()
+            } else if e.token == KEYBOARD_LIST {
+                w.keyboards_changed()
             }
         }
         w.hear_x()
         w.ring()
+        if w.listening.rescan != 0 && std.sys.Clock.now() >= w.listening.rescan { w.find_keyboards() }
         if w.repeat_at != 0 && std.sys.Clock.now() >= w.repeat_at {
             w.repeat_at = std.sys.Clock.now() + 1_000_000_000 / w.repeat_rate.to_u64()
             let key = w.repeat_key

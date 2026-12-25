@@ -72,7 +72,7 @@ rofi (18 MB), fuzzel (14 MB) and wofi (34 MB) are about as light. They run only 
 | <img src="assets/readme/themes.webp" alt="The list of themes"> | <img src="assets/readme/settings.webp" alt="The settings page"> |
 | Raycast's and our own, in solid, glass, acrylic or mica. On Omarchy it follows your theme. | Every one by keyboard, and in a plain JSON file. |
 
-Search forgives typos, knows what you use at which time of day, and finds a file in under a millisecond a letter. Also quicklinks, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, an Actions panel on `Ctrl K`, and on Omarchy its whole menu. Everything moves at your screen's own rate.
+Search forgives typos, knows what you use at which time of day, and finds a file in under a millisecond a letter. On Hyprland, windows go to halves, thirds and quarters, and a snippet's keyword turns into its text wherever you type it, if you switch that on. Also quicklinks, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, an Actions panel on `Ctrl K`, and on Omarchy its whole menu. Everything moves at your screen's own rate.
 
 ## Install
 
@@ -87,10 +87,10 @@ On Windows and macOS, start it and press `Alt Space`, which a Mac calls `Option 
 | Runs on | |
 | --- | --- |
 | Hyprland | Everything. Used every day |
-| GNOME | Tried on GNOME 50. No window switching or notes, and glass does not blur |
+| GNOME | Tried on GNOME 50. No window switching, layouts or notes, and glass does not blur |
 | Other Linux desktops | Should work through Wayland's layer shell or X11. Not tried |
-| Windows 11 | Tried on ARM. No tray menus or notes. Not signed, so Windows may warn |
-| macOS 15 and 26 | New, and tried only on GitHub's Macs. No tray menus, notes, dead keys or input methods. Not signed, so macOS asks before it opens |
+| Windows 11 | Tried on ARM. No tray menus, window layouts or notes. Not signed, so Windows may warn |
+| macOS 15 and 26 | New, and tried only on GitHub's Macs. No tray menus, window layouts, notes, dead keys or input methods. Not signed, so macOS asks before it opens |
 
 To build it yourself you need Blood 0.0.23 and Clang:
 
@@ -105,7 +105,7 @@ There is no extension store. Point your coding agent at [the skill](skills/blood
 
 ## Not there yet
 
-Expanding snippets while you type, window layouts, joined scripts such as Arabic and Malayalam, and a signed Mac app. The [plan](plan/launcher/plan.md) has the order.
+Expanding snippets and window layouts outside Hyprland, joined scripts such as Arabic and Malayalam, and a signed Mac app. The [plan](plan/launcher/plan.md) has the order.
 
 [Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md) · [Code of conduct](.github/CODE_OF_CONDUCT.md)
 

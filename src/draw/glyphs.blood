@@ -48,8 +48,21 @@ priv fn glyph_lines(name: str) -> str {
         "globe" => "<path d='M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11M2.5 8h11M8 2.5c2 1.5 2.5 3.5 2.5 5.5S10 12 8 13.5C6 12 5.5 10 5.5 8S6 4 8 2.5'/>"
         "power" => "<path d='M8 2.5V8M4.6 4.6a4.8 4.8 0 1 0 6.8 0'/>"
         "reset" => "<path d='M3 8a5 5 0 1 0 1.6-3.7L2.8 6M2.8 2.8V6H6'/>"
+        "minus" => "<path d='M3.2 8h9.6'/>"
+        _ if name.starts_with("part-") => part_lines(name)
         _ => "<path d='M8 7.9v.2'/>"
     }
+}
+
+/// "part-60-0-60-120": a screen with the right half filled, in 120ths of its inside.
+priv fn part_lines(name: str) -> str {
+    let n: Vec<u64> = name.split("-").map(|v| std.num.parse_u64(v) ?? 0)
+    if n.len() != 5 {
+        return ""
+    }
+    // In 240ths of a unit, because the numbers have to be whole.
+    let (x, y, w, h) = (1080 + n[1] * 14, 1200 + n[2] * 12, n[3] * 14, n[4] * 12)
+    "<path d='M4 3h8a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 3z'/><path transform='scale(.00416667)' fill='#fff' stroke='none' d='M$x ${y}h${w}v${h}h-${w}z'/>"
 }
 
 priv fn glyph_svg(name: str) -> str {

@@ -274,6 +274,14 @@ priv fn Launcher.refound(mut l: Launcher, at: u64) {
 }
 
 /// Use the snippet with this name, asking first for what it needs.
+/// The text of a snippet that can be used without asking for anything.
+pub fn Launcher.expansion(l: Launcher, name: str) -> Option<str> {
+    for s in l.library.list {
+        if s.name == name { return if bloodcast.snippets.arguments(s.text, l.library.list).is_empty() { .Some(s.text.clone()) } else { .None } }
+    }
+    .None
+}
+
 pub fn Launcher.use_named(mut l: Launcher, name: str) -> Act {
     for i in 0..l.library.list.len() {
         if l.library.list[i].name == name { return l.use_snippet(i, true) }

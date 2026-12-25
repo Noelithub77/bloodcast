@@ -1,0 +1,28 @@
+namespace bloodcast.arrange
+
+priv const SCREEN: Area = Area { x: 1920, y: 33, w: 1367, h: 735 }
+priv const GAPS: Gaps = Gaps { edge: 12, side: 7 }
+
+priv fn at(id: str) -> Area { place(id, SCREEN, GAPS) ?? Area {} }
+
+test "neighbours keep the same distance on a screen whose width does not divide" {
+    for (a, b, c) in [("first-third", "center-third", "last-third"), ("left-half", "right-half", "")] {
+        assert at(a).x == SCREEN.x + GAPS.edge
+        assert at(b).x - (at(a).x + at(a).w) == 2 * GAPS.side
+        let last = if c.is_empty() { b } else { c }
+        assert at(last).x + at(last).w == SCREEN.x + SCREEN.w - GAPS.edge
+    }
+    assert at("bottom-half").y - (at("top-half").y + at("top-half").h) == 2 * GAPS.side
+}
+
+test "growing at the edge stays on the screen, and shrinking stops while it can be used" {
+    let now = at("left-half")
+    for _ in 0..20 { now = grown(now, SCREEN, GAPS, true) }
+    assert now == at("maximize")
+    for _ in 0..20 { now = grown(now, SCREEN, GAPS, false) }
+    assert now.w == 200 && now.h == 200
+}
+
+test "a window larger than the screen it is centred on is made to fit" {
+    assert centered(Area { x: 0, y: 0, w: 5000, h: 100 }, SCREEN, GAPS).w == SCREEN.w - 2 * GAPS.edge
+}

@@ -1,0 +1,96 @@
+/// Where a window can go: halves, thirds and the like, measured without asking the desktop.
+namespace bloodcast.arrange
+
+/// Id, title, and the part of the screen in 120ths: from the left, from the top, width and height.
+priv const PLACES: str = "left-half|Left Half|0 0 60 120
+right-half|Right Half|60 0 60 120
+top-half|Top Half|0 0 120 60
+bottom-half|Bottom Half|0 60 120 60
+center-half|Center Half|30 0 60 120
+maximize|Maximize|0 0 120 120
+almost-maximize|Almost Maximize|6 6 108 108
+first-third|First Third|0 0 40 120
+center-third|Center Third|40 0 40 120
+last-third|Last Third|80 0 40 120
+first-two-thirds|First Two Thirds|0 0 80 120
+center-two-thirds|Center Two Thirds|20 0 80 120
+last-two-thirds|Last Two Thirds|40 0 80 120
+top-left|Top Left Quarter|0 0 60 60
+top-right|Top Right Quarter|60 0 60 60
+bottom-left|Bottom Left Quarter|0 60 60 60
+bottom-right|Bottom Right Quarter|60 60 60 60"
+
+/// Id, title and icon of what is no fixed place.
+priv const CHANGES: str = "center|Center|part-30-30-60-60
+larger|Make Larger|plus
+smaller|Make Smaller|minus
+fullscreen|Toggle Fullscreen|window
+next-display|Move to Next Display|arrow
+previous-display|Move to Previous Display|back
+restore|Restore|reset"
+
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0 }
+
+/// The space kept free around windows: at the edge of the screen, and at each side of a window.
+@derive(Copy)
+pub struct Gaps { pub edge: i64 = 0, pub side: i64 = 0 }
+
+pub const SECTION: str = "Window Layouts"
+
+pub fn items() -> Vec<bloodcast.sources.Item> {
+    let out: Vec<bloodcast.sources.Item> = []
+    for line in PLACES.split("\n") {
+        let p: Vec<str> = line.split("|")
+        out.push(item(p[0], p[1], "part-${p[2].replace(" ", "-")}"))
+    }
+    for line in CHANGES.split("\n") {
+        let p: Vec<str> = line.split("|")
+        out.push(item(p[0], p[1], p[2]))
+    }
+    out
+}
+
+priv fn item(id: str, title: str, icon: str) -> bloodcast.sources.Item {
+    bloodcast.sources.Item { id: "layout:$id", title: title.clone(), subtitle: "Window", kind: "Command", section: SECTION, verb: "Move Window", icon: "glyph:$icon:window", words: "window layout tile snap resize", quiet: true }
+}
+
+/// The place `id` on a screen, or nothing when it is no fixed place.
+pub fn place(id: str, screen: Area, gaps: Gaps) -> Option<Area> {
+    for line in PLACES.split("\n") {
+        let p: Vec<str> = line.split("|")
+        if p[0] == id {
+            let n: Vec<i64> = p[2].split(" ").map(|v| (std.num.parse_u64(v) ?? 0).to_i64())
+            let all = shrink(screen, gaps.edge - gaps.side)
+            // Both ends are measured from the same side, so that neighbours meet without a crack.
+            let (left, top) = (all.w * n[0] / 120, all.h * n[1] / 120)
+            let part = Area { x: all.x + left, y: all.y + top, w: all.w * (n[0] + n[2]) / 120 - left, h: all.h * (n[1] + n[3]) / 120 - top }
+            return .Some(shrink(part, gaps.side))
+        }
+    }
+    .None
+}
+
+priv fn shrink(a: Area, by: i64) -> Area { Area { x: a.x + by, y: a.y + by, w: a.w - 2 * by, h: a.h - 2 * by } }
+
+priv const SMALLEST: i64 = 200
+
+/// A tenth of the screen wider and higher, or narrower and lower, around the same middle.
+pub fn grown(now: Area, screen: Area, gaps: Gaps, larger: bool) -> Area {
+    let all = shrink(screen, gaps.edge)
+    let way: i64 = if larger { 1 } else { -1 }
+    let w = std.num.clamp(now.w + way * all.w / 10, std.num.min(SMALLEST, all.w), all.w)
+    let h = std.num.clamp(now.h + way * all.h / 10, std.num.min(SMALLEST, all.h), all.h)
+    Area {
+        x: std.num.clamp(now.x + (now.w - w) / 2, all.x, all.x + all.w - w)
+        y: std.num.clamp(now.y + (now.h - h) / 2, all.y, all.y + all.h - h)
+        w
+        h
+    }
+}
+
+pub fn centered(now: Area, screen: Area, gaps: Gaps) -> Area {
+    let all = shrink(screen, gaps.edge)
+    let (w, h) = (std.num.min(now.w, all.w), std.num.min(now.h, all.h))
+    Area { x: all.x + (all.w - w) / 2, y: all.y + (all.h - h) / 2, w, h }
+}

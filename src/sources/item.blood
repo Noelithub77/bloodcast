@@ -47,6 +47,7 @@ pub bundle Disk = { std.sys.Fs, std.sys.Env }
 pub fn all(programs: Map<str, str>, web: str) -> Vec<Item> needs { Disk } {
     let items: Vec<Item> = []
     for i in commands() { items.push(i.clone()) }
+    for i in bloodcast.arrange.items() { items.push(i.clone()) }
     for i in system(programs) { items.push(i.clone()) }
     for i in apps() { items.push(i.clone()) }
     for i in projects() { items.push(i.clone()) }
@@ -67,6 +68,7 @@ priv fn commands() -> Vec<Item> {
         Item { id: "quicklinks", title: "Search Quicklinks", subtitle: "Quicklinks", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:link" },
         Item { id: "quicklink-new", title: "Create Quicklink", subtitle: "Quicklinks", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus:link" },
         Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
+        Item { id: "layouts", title: bloodcast.arrange.SECTION, subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:part-0-0-60-120:window", words: "window management tile snap halves thirds quarters resize" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus:snippet" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },

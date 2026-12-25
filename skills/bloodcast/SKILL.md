@@ -31,8 +31,9 @@ out/bloodcast quit; out/bloodcast show
 |---|---|
 | `src/sources/` | What can be found: one file for each source |
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
-| `src/snippets/` | The snippet file and its placeholders |
+| `src/snippets/` | The snippet file, its placeholders, and spotting a keyword while it is typed (`typing.blood`) |
 | `src/clips/` | The clipboard history |
+| `src/arrange/` | Window layouts: the places (`places.blood`) and moving windows on Hyprland |
 | `src/files/` | File search: which folders (`folders.blood`), reading them beside the drawing (`reader.blood`), the packed names (`index.blood`) and finding among them (`search.blood`) |
 | `src/notes/` | The notes window, a program of its own: files (`library.blood`), Markdown (`markdown.blood`), where letters stand (`layout.blood`), the window and its lists |
 | `src/omarchy/` | The Omarchy menu, read from its own file |
@@ -42,7 +43,7 @@ out/bloodcast quit; out/bloodcast show
 | `src/draw/pictures.blood` | Pictures, made small beside the drawing |
 | `src/draw/moves.blood`, `pixels.blood`, `tints.blood` | Animation, fast pixel work and the colours of the tiles |
 | `src/themes/`, `src/emoji/`, `src/quicklinks/` | The themes, the emoji and the quicklink file |
-| `src/wayland/` | The window, the keyboard and the Wayland protocol |
+| `src/wayland/` | The window, the keyboard, the Wayland protocol, and hearing keys typed elsewhere (`listening.blood`) |
 | `src/x11/` | The same through X11, for GNOME and others without Wayland's layer shell |
 | `src/win32/` | The same for Windows, and its programs, windows and ports |
 | `src/mac/` | The same for macOS |
@@ -92,6 +93,7 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 - `search_seconds`: how long a closed search is kept.
 - `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Raycast's look, or the desktop's own on Omarchy.
 - `aliases` and `hotkeys` by item id, such as `{"processes": "ps"}` and `{"processes": "Super Shift K"}`; `hidden` is a list of ids.
+- `expand_snippets` replaces a snippet's keyword with its text wherever it is typed. It is off at first, see below.
 - `web` is the address of the web search, with `{query}`. `animations` turns movement off.
 - `show_ports`, `show_running`, `show_snippets`, `show_projects`, `show_omarchy`: what the main search holds besides apps and commands.
 
@@ -99,7 +101,7 @@ Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "lin
 
 ## Bind keys
 
-`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `layouts`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. `bloodcast run layout:left-half` moves the window in use; the ids are in `src/arrange/places.blood`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 
@@ -113,6 +115,8 @@ Edit `~/.config/bloodcast/snippets.json`; the launcher reads it on every opening
 - Placeholders: `{clipboard}`, `{selection}`, `{cursor}`, `{date}`, `{time}`, `{datetime}`, `{day}`, `{uuid}`, `{argument name="" default="" options="a,b"}`, `{snippet name=""}`.
 - Dates take `offset="+3h -1d"` (`m`, `h`, `d`, `M` months, `y`) and `format="yyyy-MM-dd"`.
 - Changes follow a bar: `{clipboard | trim | uppercase}`. There are `uppercase`, `lowercase`, `trim`, `percent-encode` and `json-stringify`.
+- With `expand_snippets` on, typing a keyword anywhere replaces it. One with a sign in it, such as `!re`, counts at once; a plain word counts when a space or sign follows. Neither counts inside a word.
+- That works on Linux through Wayland, and the person has to be in the group `input`, which lets every program of theirs read the keyboard. Say so and let them decide. Turn off the same feature in other programs first, or the text comes twice.
 - To port from another program, convert its export to this shape and rewrite its placeholders. Show the person what could not be converted.
 
 A new placeholder goes into `answer` and `NAMES` in `src/snippets/placeholders.blood`.

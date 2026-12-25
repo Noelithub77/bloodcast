@@ -1,0 +1,37 @@
+namespace bloodcast.snippets
+
+/// What is found while `text` is typed; "<" deletes.
+priv fn hits(text: str, keywords: Vec<str>) -> Vec<str> {
+    let t = Typing {}
+    let out: Vec<str> = []
+    for i in 0..text.len() {
+        let c = text[i..i + 1].clone()
+        if c == "<" { t.back() } else if t.add(c, keywords) is .Some(h) { out.push("${keywords[h.at]}|${h.erase}|${h.tail}") }
+    }
+    out
+}
+
+test "a keyword with a sign counts at once, but never inside a word" {
+    let known: Vec<str> = ["@R", "@!"]
+    assert hits("roll @R", known) == ["@R|2|"]
+    assert hits("noel@Rx.com a@!", known) == Vec.new()
+    assert hits("(@!", known) == ["@!|2|"]
+}
+
+test "a plain word waits for its end, so that longer words can be typed" {
+    let known: Vec<str> = ["br"]
+    assert hits("break abr br", known) == Vec.new()
+    assert hits("so br, br ", known) == ["br|3|,", "br|3| "]
+}
+
+test "a keyword that starts another waits for it" {
+    let known: Vec<str> = ["!re", "!reply", "@", "@@"]
+    assert hits("!reply", known) == ["!reply|6|"]
+    assert hits("!re ", known) == ["!re|4| "]
+    assert hits("@@", known) == ["@@|2|"]
+}
+
+test "deleted letters are forgotten" {
+    assert hits("@x<R", ["@R"]) == ["@R|2|"]
+    assert hits("<<@R<R", ["@R"]) == ["@R|2|"]
+}

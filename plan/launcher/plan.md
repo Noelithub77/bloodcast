@@ -26,17 +26,30 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 
 ## Order
 
-Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, notes, the Omarchy menu, themes, animation, GNOME through X11, and Windows.
+Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, notes, the Omarchy menu, themes, animation, GNOME through X11, Windows, macOS, window layouts and snippet expansion on Hyprland.
 
 Next, none of it settled:
 
-1. Snippet expansion while typing. It has to read the keyboard everywhere, so it would be off unless chosen.
-2. macOS: signing, starting at login, and a try on a real Mac.
-3. Joined scripts, window layouts, media.
+1. macOS: signing, starting at login, and a try on a real Mac.
+2. Snippet expansion and window layouts on Windows and macOS.
+3. Joined scripts, media.
 
 ## Clipboard history
 
 Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipboard/index` has one line of JSON for each copy; pictures and texts over 600 bytes are files of their own, named by their content, so copying something twice stores it once. Only the index is in memory. Copies marked as passwords are skipped.
+
+An empty clipboard is filled again only after a quarter of a second. Many programs let go of their last copy just before they make the next one, and filling it in between pushed the new copy off.
+
+## Window layouts
+
+The places are Raycast's. A tiled window floats while it has a place of its own, and Restore puts it back among the others. Gaps and borders are those of the desktop, so a half looks like a tile.
+
+## Snippet expansion
+
+- It reads the keyboards from `/dev/input`, because Wayland tells a program only what is typed in its own window. So it is off until chosen, and needs the group `input`. The last 64 letters are held in memory and written nowhere.
+- Only devices that repeat keys by themselves are read. That leaves out buttons and the virtual keyboards of other programs.
+- The program below hears the last key at the same time as we do, so we wait 12 ms before deleting the keyword.
+- Letters follow the first layout of the keyboard, also after switching to another.
 
 ## Search
 
