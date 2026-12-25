@@ -21,3 +21,10 @@ test "hotkeys find their key, and what is no key is refused" {
     assert key_code("F13") == 255
     assert key_code(".") == 255
 }
+
+test "the words a process was started with end where their count says, also when they are cut off" {
+    let b = std.bytes.of_str("\u{2}\0\0\0/bin/node\0\0\0node\0a b.js\0HOME=/x\0").clone()
+    assert words_in(b) == ["node", "a b.js"]
+    assert words_in(b.slice(0, 20)) == ["node"]
+    assert words_in([9, 0]).is_empty()
+}

@@ -205,6 +205,8 @@ pub extern service Mac {
     fn process(pid: i32, what: i32, arg: u64, @ptr mut out: [u64], size: i32) -> i32 = "proc_pidinfo";
     fn usage(pid: i32, what: i32, @ptr mut out: [u64]) -> i32 = "proc_pid_rusage";
     fn program(pid: i32, @ptr mut out: [u8], size: u32) -> i32 = "proc_pidpath";
+    fn place_of(pid: i32, what: i32, arg: u64, @ptr mut out: [u8], size: i32) -> i32 = "proc_pidinfo";
+    fn ask(@ptr what: [i32], count: u32, @ptr mut out: [u8], mut size: u64, set: u64, set_size: u64) -> i32 = "sysctl";
     fn ticks(@ptr mut out: [u32]) -> i32 = "mach_timebase_info";
     fn me() -> u32 = "getuid";
     fn relieve(zone: u64, goal: u64) -> u64 = "malloc_zone_pressure_relief";

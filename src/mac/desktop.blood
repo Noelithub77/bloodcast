@@ -109,6 +109,48 @@ pub fn program_of(pid: u64) -> str needs { Mac } {
     if n <= 0 { "" } else { std.text.from_utf8_lossy(out.slice(0, n.to_u64())) }
 }
 
+/// The program of a process and what it was started with, or nothing.
+pub fn command_of(pid: u64) -> Vec<str> needs { Mac } {
+    let out: Vec<u8> = Vec.filled(262144, 0u8)
+    let size: u64 = 262144
+    // KERN_PROCARGS2
+    if Mac.ask([1, 49, pid.to_i32()], 3, mut out, mut size, 0, 0) != 0 || size > 262144 {
+        return []
+    }
+    words_in(out.slice(0, size))
+}
+
+/// How many words there are, the program with zeros behind it, then the words with one zero each.
+pub fn words_in(b: Vec<u8>) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.len() < 4 {
+        return out
+    }
+    let count = b[0].to_u64() | (b[1].to_u64() << 8)
+    let at: u64 = 4
+    while at < b.len() && b[at] != 0 { at += 1 }
+    while at < b.len() && b[at] == 0 { at += 1 }
+    while at < b.len() && out.len() < count {
+        let from = at
+        while at < b.len() && b[at] != 0 { at += 1 }
+        out.push(std.text.from_utf8_lossy(b.slice(from, at)))
+        at += 1
+    }
+    out
+}
+
+/// The folder a process works in.
+pub fn folder_of(pid: u64) -> str needs { Mac } {
+    // `proc_vnodepathinfo`: the path follows 152 bytes about the folder.
+    let out: Vec<u8> = Vec.filled(2352, 0u8)
+    if Mac.place_of(pid.to_i32(), 9, 0, mut out, 2352) != 2352 {
+        return "/"
+    }
+    let end: u64 = 152
+    while end < 1176 && out[end] != 0 { end += 1 }
+    if end == 152 { "/" } else { std.text.from_utf8_lossy(out.slice(152, end)) }
+}
+
 @derive(Copy)
 pub struct Running { pub pid: u64, pub parent: u64, pub ticks: u64, pub memory: u64, pub moved: u64 }
 

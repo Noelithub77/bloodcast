@@ -56,7 +56,7 @@ Package {
             "RegisterEventHotKey", "UnregisterEventHotKey", "GetApplicationEventTarget", "CGPreflightPostEventAccess",
             "CGRequestPostEventAccess", "CGEventCreateKeyboardEvent", "CGEventSetFlags", "CGEventPost",
             "CGWindowListCopyWindowInfo", "CGBitmapContextCreate", "CGBitmapContextGetData", "proc_listallpids", "proc_pidinfo",
-            "proc_pid_rusage", "proc_pidpath", "mach_timebase_info", "getuid", "malloc_zone_pressure_relief",
+            "proc_pid_rusage", "proc_pidpath", "sysctl", "mach_timebase_info", "getuid", "malloc_zone_pressure_relief",
             "bloodcast_mac_called"]
         macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "IOSurface", "QuartzCore"] }
         windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }

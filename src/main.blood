@@ -481,7 +481,7 @@ priv fn App.tick(mut a: App) needs { Host } {
         if std.os.target() is .MacOs {
             for i in 0..list.len() {
                 // A program inside an application has the icon of that; the others have none.
-                let path = if list[i].command.is_empty() { "" } else { list[i].command[0].clone() }
+                let path = if list[i].heads.is_empty() { "" } else { bloodcast.mac.program_of(list[i].heads[0]) }
                 if list[i].icon.is_empty() && (try path.find(".app/")).ok() is .Some(at) { list[i].icon = "own:${path[0..at + 4]}" }
             }
         }
@@ -1210,13 +1210,16 @@ priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win
         let c = std.sys.command("/bin/sh")
         // The shell leaves at once, so nothing is left to clean up.
         c.args = ["-c", "\"$@\" &", "sh"]
+        // Older ones have no `env -C`.
+        let skip: u64 = if run.len() > 3 && run[0] == "env" && run[1] == "-C" { 3 } else { 0 }
+        if skip > 0 { c.args = ["-c", "cd \"$0\"; \"$@\" &", run[2].clone()] }
         if run.len() > 2 && run[0] == "osascript" {
             let script = run[2].clone()
             for i in 3..run.len() { script = "$script ${run[i]}" }
             for word in ["osascript", "-e", script] { c.args.push(word.clone()) }
         } else {
-            c.args.push(if run[0] == "xdg-open" { "open" } else { run[0].clone() })
-            for i in 1..run.len() { c.args.push(run[i].clone()) }
+            if run.len() > skip { c.args.push(if run[skip] == "xdg-open" { "open" } else { run[skip].clone() }) }
+            for i in skip + 1..run.len() { c.args.push(run[i].clone()) }
         }
         c.stdout = .Null
         c.stderr = .Null

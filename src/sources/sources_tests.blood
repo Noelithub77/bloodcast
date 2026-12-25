@@ -34,7 +34,7 @@ test "only a service of the user's own counts, not the manager around everything
 }
 
 test "interpreters are known by name with any version, and by what they run" {
-    assert interprets("python3.14") && interprets("node") && interprets("bash")
+    assert interprets("python3.14") && interprets("Python") && interprets("node") && interprets("bash")
     assert !interprets("chrome") && !interprets("nodemon")
     assert script_of(["node", "--inspect", "/srv/app/server.js", "x"]) == "server.js"
     assert script_of(["bash"]) == ""

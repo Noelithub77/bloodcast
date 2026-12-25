@@ -36,11 +36,11 @@ priv const PROTECTED: str = " systemd Hyprland hyprland quickshell dbus-broker d
 /// must not take every other script with it.
 priv const INTERPRETERS: str = " python node bun deno bash zsh sh dash fish ruby perl java php lua electron "
 
-/// "python3.14" is "python".
+/// "python3.14" is "python", and so is "Python", as macOS calls it.
 pub fn interprets(name: str) -> bool {
     let end = name.len()
     while end > 0 && (name.byte(end - 1) == '.' || (name.byte(end - 1) >= '0' && name.byte(end - 1) <= '9')) { end -= 1 }
-    INTERPRETERS.contains(" ${name[0..end]} ")
+    INTERPRETERS.contains(" ${name[0..end].lower()} ")
 }
 
 /// The first word that is not an option, without its folders.
@@ -165,12 +165,12 @@ pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> need
                 for w in (std.sys.Fs.read_text("/proc/${p.pid}/cmdline") ?? "").split("\0") {
                     if !w.is_empty() { out[at].command.push(w.clone()) }
                 }
-                if std.os.target() is .MacOs { out[at].command = [bloodcast.mac.program_of(p.pid)] }
+                if std.os.target() is .MacOs { out[at].command = bloodcast.mac.command_of(p.pid) }
             }
             if out[at].heads.is_empty() && !out[at].command.is_empty() {
                 if interprets(p.name) { out[at].script = script_of(out[at].command) }
                 // Started again where it ran before.
-                let folder = std.sys.Fs.read_link("/proc/${p.pid}/cwd") ?? "/"
+                let folder = if std.os.target() is .MacOs { bloodcast.mac.folder_of(p.pid) } else { std.sys.Fs.read_link("/proc/${p.pid}/cwd") ?? "/" }
                 let again: Vec<str> = ["env", "-C", folder]
                 for w in out[at].command { again.push(w.clone()) }
                 out[at].command = again

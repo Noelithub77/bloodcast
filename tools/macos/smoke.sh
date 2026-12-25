@@ -5,6 +5,12 @@ mkdir -p "$out"
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', not '$3'"; failed=1; fi; }
 picture() { sleep 0.5; screencapture -x "$out/$1.png"; }
 keys() { osascript -e "tell application \"System Events\" to $1" || failed=1; sleep 0.35; }
+# The same for something that may take a moment, with how long it took.
+soon() {
+  local from now; from=$(perl -MTime::HiRes=time -e 'print time')
+  for _ in $(seq 20); do now=$(eval "$2"); [ "$now" = "$3" ] && break; sleep 0.05; done
+  check "$1 (after $(perl -MTime::HiRes=time -e "printf '%.1f', time - $from") s)" "$now" "$3"
+}
 # How many windows of ours the window server shows.
 shown() {
   osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.import("Foundation");
@@ -32,8 +38,8 @@ picture 1-main
 keys 'keystroke "calc"'; picture 2-search
 keys 'keystroke "k" using command down'; picture 3-actions
 keys 'key code 53'; keys 'keystroke "a" using command down'; keys 'keystroke "12*7.5"'; picture 4-calculator
-keys 'key code 36'; check 'copying an answer closes it' "$(shown)" 0
-check 'the answer is on the clipboard' "$(pbpaste)" 90
+keys 'key code 36'; soon 'copying an answer closes it' shown 0
+soon 'the answer is on the clipboard' pbpaste 90
 keys 'key code 49 using option down'; sleep 0.5; check 'Option+Space opens it' "$(shown)" 1
 keys 'key code 53'; check 'Escape closes it' "$(shown)" 0
 
@@ -48,10 +54,10 @@ keys 'keystroke "s" using command down'; sleep 0.5
 check 'the entry was pasted into TextEdit' "$(cat /tmp/pad.txt)" 'hello from bloodcaststart'
 
 mkdir -p ~/.config/bloodcast; echo '{ "material": "glass", "hotkeys": { "ports": "Super Shift K" } }' > ~/.config/bloodcast/settings.json
-python3 -m http.server 8123 > /dev/null 2>&1 & server=$!
+python3 -m http.server 8123 > /dev/null 2>&1 & server=$!; sleep 2
 "$exe" toggle; picture 10-glass; keys 'key code 53'
 keys 'keystroke "k" using {control down, shift down}'; sleep 1; check 'a hotkey from the settings opens its page' "$(shown)" 1
-picture 13-ports; keys 'key code 53'; keys 'key code 53'; kill $server
+sleep 2; picture 13-ports; /usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -Fpn | tr '\n' ' '; echo; keys 'key code 53'; keys 'key code 53'; kill $server
 rm ~/.config/bloodcast/settings.json
 "$exe" toggle; keys 'keystroke "calculator"'; picture 9-before-enter; keys 'key code 36'; sleep 3
 check 'Enter opens an application' "$(front)" Calculator; pgrep -lf Calculator
