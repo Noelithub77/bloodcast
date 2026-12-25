@@ -76,4 +76,6 @@ There is no extension store. Point your coding agent at [`skills/bloodcast/SKILL
 
 Emoji, quicklinks, file search, aliases, expanding snippets while you type, and Windows. The [plan](plan/launcher/plan.md) has the order.
 
-GPL-3.0-only. Not affiliated with Raycast.
+[Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md) · [Code of conduct](.github/CODE_OF_CONDUCT.md)
+
+[GPL-3.0-only](LICENSE). Not affiliated with Raycast.
