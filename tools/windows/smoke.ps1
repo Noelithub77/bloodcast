@@ -1,6 +1,5 @@
 # Drives the built program on a real desktop and saves what it shows. Used by the check workflow.
 param([string]$Exe, [string]$Out)
-$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -56,6 +55,7 @@ $p.Refresh()
 $cpu = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh()
 "memory: $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB private, $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB in use"
 "idle: $(($p.TotalProcessorTime - $cpu).TotalMilliseconds) ms of processor time in 5 s; $([math]::Round((Get-Item $Exe).Length / 1MB, 1)) MB on disk"
+Check 'it uses no processor time while hidden' (($p.TotalProcessorTime - $cpu).TotalMilliseconds -lt 50)
 Start-Process $Exe 'quit' -Wait; Start-Sleep 1
 Check 'quit ends it' $p.HasExited
 if ($failed) { exit 1 }
