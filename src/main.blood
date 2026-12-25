@@ -182,7 +182,7 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             }
         }
         .Do { action, id } => a.carry(action, id)
-        .Save(said) => a.tell(if a.launcher.library.save() { said } else { UNREADABLE })
+        .Save(said) => if a.launcher.library.save() { a.tell(said) } else { a.complain(UNREADABLE) }
         .Use { text, answers, paste } => a.use_snippet(text, answers, paste)
         .Import(path) => a.import_from(path)
         .Export(list) => a.export(list)
@@ -230,8 +230,15 @@ priv fn App.copy_text(mut a: App, text: str) needs { Host } {
 /// Say what happened at the bottom, for a moment.
 priv fn App.tell(mut a: App, what: str) needs { Host } {
     a.launcher.view.toast = what.clone()
+    a.launcher.view.failed = false
     a.window.wake_in(3000)
     a.dirty = true
+}
+
+/// Say what went wrong.
+priv fn App.complain(mut a: App, what: str) needs { Host } {
+    a.tell(what)
+    a.launcher.view.failed = true
 }
 
 /// A folder itself, or the folder a file is in.
@@ -314,16 +321,20 @@ priv fn App.import_from(mut a: App, path: str) needs { Host } {
     let file = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
     let text = (try std.sys.Fs.read_text(file)).ok()
     let .Some(json) = text else {
-        a.tell("There is no such file")
+        a.complain("There is no such file")
         return
     }
     let .Some(list) = bloodcast.snippets.read_snippets(json) else {
-        a.tell("This file has no snippets in it")
+        a.complain("This file has no snippets in it")
         return
     }
     let added = a.launcher.library.merge(list)
     a.launcher.show_snippets()
-    a.tell(if !a.launcher.library.save() { UNREADABLE } else if added == 1 { "1 Snippet Imported" } else { "$added Snippets Imported" })
+    if !a.launcher.library.save() {
+        a.complain(UNREADABLE)
+    } else {
+        a.tell(if added == 1 { "1 Snippet Imported" } else { "$added Snippets Imported" })
+    }
 }
 
 priv fn App.export(mut a: App, list: Vec<bloodcast.snippets.Snippet>) needs { Host } {

@@ -255,7 +255,7 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     p.rule(0, top, WIDTH)
     let spots = Buttons {}
     if !v.toast.is_empty() {
-        p.box(18, cy - 4, 8, 8, 4, GOOD)
+        p.box(18, cy - 4, 8, 8, 4, if v.failed { DANGER } else { GOOD })
         p.text(v.toast, 35.0, cy, 13.5, 500, TEXT, 360.0)
     }
     if v.toast.is_empty() && !v.page.is_empty() {

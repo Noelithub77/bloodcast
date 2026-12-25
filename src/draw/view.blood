@@ -37,6 +37,8 @@ pub struct View {
     pub primary: str = ""
     /// What just happened, or empty.
     pub toast: str = ""
+    /// It went wrong.
+    pub failed: bool = false
     /// Said in the empty search.
     pub hint: str = ""
     /// A screen inside the launcher, named at the bottom left; empty for the main one.
