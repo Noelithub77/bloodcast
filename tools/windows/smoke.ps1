@@ -13,13 +13,13 @@ public class Keys2 {
 New-Item -ItemType Directory -Force $Out | Out-Null
 $failed = @()
 function Check($name, $ok) { if ($ok) { "ok    $name" } else { "FAIL  $name"; $script:failed += $name } }
-function Open?() { $h = [Keys2]::FindWindow('BloodcastPanel', $null); $h -ne [IntPtr]::Zero -and [Keys2]::IsWindowVisible($h) }
+function IsOpen() { $h = [Keys2]::FindWindow('BloodcastPanel', [NullString]::Value); $h -ne [IntPtr]::Zero -and [Keys2]::IsWindowVisible($h) }
 function Picture($name) {
   Start-Sleep -Milliseconds 500
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($i)
-  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size, [System.Drawing.CopyPixelOperation]'SourceCopy,CaptureBlt')
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $i.Save("$Out\$name.png"); $g.Dispose(); $i.Dispose()
 }
 function Send($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 350 }
@@ -33,14 +33,14 @@ Set-Clipboard '#c4122f'; Start-Sleep -Milliseconds 700
 $img = New-Object System.Drawing.Bitmap 320, 200; $g = [System.Drawing.Graphics]::FromImage($img); $g.Clear([System.Drawing.Color]::Crimson); [System.Windows.Forms.Clipboard]::SetImage($img); Start-Sleep 1
 
 [Keys2]::Chord(0x12, 0x20); Start-Sleep 1
-Check 'Alt+Space opens it' (Open?)
-if (-not (Open?)) { Start-Process $Exe 'toggle' -Wait; Start-Sleep 1; Check 'toggle opens it' (Open?) }
+Check 'Alt+Space opens it' (IsOpen)
+if (-not (IsOpen)) { Start-Process $Exe 'toggle' -Wait; Start-Sleep 1; Check 'toggle opens it' (IsOpen) }
 Picture '1-main'
 Send 'calc'; Picture '2-search'
 Send '^k'; Picture '3-actions'
 Send '{ESC}'; Send '^a'; Send '12*7.5'; Picture '4-calculator'
 Send '{ENTER}'; Start-Sleep -Milliseconds 500
-Check 'copying an answer closes it' (-not (Open?))
+Check 'copying an answer closes it' (-not (IsOpen))
 Check 'the answer is on the clipboard' ((Get-Clipboard) -eq '90')
 Start-Process $Exe 'toggle clipboard' -Wait; Picture '5-clipboard'
 Send 'hello'; Send '{ENTER}'; Start-Sleep 1; Picture '6-pasted'
@@ -50,7 +50,7 @@ Check 'the history has the text, the colour and the picture' ($index -match 'hel
 Start-Process $Exe 'toggle windows' -Wait; Picture '7-windows'; Send '{ESC}'
 Start-Process $Exe 'toggle processes' -Wait; Start-Sleep 3; Picture '8-processes'; Send '{ESC}'; Send '{ESC}'
 Start-Sleep 1
-Check 'Escape closes it' (-not (Open?))
+Check 'Escape closes it' (-not (IsOpen))
 $p.Refresh()
 $cpu = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh()
 "memory: $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB private, $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB in use"
