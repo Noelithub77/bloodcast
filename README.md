@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/readme/hero.svg" alt="Bloodcast: a thrown drop of blood flies in and the name follows. Every app, snippet and copy, one cast away." width="1000"></p>
+<p align="center"><img src="assets/readme/hero.svg" alt="Bloodcast: a thrown drop of blood flies in and the name follows. Raycast in pure Blood." width="1000"></p>
 
 <p align="center">
   <img alt="Made with Blood" src="https://img.shields.io/badge/100%25-Blood-c4122f?style=flat&amp;labelColor=0b0b0c">
@@ -6,7 +6,7 @@
   <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-f5f2f2?style=flat&amp;labelColor=0b0b0c"></a>
 </p>
 
-A keyboard launcher for Hyprland with Raycast's look, keys and habits, written entirely in [Blood](https://github.com/anomalyco/blood). Apps, clipboard, snippets, windows, processes and tray menus in one 3 MB program. Think Piercing Blood: compress, aim, release.
+**Raycast in pure [Blood](https://github.com/anomalyco/blood)**, for Hyprland: apps, clipboard history, snippets, windows, processes and tray menus from one search bar, with the same look and keys, in one 3 MB program. Think Piercing Blood: compress, aim, release.
 
 <p align="center"><img src="assets/readme/numbers.svg" alt="26 times less memory than Raycast, 190 times smaller than Raycast, 10 times less memory than Vicinae, no processor time while hidden" width="900"></p>
 
@@ -76,4 +76,4 @@ There is no extension store. Point your coding agent at [`skills/bloodcast/SKILL
 
 Emoji, quicklinks, file search, aliases, expanding snippets while you type, and Windows. The [plan](plan/launcher/plan.md) has the order.
 
-GPL-3.0-only.
+GPL-3.0-only. Not affiliated with Raycast.
