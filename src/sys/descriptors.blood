@@ -61,6 +61,9 @@ priv fn Courier.packet(c: Courier) -> Packet {
 /// Send some of `bytes`, with all of `files` beside them. How many bytes went, or 0 when the other
 /// side is gone.
 pub fn Courier.send(c: Courier, socket: i32, bytes: Vec<u8>, files: Vec<i32>) -> u64 needs { Descriptors } {
+    if std.os.target() is .Windows {
+        return 0
+    }
     assert files.len() <= MOST_FILES
     let p = c.packet()
     p.data_len = if bytes.len() > ROOM { ROOM } else { bytes.len() }
@@ -84,6 +87,9 @@ pub fn Courier.send(c: Courier, socket: i32, bytes: Vec<u8>, files: Vec<i32>) ->
 /// Wait for bytes and add them to `bytes`, and any open files to `files`. `false` when the other
 /// side is gone.
 pub fn Courier.receive(c: Courier, socket: i32, mut bytes: Vec<u8>, mut files: Vec<i32>) -> bool needs { Descriptors } {
+    if std.os.target() is .Windows {
+        return false
+    }
     let p = c.packet()
     p.data_len = ROOM
     p.control = c.block + CONTROL

@@ -1,0 +1,33 @@
+/// Where a person's files go on each system.
+namespace bloodcast.sys
+
+pub fn home() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        return (std.sys.Env.var("USERPROFILE") ?? "C:/").replace("\\", "/")
+    }
+    std.sys.Env.var("HOME") ?? ""
+}
+
+/// Settings of every program; ours are in a folder of it.
+pub fn config_dir() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        return (std.sys.Env.var("APPDATA") ?? "${home()}/AppData/Roaming").replace("\\", "/")
+    }
+    std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home()}/.config"
+}
+
+priv fn local() -> str needs { std.sys.Env } { (std.sys.Env.var("LOCALAPPDATA") ?? "${home()}/AppData/Local").replace("\\", "/") }
+
+pub fn data_dir() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        return local()
+    }
+    std.sys.Env.var("XDG_DATA_HOME") ?? "${home()}/.local/share"
+}
+
+pub fn state_dir() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        return local()
+    }
+    std.sys.Env.var("XDG_STATE_HOME") ?? "${home()}/.local/state"
+}

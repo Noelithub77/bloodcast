@@ -28,7 +28,7 @@ pub struct Program {
 pub struct Sample { pub when: u64 = 0, pub ticks: Map<u64, u64> = Map.new() }
 
 /// The session ends with these, so they are never offered.
-priv const PROTECTED: str = " systemd Hyprland hyprland quickshell dbus-broker dbus-broker-launch dbus-daemon uwsm pipewire pipewire-pulse wireplumber Xwayland xdg-desktop-portal bloodcast sd-pam start-hyprland labwc "
+priv const PROTECTED: str = " systemd Hyprland hyprland quickshell dbus-broker dbus-broker-launch dbus-daemon uwsm pipewire pipewire-pulse wireplumber Xwayland xdg-desktop-portal bloodcast sd-pam start-hyprland labwc explorer dwm csrss winlogon wininit services lsass svchost smss fontdrvhost sihost "
 
 /// These run many unrelated things, so each of theirs is an entry of its own: quitting one server
 /// must not take every other script with it.
@@ -54,14 +54,7 @@ pub fn script_of(command: Vec<str>) -> str {
 
 priv struct Proc { pid: u64, parent: u64, name: str, ticks: u64, memory: u64 }
 
-/// The processes of this person. `before` turns processor time into a share, and is replaced.
-pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> needs { std.sys.Fs, std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    let span = (now - before.when) / 10_000_000
-    let fresh = Sample { when: now }
-    let procs: Vec<Proc> = []
-    let names: Map<u64, str> = Map.new()
-    let parents: Map<u64, u64> = Map.new()
+priv fn read_proc(mut fresh: Sample, mut names: Map<u64, str>, mut parents: Map<u64, u64>, mut procs: Vec<Proc>) needs { std.sys.Fs } {
     let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") ?? []
     for d in listed {
         let pid = std.num.parse_u64(d.name) ?? 0
@@ -92,6 +85,27 @@ pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> need
         let m: Vec<str> = (std.sys.Fs.read_text("/proc/$pid/statm") ?? "").split(" ")
         let memory = if m.len() > 2 { (std.num.parse_u64(m[1]) ?? 0) - (std.num.parse_u64(m[2]) ?? 0) } else { 0 }
         procs.push(Proc { pid, parent: std.num.parse_u64(f[1]) ?? 0, name, ticks, memory: memory * 4096 })
+    }
+}
+
+/// The processes of this person. `before` turns processor time into a share, and is replaced.
+pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> needs { std.sys.Fs, std.sys.Clock, bloodcast.win32.Win } {
+    let now = std.sys.Clock.now()
+    let span = (now - before.when) / 10_000_000
+    let fresh = Sample { when: now }
+    let procs: Vec<Proc> = []
+    let names: Map<u64, str> = Map.new()
+    let parents: Map<u64, u64> = Map.new()
+    if std.os.target() is .Windows {
+        for (r, path) in bloodcast.win32.processes() {
+            let name = bloodcast.win32.stem(path)
+            fresh.ticks.insert(r.pid, r.ticks)
+            names.insert(r.pid, name.clone())
+            parents.insert(r.pid, r.parent)
+            procs.push(Proc { pid: r.pid, parent: r.parent, name, ticks: r.ticks, memory: r.memory })
+        }
+    } else {
+        read_proc(mut fresh, mut names, mut parents, mut procs)
     }
     let out: Vec<Program> = []
     let place: Map<str, u64> = Map.new()
@@ -181,7 +195,10 @@ pub fn dress(mut programs: Vec<Program>, items: Vec<Item>) {
 }
 
 /// Whether a process is still the program it was; numbers are used again.
-pub fn alive(pid: u64, name: str) -> bool needs { std.sys.Fs } {
+pub fn alive(pid: u64, name: str) -> bool needs { std.sys.Fs, bloodcast.win32.Win } {
+    if std.os.target() is .Windows {
+        return bloodcast.win32.stem(bloodcast.win32.program_of(pid.to_u32())) == name
+    }
     let exe = (std.sys.Fs.read_link("/proc/$pid/exe") ?? "").replace(" (deleted)", "")
     exe.ends_with("/$name")
 }

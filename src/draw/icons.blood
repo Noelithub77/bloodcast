@@ -98,7 +98,7 @@ pub fn Icons.get(mut i: Icons, name: str, size: u64) -> Canvas needs { Disk } {
     if (try i.drawn.get(key)).ok() is .Some(known) {
         return known
     }
-    if name.starts_with("tray:") {
+    if name.starts_with("own:") {
         let c = i.brought(name, size)
         i.drawn.insert(key, c.clone())
         return c
@@ -108,6 +108,9 @@ pub fn Icons.get(mut i: Icons, name: str, size: u64) -> Canvas needs { Disk } {
     i.drawn.insert(key, c.clone())
     c
 }
+
+/// Whether `bring` was called for a name.
+pub fn Icons.has(i: Icons, name: str) -> bool { i.own.contains(name) }
 
 /// Keep a program's own picture under a name for `get`.
 pub fn Icons.bring(mut i: Icons, name: str, wide: u64, high: u64, pixels: Vec<u8>) {

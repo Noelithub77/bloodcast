@@ -51,8 +51,8 @@ pub fn json_text(text: str, key: str) -> Option<str> {
 priv struct Found { link: str, workspace: bool, when: i64 }
 
 pub fn projects() -> Vec<Item> needs { Disk } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    let home = bloodcast.sys.home()
+    let config = bloodcast.sys.config_dir()
     let items: Vec<Item> = []
     for editor in EDITORS.split("\n") {
         let parts: Vec<str> = editor.split(":")
@@ -67,7 +67,7 @@ pub fn projects() -> Vec<Item> needs { Disk } {
             if link.is_empty() {
                 continue
             }
-            if link.starts_with("file://") && !(std.sys.Fs.exists(plain(link[7..link.len()].clone())) ?? false) {
+            if link.starts_with("file://") && !(std.sys.Fs.exists(local_path(link)) ?? false) {
                 continue
             }
             // The editor writes this file whenever the project is open.
@@ -84,13 +84,19 @@ pub fn projects() -> Vec<Item> needs { Disk } {
     items
 }
 
+/// "file:///c%3A/x" is "c:/x".
+priv fn local_path(link: str) -> str {
+    let path = plain(link[7..link.len()].clone())
+    if path.len() > 2 && path.byte(2) == ':' { path[1..path.len()].clone() } else { path }
+}
+
 priv fn changed(path: str) -> i64 needs { std.sys.Fs } {
     try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 }
 }
 
 priv fn project(f: Found, command: str, editor: str, home: str) -> Item {
     let local = f.link.starts_with("file://")
-    let path = plain(if local { f.link[7..f.link.len()].clone() } else { f.link.clone() })
+    let path = if local { local_path(f.link) } else { plain(f.link) }
     let names: Vec<str> = path.split("/")
     let title = names[names.len() - 1].replace(".code-workspace", "")
     let shown = if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }

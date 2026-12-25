@@ -18,6 +18,9 @@ xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; 
 /// times. Pictures need Ctrl+V: terminals would paste the highlighted text instead.
 /// `false` when the compositor does not let us.
 pub fn Window.press_paste(mut w: Window, picture: bool, back: u64) -> bool needs { System } {
+    if std.os.target() is .Windows {
+        return bloodcast.win32.press_paste(back)
+    }
     if w.typists == 0 || w.seat == 0 {
         return false
     }

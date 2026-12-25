@@ -1,0 +1,148 @@
+/// Windows, programs and the Start menu.
+namespace bloodcast.win32
+
+/// "C:\\Program Files\\App\\app.exe" of a process, or empty.
+pub fn program_of(pid: u32) -> str needs { Win } {
+    // 0x1000: only what every program may ask.
+    let process = Win.open_process(0x1000, 0, pid)
+    if process == 0 {
+        return ""
+    }
+    let name: Vec<u16> = Vec.filled(1024, 0u16)
+    let most: u32 = 1023
+    let ok = Win.program(process, 0, mut name, mut most) != 0
+    let _ = Win.done(process)
+    if ok { narrow(name) } else { "" }
+}
+
+/// "app" for "C:\\...\\app.exe".
+pub fn stem(path: str) -> str {
+    let parts: Vec<str> = path.replace("/", "\\").split("\\")
+    let name = parts[parts.len() - 1].clone()
+    if name.lower().ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
+}
+
+priv fn described(window: u64, order: i64) -> bloodcast.sys.HyprWindow needs { Win } {
+    let title: Vec<u16> = Vec.filled(512, 0u16)
+    let _ = Win.title(window, mut title, 511)
+    let pid: u32 = 0
+    let _ = Win.owner(window, mut pid)
+    bloodcast.sys.HyprWindow { address: "$window", class: stem(program_of(pid)), title: narrow(title), order }
+}
+
+/// What the taskbar would show, the last used first.
+pub fn all_windows() -> Vec<bloodcast.sys.HyprWindow> needs { Win } {
+    let out: Vec<bloodcast.sys.HyprWindow> = []
+    let w = Win.top(0)
+    let seen: u64 = 0
+    while w != 0 && seen < 5000 {
+        seen += 1
+        // Not owned by another window, not a tool window, and not kept out of sight by Windows.
+        let hidden: u32 = 0
+        let _ = Win.attribute(w, 14, mut hidden, 4)
+        if Win.visible(w) != 0 && hidden == 0 && Win.next(w, 4) == 0 && Win.style(w, -20) & 0x80 == 0 {
+            let one = described(w, out.len().to_i64())
+            if !one.title.is_empty() { out.push(one) }
+        }
+        w = Win.next(w, 2)
+    }
+    out
+}
+
+pub fn front_window() -> Option<bloodcast.sys.HyprWindow> needs { Win } {
+    let w = Win.front()
+    if w == 0 { .None } else { .Some(described(w, 0)) }
+}
+
+pub fn focus(address: str) needs { Win } {
+    let w = std.num.parse_u64(address) ?? 0
+    if Win.minimised(w) != 0 {
+        let _ = Win.show(w, 9)
+    }
+    let _ = Win.to_front(w)
+}
+
+/// Ask it to close, as its own cross button does.
+pub fn close_window(address: str) needs { Win } { let _ = Win.post(std.num.parse_u64(address) ?? 0, 0x10, 0, 0) }
+
+/// Open a file, link or program the way a double click does.
+pub fn start(file: str, args: Vec<str>, hidden: bool) needs { Win } {
+    let line = ""
+    for a in args {
+        let word = if a.contains(" ") { "\"$a\"" } else { a.clone() }
+        line = if line.is_empty() { word } else { "$line $word" }
+    }
+    let _ = Win.execute(0, 0, wide(file), wide(line), 0, if hidden { 0 } else { 1 })
+}
+
+/// The icon Explorer shows for a file: wide, high, and its pixels with transparency first.
+pub fn icon_of(path: str) -> (u64, u64, Vec<u8>) needs { Win } {
+    let info = FileInfo {}
+    // 0x100: the icon, in its large size.
+    if Win.file_info(wide(path.replace("/", "\\")), 0, mut info, 696, 0x100) == 0 || info.icon == 0 {
+        return (0, 0, [])
+    }
+    let parts = IconInfo {}
+    let _ = Win.icon_info(info.icon, mut parts)
+    let _ = Win.drop_icon(info.icon)
+    let size: i32 = 32
+    let out: Vec<u8> = []
+    if parts.color != 0 {
+        let dc = Win.dc(0)
+        let pixels: Vec<u32> = Vec.filled(1024, 0u32)
+        let ask = Bitmap { w: size, h: 0 - size }
+        if Win.get_bits(dc, parts.color, 0, 32, mut pixels, mut ask, 0) == 32 {
+            let clear = true
+            for v in pixels { clear = clear && v >> 24 == 0 }
+            for v in pixels {
+                out.push(if clear { 255 } else { (v >> 24).to_u8() })
+                out.push(((v >> 16) & 255).to_u8())
+                out.push(((v >> 8) & 255).to_u8())
+                out.push((v & 255).to_u8())
+            }
+        }
+        let _ = Win.release(0, dc)
+        let _ = Win.delete(parts.color)
+    }
+    if parts.mask != 0 {
+        let _ = Win.delete(parts.mask)
+    }
+    if out.is_empty() { (0, 0, []) } else { (32, 32, out) }
+}
+
+@derive(Copy)
+pub struct Running { pub pid: u64, pub parent: u64, pub ticks: u64, pub memory: u64 }
+
+/// Every process we may look at, with its program. Times are in hundredths of a second.
+pub fn processes() -> Vec<(Running, str)> needs { Win } {
+    let out: Vec<(Running, str)> = []
+    let list = Win.snapshot(2, 0)
+    let e = ProcessEntry {}
+    let more = Win.first(list, mut e) != 0
+    while more && out.len() < 20000 {
+        let process = Win.open_process(0x1000, 0, e.pid)
+        if process != 0 {
+            let (made, ended, kernel, user): (u64, u64, u64, u64) = (0, 0, 0, 0)
+            let _ = Win.times(process, mut made, mut ended, mut kernel, mut user)
+            let m = Memory {}
+            let _ = Win.memory(process, mut m, 80)
+            let _ = Win.done(process)
+            let name = program_of(e.pid)
+            if !name.is_empty() {
+                out.push((Running { pid: e.pid.to_u64(), parent: e.parent.to_u64(), ticks: (kernel + user) / 100_000, memory: m.private }, name))
+            }
+        }
+        more = Win.another(list, mut e) != 0
+    }
+    let _ = Win.done(list)
+    out
+}
+
+/// End a process at once.
+pub fn end(pid: u64) needs { Win } {
+    let process = Win.open_process(1, 0, pid.to_u32())
+    if process != 0 {
+        let _ = Win.end(process, 1)
+        let _ = Win.done(process)
+    }
+}

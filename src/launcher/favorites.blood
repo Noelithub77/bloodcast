@@ -3,10 +3,7 @@ namespace bloodcast.launcher
 
 pub struct Favorites { pub ids: Vec<str> = [] }
 
-priv fn config_dir() -> str needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/bloodcast"
-}
+priv fn config_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.config_dir()}/bloodcast" }
 
 pub fn Favorites.load() -> Favorites needs { std.sys.Fs, std.sys.Env } {
     let f = Favorites {}

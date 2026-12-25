@@ -6,10 +6,7 @@ pub struct Used { pub times: u64, pub last: u64 }
 
 pub struct Usage { priv used: Map<str, Used> = Map.new() }
 
-priv fn usage_dir() -> str needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    "${std.sys.Env.var("XDG_STATE_HOME") ?? "$home/.local/state"}/bloodcast"
-}
+priv fn usage_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.state_dir()}/bloodcast" }
 
 /// One line for each item: times, seconds since 1970, and its id.
 pub fn Usage.load() -> Usage needs { std.sys.Fs, std.sys.Env } {

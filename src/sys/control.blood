@@ -2,7 +2,7 @@
 namespace bloodcast.sys
 
 pub bundle Files = { std.sys.Fs, std.sys.Net }
-pub bundle Sockets = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env }
+pub bundle Sockets = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, bloodcast.win32.Win }
 
 priv fn control_path() -> str needs { std.sys.Env } {
     "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/bloodcast.sock"
@@ -19,6 +19,9 @@ pub fn close(fd: i32) needs { std.sys.Net } {
 
 /// Whether a running copy took the command.
 pub fn control_send(command: u8) -> bool needs { Sockets } {
+    if std.os.target() is .Windows {
+        return bloodcast.win32.send_command(command)
+    }
     let .Some(raw) = connect(control_path()) else { return false }
     let fd = std.os.from_raw(raw)
     let sent = try {
@@ -32,6 +35,10 @@ pub fn control_send(command: u8) -> bool needs { Sockets } {
 pub enum Listening { Yes(i32), AlreadyRunning, Failed }
 
 pub fn control_listen() -> Listening needs { Sockets } {
+    if std.os.target() is .Windows {
+        // The panel's message queue listens; this only asks whether there is one.
+        return if bloodcast.win32.send_command(0) { .AlreadyRunning } else { .Yes(-1) }
+    }
     let path = control_path()
     if connect(path) is .Some(fd) {
         close(fd)
@@ -60,6 +67,9 @@ pub fn control_read(caller: i32) -> Option<u8> needs { std.sys.Net } {
 }
 
 pub fn control_close(listener: i32) needs { Sockets } {
+    if std.os.target() is .Windows {
+        return
+    }
     close(listener)
     std.sys.Fs.remove(control_path()) ?? ()
 }

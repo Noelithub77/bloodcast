@@ -1,0 +1,315 @@
+/// The Windows functions we call. The compiler cannot check these signatures, so this file is as
+/// trusted as `sys/descriptors.blood`. Handles and addresses are plain numbers here and stay inside
+/// this namespace; only whole buffers of our own cross over.
+namespace bloodcast.win32
+
+@repr(C) @derive(Copy)
+pub struct Point { pub x: i32 = 0, pub y: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Rect { pub left: i32 = 0, pub top: i32 = 0, pub right: i32 = 0, pub bottom: i32 = 0 }
+
+/// `WNDCLASSEXW`
+@repr(C) @derive(Copy)
+pub struct Class {
+    pub size: u32 = 80
+    pub style: u32 = 0
+    pub proc: u64 = 0
+    pub extra: i32 = 0
+    pub window_extra: i32 = 0
+    pub instance: u64 = 0
+    pub icon: u64 = 0
+    pub cursor: u64 = 0
+    pub background: u64 = 0
+    pub menu: u64 = 0
+    pub name: u64 = 0
+    pub small_icon: u64 = 0
+}
+
+/// `MSG`
+@repr(C) @derive(Copy)
+pub struct Msg {
+    pub window: u64 = 0
+    pub what: u32 = 0
+    pub gap: u32 = 0
+    pub w: u64 = 0
+    pub l: i64 = 0
+    pub time: u32 = 0
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub private: u32 = 0
+}
+
+/// `MONITORINFO`
+@repr(C) @derive(Copy)
+pub struct Monitor { pub size: u32 = 40, pub all: Rect = Rect {}, pub work: Rect = Rect {}, pub flags: u32 = 0 }
+
+/// `BITMAPINFOHEADER`, with room for the masks some calls write behind it. A negative height puts
+/// the top row first.
+@repr(C) @derive(Copy)
+pub struct Bitmap {
+    pub size: u32 = 40
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub planes: u16 = 1
+    pub bits: u16 = 32
+    pub packing: u32 = 0
+    pub bytes: u32 = 0
+    pub x_scale: i32 = 0
+    pub y_scale: i32 = 0
+    pub used: u32 = 0
+    pub important: u32 = 0
+    pub masks: [u32; 4] = [0; 4]
+}
+
+/// `BLENDFUNCTION`: draw over, with the picture's own transparency.
+@repr(C) @derive(Copy)
+pub struct Blend { pub op: u8 = 0, pub flags: u8 = 0, pub alpha: u8 = 255, pub format: u8 = 1 }
+
+/// `INPUT` for a key.
+@repr(C) @derive(Copy)
+pub struct Input {
+    pub kind: u32 = 1
+    pub gap: u32 = 0
+    pub key: u16 = 0
+    pub scan: u16 = 0
+    pub flags: u32 = 0
+    pub time: u32 = 0
+    pub gap2: u32 = 0
+    pub extra: u64 = 0
+    pub rest: u64 = 0
+}
+
+/// `PROCESSENTRY32W`
+@repr(C) @derive(Copy)
+pub struct ProcessEntry {
+    pub size: u32 = 568
+    pub usage: u32 = 0
+    pub pid: u32 = 0
+    pub gap: u32 = 0
+    pub heap: u64 = 0
+    pub module: u32 = 0
+    pub threads: u32 = 0
+    pub parent: u32 = 0
+    pub priority: i32 = 0
+    pub flags: u32 = 0
+    pub name: [u16; 260] = [0; 260]
+    pub gap2: u32 = 0
+}
+
+/// `PROCESS_MEMORY_COUNTERS_EX`
+@repr(C) @derive(Copy)
+pub struct Memory {
+    pub size: u32 = 80
+    pub faults: u32 = 0
+    pub peak: u64 = 0
+    pub now: u64 = 0
+    pub rest: [u64; 6] = [0; 6]
+    pub private: u64 = 0
+}
+
+/// `SHFILEINFOW`
+@repr(C) @derive(Copy)
+pub struct FileInfo {
+    pub icon: u64 = 0
+    pub index: i32 = 0
+    pub attributes: u32 = 0
+    pub name: [u16; 260] = [0; 260]
+    pub kind: [u16; 80] = [0; 80]
+}
+
+/// `ICONINFO`
+@repr(C) @derive(Copy)
+pub struct IconInfo { pub is_icon: i32 = 0, pub x: u32 = 0, pub y: u32 = 0, pub gap: u32 = 0, pub mask: u64 = 0, pub color: u64 = 0 }
+
+pub extern service Win {
+    fn module(name: u64) -> u64 = "GetModuleHandleW";
+    fn function(module: u64, @ptr name: [u8]) -> u64 = "GetProcAddress";
+    fn aware(context: i64) -> i32 = "SetProcessDpiAwarenessContext";
+
+    fn register(c: Class) -> u16 = "RegisterClassExW";
+    fn create(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn show(window: u64, how: i32) -> i32 = "ShowWindow";
+    fn update(window: u64, screen: u64, at: Point, size: Point, source: u64, from: Point, key: u32, blend: Blend, flags: u32) -> i32 = "UpdateLayeredWindow";
+    fn place(window: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn cursor(instance: u64, name: u64) -> u64 = "LoadCursorW";
+
+    fn peek(mut m: Msg, window: u64, first: u32, last: u32, how: u32) -> i32 = "PeekMessageW";
+    fn translate(m: Msg) -> i32 = "TranslateMessage";
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageW";
+    fn wait(count: u32, handles: u64, ms: u32, mask: u32, flags: u32) -> u32 = "MsgWaitForMultipleObjectsEx";
+    fn post(window: u64, what: u32, w: u64, l: i64) -> i32 = "PostMessageW";
+    fn find(@ptr class: [u16], title: u64) -> u64 = "FindWindowW";
+
+    fn front() -> u64 = "GetForegroundWindow";
+    fn to_front(window: u64) -> i32 = "SetForegroundWindow";
+    fn allow_front(pid: u32) -> i32 = "AllowSetForegroundWindow";
+    fn top(parent: u64) -> u64 = "GetTopWindow";
+    fn next(window: u64, which: u32) -> u64 = "GetWindow";
+    fn visible(window: u64) -> i32 = "IsWindowVisible";
+    fn minimised(window: u64) -> i32 = "IsIconic";
+    fn style(window: u64, which: i32) -> i64 = "GetWindowLongPtrW";
+    fn title(window: u64, @ptr mut out: [u16], most: i32) -> i32 = "GetWindowTextW";
+    fn owner(window: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    fn attribute(window: u64, which: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute";
+
+    fn pointer(mut p: Point) -> i32 = "GetCursorPos";
+    fn monitor(point: u64, how: u32) -> u64 = "MonitorFromPoint";
+    fn monitor_info(monitor: u64, mut info: Monitor) -> i32 = "GetMonitorInfoW";
+    fn dpi(monitor: u64, kind: i32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor";
+
+    fn dc(window: u64) -> u64 = "GetDC";
+    fn release(window: u64, dc: u64) -> i32 = "ReleaseDC";
+    fn memory_dc(dc: u64) -> u64 = "CreateCompatibleDC";
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC";
+    fn dib(dc: u64, info: Bitmap, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    fn set_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr bits: [u32], info: Bitmap, usage: u32) -> i32 = "SetDIBits";
+    fn get_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut bits: [u32], mut info: Bitmap, usage: u32) -> i32 = "GetDIBits";
+    fn select(dc: u64, thing: u64) -> u64 = "SelectObject";
+    fn delete(thing: u64) -> i32 = "DeleteObject";
+
+    fn hotkey(window: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey";
+    fn held(key: i32) -> i16 = "GetKeyState";
+    fn send(count: u32, @ptr keys: [Input], size: i32) -> u32 = "SendInput";
+
+    fn listen(window: u64) -> i32 = "AddClipboardFormatListener";
+    fn open(window: u64) -> i32 = "OpenClipboard";
+    fn close() -> i32 = "CloseClipboard";
+    fn empty() -> i32 = "EmptyClipboard";
+    fn has(format: u32) -> i32 = "IsClipboardFormatAvailable";
+    fn get(format: u32) -> u64 = "GetClipboardData";
+    fn set(format: u32, memory: u64) -> u64 = "SetClipboardData";
+    fn format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW";
+    fn holder() -> u64 = "GetClipboardOwner";
+    fn dropped(drop: u64, which: u32, @ptr mut out: [u16], most: u32) -> u32 = "DragQueryFileW";
+
+    fn alloc(flags: u32, size: u64) -> u64 = "GlobalAlloc";
+    fn free(memory: u64) -> u64 = "GlobalFree";
+    fn lock(memory: u64) -> u64 = "GlobalLock";
+    fn unlock(memory: u64) -> i32 = "GlobalUnlock";
+    fn size(memory: u64) -> u64 = "GlobalSize";
+    fn take(@ptr mut out: [u8], from: u64, size: u64) -> u64 = "memcpy";
+    fn put(to: u64, @ptr from: [u8], size: u64) -> u64 = "memmove";
+
+    fn execute(window: u64, verb: u64, @ptr file: [u16], @ptr args: [u16], folder: u64, show: i32) -> i64 = "ShellExecuteW";
+    fn file_info(@ptr path: [u16], attributes: u32, mut info: FileInfo, size: u32, flags: u32) -> u64 = "SHGetFileInfoW";
+    fn icon_info(icon: u64, mut info: IconInfo) -> i32 = "GetIconInfo";
+    fn drop_icon(icon: u64) -> i32 = "DestroyIcon";
+    fn start_com(reserved: u64, kind: u32) -> i32 = "CoInitializeEx";
+
+    fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot";
+    fn first(snapshot: u64, mut entry: ProcessEntry) -> i32 = "Process32FirstW";
+    fn another(snapshot: u64, mut entry: ProcessEntry) -> i32 = "Process32NextW";
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    fn program(process: u64, flags: u32, @ptr mut out: [u16], mut most: u32) -> i32 = "QueryFullProcessImageNameW";
+    fn times(process: u64, mut made: u64, mut ended: u64, mut kernel: u64, mut user: u64) -> i32 = "GetProcessTimes";
+    fn memory(process: u64, mut out: Memory, size: u32) -> i32 = "K32GetProcessMemoryInfo";
+    fn end(process: u64, code: u32) -> i32 = "TerminateProcess";
+    fn done(handle: u64) -> i32 = "CloseHandle";
+}
+
+/// UTF-16 with a zero at the end, as Windows wants it.
+pub fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let c: u32 = std.text.scalar_at(s, at)
+        at += std.text.decode_char(s, at).len
+        if c < 0x10000 {
+            out.push(c.to_u16())
+        } else {
+            out.push((0xd800 + ((c - 0x10000) >> 10)).to_u16())
+            out.push((0xdc00 + ((c - 0x10000) & 0x3ff)).to_u16())
+        }
+    }
+    out.push(0)
+    out
+}
+
+/// Up to the first zero. Broken pairs become a replacement mark.
+pub fn narrow(w: Vec<u16>) -> str {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < w.len() && w[i] != 0 {
+        let c = w[i].to_u32()
+        i += 1
+        if c >= 0xd800 && c < 0xdc00 && i < w.len() && w[i] >= 0xdc00 && w[i] < 0xe000 {
+            c = 0x10000 + ((c - 0xd800) << 10) + (w[i].to_u32() - 0xdc00)
+            i += 1
+        } else if c >= 0xd800 && c < 0xe000 {
+            c = 0xfffd
+        }
+        utf8(mut bytes, c)
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn utf8(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xc0 | (c >> 6)).to_u8())
+        out.push((0x80 | (c & 63)).to_u8())
+    } else if c < 0x10000 {
+        out.push((0xe0 | (c >> 12)).to_u8())
+        out.push((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push((0x80 | (c & 63)).to_u8())
+    } else {
+        out.push((0xf0 | (c >> 18)).to_u8())
+        out.push((0x80 | ((c >> 12) & 63)).to_u8())
+        out.push((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push((0x80 | (c & 63)).to_u8())
+    }
+}
+
+pub fn letter(c: u32) -> str {
+    let b: Vec<u8> = []
+    utf8(mut b, c)
+    std.text.from_utf8_lossy(b)
+}
+
+/// Bytes of a buffer Windows keeps, copied into ours.
+pub fn copy_out(memory: u64, most: u64) -> Vec<u8> needs { Win } {
+    let size = Win.size(memory)
+    let from = Win.lock(memory)
+    if from == 0 {
+        return []
+    }
+    let n = if size > most { 0 } else { size }
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if n > 0 {
+        let _ = Win.take(mut out, from, n)
+    }
+    let _ = Win.unlock(memory)
+    out
+}
+
+/// A buffer Windows can keep, or 0.
+pub fn copy_in(data: Vec<u8>) -> u64 needs { Win } {
+    // 0x42: movable and zeroed.
+    let memory = Win.alloc(0x42, data.len() + 1)
+    let to = if memory == 0 { 0 } else { Win.lock(memory) }
+    if to == 0 {
+        return 0
+    }
+    let _ = Win.put(to, data, data.len())
+    let _ = Win.unlock(memory)
+    memory
+}
+
+pub fn wide_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for u in wide(s) {
+        out.push((u & 255).to_u8())
+        out.push((u >> 8).to_u8())
+    }
+    out
+}
+
+pub fn from_wide_bytes(b: Vec<u8>) -> str {
+    let units: Vec<u16> = []
+    for i in 0..b.len() / 2 {
+        units.push(b[i * 2].to_u16() | (b[i * 2 + 1].to_u16() << 8))
+    }
+    narrow(units)
+}

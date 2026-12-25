@@ -1,0 +1,30 @@
+namespace bloodcast.win32
+
+test "text survives the way to UTF-16 and back, and half a pair does no harm" {
+    for s in ["", "abc", "café ₿", "a😀b"] { assert narrow(wide(s)) == s }
+    assert wide("😀") == [0xd83d, 0xde00, 0]
+    assert narrow([0xd83d, 'a', 0]) == "\u{fffd}a"
+    assert narrow([0xde00]) == "\u{fffd}"
+}
+
+test "AltGr types, while Ctrl or Alt alone is a shortcut" {
+    let both = bloodcast.wayland.CTRL | bloodcast.wayland.ALT
+    assert sym_of('E', both) == 0
+    assert sym_of('E', bloodcast.wayland.CTRL) == 'e'
+    assert sym_of('K', 0) == 0
+    assert sym_of(0x09, bloodcast.wayland.SHIFT) == 0xfe20
+}
+
+test "a bitmap that claims more pixels than it has is refused" {
+    let b: Vec<u8> = Vec.filled(44, 0u8)
+    b[0] = 40
+    b[4] = 1
+    b[8] = 1
+    b[14] = 32
+    assert png_of(b).len() > 8
+    b[8] = 2
+    assert png_of(b).is_empty()
+    b[7] = 0x7f
+    assert png_of(b).is_empty()
+    assert png_of([40, 0]).is_empty()
+}

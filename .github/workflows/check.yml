@@ -48,3 +48,38 @@ jobs:
         with:
           name: bloodcast-linux-x86_64
           path: out/bloodcast
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BLOOD_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: blood.zip
+          key: blood-${{ env.BLOOD_VERSION }}-windows-x86_64
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          if (-not (Test-Path blood.zip)) { Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip" -OutFile blood.zip }
+          if ((Get-FileHash blood.zip).Hash -ne $env:BLOOD_SHA256) { throw 'wrong checksum' }
+          Expand-Archive blood.zip "$env:RUNNER_TEMP\blood"
+          (Get-ChildItem "$env:RUNNER_TEMP\blood" -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+      - run: blood pkg fetch
+      - run: blood build bloodcast.main --release -o out/bloodcast.exe
+      - run: blood test
+        if: always()
+      - name: Try it on a desktop
+        if: always()
+        shell: pwsh
+        run: tools/windows/smoke.ps1 -Exe "$pwd\out\bloodcast.exe" -Out "$pwd\out\pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bloodcast-windows-x86_64
+          path: out

@@ -8,7 +8,7 @@ pub struct FontFiles {
 }
 
 /// What we would like to use, best first. The first one is the design's own.
-priv const WANTED: str = "InterVariable.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
+priv const WANTED: str = "InterVariable.ttf segoeui.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
 
 priv fn FontFiles.look(mut f: FontFiles, dir: str, depth: u64) needs { std.sys.Fs } {
     if depth > 5 {
@@ -46,8 +46,8 @@ priv fn rank(path: str) -> u64 {
 pub fn FontFiles.all(mut f: FontFiles) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     if !f.ready {
         f.ready = true
-        let home = std.sys.Env.var("HOME") ?? ""
-        for dir in ["$home/.local/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts"] {
+        let home = bloodcast.sys.home()
+        for dir in ["$home/.local/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts", "C:/Windows/Fonts", "${bloodcast.sys.data_dir()}/Microsoft/Windows/Fonts"] {
             f.look(dir, 0)
         }
         f.paths.sort_by_key(|p| (rank(p), p.clone()))
@@ -59,6 +59,9 @@ pub fn FontFiles.all(mut f: FontFiles) -> Vec<str> needs { std.sys.Fs, std.sys.E
 pub fn heavier(path: str, weight: i32) -> Vec<str> {
     if weight <= 400 {
         return []
+    }
+    if path.ends_with("segoeui.ttf") {
+        return if weight < 600 { [] } else { [path.replace("segoeui.ttf", "seguisb.ttf")] }
     }
     if weight < 600 {
         return [path.replace("-Regular.", "-Medium.")]

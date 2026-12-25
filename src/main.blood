@@ -12,8 +12,8 @@ priv const HELP: str = "bloodcast: a launcher for Hyprland
   bloodcast quit     stop it
 "
 
-pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    provide { bloodcast.sys.Descriptors } {
+pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
             "start" => serve(0)
@@ -186,11 +186,15 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
 /// Ask the tray what is in it. Until then the menus from the last time are shown.
 priv fn App.read_tray(mut a: App) needs { Host } {
     a.look = false
+    if std.os.target() is .Windows {
+        a.read_icons()
+        return
+    }
     let now = bloodcast.sources.tray(mut a.bus)
     let same = now.len() == a.tray.len()
     for i in 0..now.len() {
         if now[i].wide > 0 {
-            a.painter.icons.bring("tray:${now[i].key}", now[i].wide, now[i].high, now[i].pixels)
+            a.painter.icons.bring("own:tray:${now[i].key}", now[i].wide, now[i].high, now[i].pixels)
         }
         same = same && now[i].key == a.tray[i].key && now[i].entries.len() == a.tray[i].entries.len()
     }
@@ -201,6 +205,24 @@ priv fn App.read_tray(mut a: App) needs { Host } {
         a.launcher.renew(move items, move weights)
         a.dirty = true
     }
+}
+
+/// Ask Windows for the icons of the Start menu, once for each. A few at a time, so that typing
+/// never waits for them.
+priv fn App.read_icons(mut a: App) needs { Host } {
+    let some: u64 = 0
+    for i in a.launcher.all() {
+        if i.icon.starts_with("own:") && !a.painter.icons.has(i.icon) {
+            if some == 12 {
+                a.look = true
+                break
+            }
+            some += 1
+            let (w, h, pixels) = bloodcast.win32.icon_of(i.path)
+            a.painter.icons.bring(i.icon, w, h, pixels)
+        }
+    }
+    a.dirty = a.dirty || some > 0
 }
 
 /// Newer numbers for the page of programs, and again in a while as long as it is open.
@@ -220,12 +242,7 @@ priv fn App.tick(mut a: App) needs { Host } {
     }
     let watching = a.open && a.launcher.letter() == 'p'
     if watching {
-        let c = std.sys.command("ss")
-        c.args = ["-Hltnp"]
-        let ports = match (try std.sys.Process.run_status(c)).ok() {
-            .Some(out) => bloodcast.sources.listeners(out.stdout)
-            .None => []
-        }
+        let ports = open_ports()
         let first = a.sample.when == 0
         let list = bloodcast.sources.programs(mut a.sample, ports)
         bloodcast.sources.dress(mut list, a.launcher.all())
@@ -240,6 +257,18 @@ priv fn App.tick(mut a: App) needs { Host } {
     }
 }
 
+priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process } {
+    if std.os.target() is .Windows {
+        return []
+    }
+    let c = std.sys.command("ss")
+    c.args = ["-Hltnp"]
+    match (try std.sys.Process.run_status(c)).ok() {
+        .Some(out) => bloodcast.sources.listeners(out.stdout)
+        .None => []
+    }
+}
+
 priv fn App.end(mut a: App, p: bloodcast.sources.Program, how: bloodcast.launcher.End) needs { Host } {
     if how == .Restart && !p.service.is_empty() {
         let c = std.sys.command("systemctl")
@@ -251,7 +280,7 @@ priv fn App.end(mut a: App, p: bloodcast.sources.Program, how: bloodcast.launche
     // Ended at their heads, programs take their own children along; by force they cannot.
     for pid in (if how == .Force { p.all } else { p.heads }) {
         if bloodcast.sources.alive(pid, p.name) {
-            let _ = (try std.sys.Process.kill(pid, if how == .Force { 9 } else { 15 })).ok()
+            a.end_one(pid, p.name, how == .Force)
         }
     }
     if how == .Restart {
@@ -259,6 +288,24 @@ priv fn App.end(mut a: App, p: bloodcast.sources.Program, how: bloodcast.launche
     }
     a.tell(if how == .Restart { "Restarting ${p.title}..." } else if how == .Force { "${p.title} Was Forced to Quit" } else { "Asked ${p.title} to Quit" })
     a.window.tick_in(300)
+}
+
+priv fn App.end_one(a: App, pid: u64, name: str, force: bool) needs { Host } {
+    if std.os.target() is .Windows {
+        // Programs with windows are asked through those; the others have nothing to ask.
+        let asked = false
+        if !force {
+            for w in bloodcast.sys.windows() {
+                if w.class == name {
+                    bloodcast.sys.close_window(w.address)
+                    asked = true
+                }
+            }
+        }
+        if !asked { bloodcast.win32.end(pid) }
+        return
+    }
+    let _ = (try std.sys.Process.kill(pid, if force { 9 } else { 15 })).ok()
 }
 
 priv fn App.open_tray(mut a: App, key: str) needs { Host } {
@@ -422,7 +469,7 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
         "tray-menu" => a.open_tray(item.tray)
         "focus" => a.switch_to(item.open[0])
         "close" => {
-            for w in item.open { let _ = bloodcast.sys.hyprland(CLOSE.replace("ADDRESS", w)) }
+            for w in item.open { bloodcast.sys.close_window(w) }
             a.hide()
         }
         "reveal" => {
@@ -537,7 +584,7 @@ priv fn App.switch_to(mut a: App, address: str) needs { Host } {
     a.hide()
     // The compositor gives the keyboard back only once our window is gone.
     let _ = a.window.settle()
-    let _ = bloodcast.sys.hyprland(FOCUS.replace("ADDRESS", address))
+    bloodcast.sys.focus_window(address)
 }
 
 // ---- clipboard history
@@ -679,7 +726,7 @@ priv fn App.put_back(mut a: App) needs { Host } {
 }
 
 priv fn App.import_from(mut a: App, path: str) needs { Host } {
-    let home = std.sys.Env.var("HOME") ?? ""
+    let home = bloodcast.sys.home()
     let file = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
     let text = (try std.sys.Fs.read_text(file)).ok()
     let .Some(json) = text else {
@@ -702,7 +749,7 @@ priv fn App.import_from(mut a: App, path: str) needs { Host } {
 priv fn App.export(mut a: App, list: Vec<bloodcast.snippets.Snippet>) needs { Host } {
     let c = bloodcast.snippets.Context { now: now_ns(), ahead: a.launcher.ahead }
     let name = bloodcast.snippets.fill("Snippets {date format=\"yyyy-MM-dd HH.mm.ss\"}.json", c).text
-    bloodcast.launcher.replace_file("${std.sys.Env.var("HOME") ?? ""}/Downloads", name, bloodcast.snippets.write_snippets(list))
+    bloodcast.launcher.replace_file("${bloodcast.sys.home()}/Downloads", name, bloodcast.snippets.write_snippets(list))
     a.tell("Exported to Downloads")
 }
 
@@ -736,14 +783,18 @@ priv fn random() -> u64 needs { std.sys.Fs, std.sys.Clock } {
     v
 }
 
-/// How Hyprland is told to switch to a window.
-priv const FOCUS: str = "dispatch hl.dsp.focus({ window = 'address:ADDRESS' })"
-
-priv const CLOSE: str = "dispatch hl.dsp.window.close({ window = 'address:ADDRESS' })"
-
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.
 /// `uwsm-app`, where there is one, gives the program a place of its own in the session.
-priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs } {
+priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win32.Win } {
+    if std.os.target() is .Windows {
+        let opens = run[0] == "xdg-open" || run[0] == "open"
+        // Editors come as scripts, which need the shell to run them.
+        let script = run[0] == "code" || run[0] == "code-insiders" || run[0] == "codium" || run[0] == "cursor" || run[0] == "windsurf"
+        let args: Vec<str> = if script { ["/c", run[0].clone()] } else { [] }
+        for i in (if opens { 2u64 } else { 1 })..run.len() { args.push(run[i].clone()) }
+        bloodcast.win32.start(if opens { run[1].replace("/", "\\") } else if script { "cmd.exe" } else { run[0].clone() }, args, script || run[0] == "shutdown.exe")
+        return
+    }
     let c = std.sys.command("setsid")
     c.args = if std.sys.Fs.exists("/usr/bin/uwsm-app") ?? false { ["-f", "uwsm-app", "--"] } else { ["-f"] }
     for word in run {
@@ -758,6 +809,9 @@ priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_
 
 /// The icon theme chosen for the desktop.
 priv fn icon_theme() -> str needs { std.sys.Process } {
+    if std.os.target() is .Windows {
+        return "hicolor"
+    }
     let c = std.sys.command("gsettings")
     c.args = ["get", "org.gnome.desktop.interface", "icon-theme"]
     match (try std.sys.Process.run_status(c)).ok() {

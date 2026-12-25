@@ -109,6 +109,9 @@ pub fn Socket.open(path: str) -> Option<Socket> needs { bloodcast.sys.Descriptor
     }
 }
 
+/// Stands in where there is no Wayland.
+pub fn Socket.none() -> Socket needs { bloodcast.sys.Descriptors } { Socket { fd: -1, courier: bloodcast.sys.Courier.new() } }
+
 pub fn Socket.request(mut s: Socket, object: u32, code: u32, args: Vec<Arg>) {
     pack(mut s.out, mut s.out_files, object, code, args)
 }

@@ -44,6 +44,9 @@ pub fn HyprWindow.app(w: HyprWindow) -> str {
 }
 
 pub fn active_window() -> Option<HyprWindow> needs { Sockets } {
+    if std.os.target() is .Windows {
+        return bloodcast.win32.front_window()
+    }
     let found = (try std.json.decode<HyprWindow>(hyprland("j/activewindow"))).ok()
     match found {
         .Some(w) if !w.address.is_empty() => .Some(w)
@@ -53,6 +56,9 @@ pub fn active_window() -> Option<HyprWindow> needs { Sockets } {
 
 /// Every window, the last used first.
 pub fn windows() -> Vec<HyprWindow> needs { Sockets } {
+    if std.os.target() is .Windows {
+        return bloodcast.win32.all_windows()
+    }
     let all: Vec<HyprWindow> = (try std.json.decode<Vec<HyprWindow>>(hyprland("j/clients"))).ok() ?? []
     let out: Vec<HyprWindow> = []
     for w in all {
@@ -62,4 +68,21 @@ pub fn windows() -> Vec<HyprWindow> needs { Sockets } {
     }
     out.sort_by_key(|w| w.order)
     out
+}
+
+pub fn focus_window(address: str) needs { Sockets } {
+    if std.os.target() is .Windows {
+        bloodcast.win32.focus(address)
+        return
+    }
+    let _ = hyprland("dispatch hl.dsp.focus({ window = 'address:$address' })")
+}
+
+/// Ask a window to close, as its own cross button does.
+pub fn close_window(address: str) needs { Sockets } {
+    if std.os.target() is .Windows {
+        bloodcast.win32.close_window(address)
+        return
+    }
+    let _ = hyprland("dispatch hl.dsp.window.close({ window = 'address:$address' })")
 }

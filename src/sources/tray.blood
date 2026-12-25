@@ -40,6 +40,10 @@ pub bundle TrayNeeds = { bloodcast.sys.BusNeeds, std.sys.Fs }
 
 /// Every program in the tray. Those that take longer than a moment are left out.
 pub fn tray(mut bus: bloodcast.sys.Bus) -> Vec<TrayApp> needs { TrayNeeds } {
+    if std.os.target() is .Windows {
+        // Windows does not let programs read each other's tray menus.
+        return []
+    }
     let until = std.sys.Clock.now() + 250_000_000
     let n = bus.ask(WATCHER, "/StatusNotifierWatcher", PROPERTIES, "Get", "ss", [.S(WATCHER), .S("RegisteredStatusNotifierItems")])
     let found: Vec<(str, str, u32, u32)> = []
@@ -202,7 +206,7 @@ priv fn profile_of(command: str) -> str {
 /// Give programs in the main search their tray menu, and add those that are only in the tray.
 pub fn with_tray(mut items: Vec<Item>, apps: Vec<TrayApp>) {
     for a in apps {
-        let icon = if a.wide > 0 { "tray:${a.key}" } else { a.icon.clone() }
+        let icon = if a.wide > 0 { "own:tray:${a.key}" } else { a.icon.clone() }
         let words = "tray"
         for e in a.entries { words = "$words ${e.title}" }
         let known = false

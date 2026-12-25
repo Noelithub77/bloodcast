@@ -20,10 +20,7 @@ pub struct Library {
     pub broken: bool = false
 }
 
-pub fn library_dir() -> str needs { std.sys.Env } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/bloodcast"
-}
+pub fn library_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.config_dir()}/bloodcast" }
 
 pub fn Library.load() -> Library needs { std.sys.Fs, std.sys.Env } {
     let path = "${library_dir()}/snippets.json"

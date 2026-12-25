@@ -1,0 +1,42 @@
+/// Applications on Windows: the shortcuts in the Start menu.
+namespace bloodcast.sources
+
+pub fn start_menu() -> Vec<Item> needs { Disk } {
+    let seen: Map<str, bool> = Map.new()
+    let items: Vec<Item> = []
+    let shared = (std.sys.Env.var("PROGRAMDATA") ?? "C:/ProgramData").replace("\\", "/")
+    // The person's own come first and win.
+    for base in [bloodcast.sys.config_dir(), shared] {
+        shortcuts("$base/Microsoft/Windows/Start Menu/Programs", 0, mut seen, mut items)
+    }
+    items.sort_by_key(|i| i.title.lower())
+    items
+}
+
+priv fn shortcuts(dir: str, deep: u64, mut seen: Map<str, bool>, mut items: Vec<Item>) needs { Disk } {
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        let path = "$dir/${e.name}"
+        if e.kind == .Dir && deep < 4 {
+            shortcuts(path, deep + 1, mut seen, mut items)
+        } else if e.name.lower().ends_with(".lnk") {
+            let title = e.name[0..e.name.len() - 4].clone()
+            let low = title.lower()
+            if seen.contains(low) || low.contains("uninstall") || low.ends_with(" help") {
+                continue
+            }
+            seen.insert(low.clone(), true)
+            items.push(Item {
+                id: "app:$title"
+                title
+                kind: "Application"
+                section: APPS
+                verb: "Open Application"
+                icon: "own:$path"
+                path: path.clone()
+                class: low
+                run: ["open", path]
+            })
+        }
+    }
+}

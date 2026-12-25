@@ -1,0 +1,291 @@
+/// The panel on Windows: a window that is only its picture, moved out of sight between uses.
+///
+/// Windows usually wants a callback for each window. We register its own default one instead and
+/// read keys, clicks, the hotkey and clipboard news from the message queue, where all of them arrive.
+namespace bloodcast.win32
+
+pub struct Panel {
+    pub window: u64 = 0
+    pub visible: bool = false
+    /// Our window has had the keyboard since it was shown.
+    pub active: bool = false
+    /// The window in use before ours.
+    pub before: u64 = 0
+    pub at: Point = Point {}
+    pub scale120: u32 = 120
+    /// The first half of a letter that takes two messages.
+    pub half: u32 = 0
+    pub news: Vec<News> = []
+    /// We put on the clipboard what is there now.
+    pub ours: bool = false
+    /// When to look whether another window took over, in nanoseconds.
+    pub look_at: u64 = 0
+}
+
+/// What the message queue said. `wayland/window.blood` turns it into its events.
+pub enum News {
+    Key { sym: u32, mods: u32, typed: str }
+    Move { x: f32, y: f32 }
+    Click { x: f32, y: f32 }
+    Scroll(f32)
+    Dismiss
+    Copied
+    Command(u8)
+}
+
+priv const CLASS: str = "BloodcastPanel"
+/// Another copy of us posts this with the letter of a command.
+priv const COMMAND: u32 = 0x8001
+
+/// Hand a command to the running copy. `false` when there is none.
+pub fn send_command(letter: u8) -> bool needs { Win } {
+    let window = Win.find(wide(CLASS), 0)
+    if window == 0 {
+        return false
+    }
+    // Only the program in use may bring a window to the front, and that is us now.
+    let pid: u32 = 0
+    let _ = Win.owner(window, mut pid)
+    let _ = Win.allow_front(pid)
+    Win.post(window, COMMAND, letter.to_u64(), 0) != 0
+}
+
+/// Text that must stay where it is while Windows holds its address.
+priv fn kept(s: str) -> u64 needs { Win } { Win.lock(copy_in(wide_bytes(s))) }
+
+/// `Err` says what went wrong.
+pub fn Panel.open() -> Result<Panel, str> needs { Win } {
+    // -4: sharp on every screen, whatever its scale.
+    let _ = Win.aware(-4)
+    let _ = Win.start_com(0, 2)
+    let me = Win.module(0)
+    let user = Win.module(kept("user32.dll"))
+    let proc = Win.function(user, std.bytes.of_str("DefWindowProcW\0"))
+    if proc == 0 {
+        return .Err("user32 has no DefWindowProcW")
+    }
+    let name = kept(CLASS)
+    // 32512: the usual arrow.
+    if Win.register(Class { proc, instance: me, cursor: Win.cursor(0, 32512), name }) == 0 {
+        return .Err("Windows refused our window class")
+    }
+    // Layered, on top, and not in the taskbar.
+    let window = Win.create(0x80088, name, kept("Bloodcast"), 0x80000000, 0, 0, 1, 1, 0, 0, me, 0)
+    if window == 0 {
+        return .Err("Windows refused our window")
+    }
+    let _ = Win.listen(window)
+    // 116 is "t" for toggle. Alt+Space, without repeats. Another launcher may have it; `bloodcast toggle` still works then.
+    let _ = Win.hotkey(window, 116, 0x4001, 0x20)
+    .Ok(Panel { window })
+}
+
+/// Choose the screen with the pointer. `wide` and `high` are logical units.
+pub fn Panel.show(mut p: Panel, wide: i32, high: i32) -> bool needs { Win } {
+    p.before = Win.front()
+    let mouse = Point {}
+    let _ = Win.pointer(mut mouse)
+    let packed = (mouse.x.to_u32().to_u64()) | (mouse.y.to_u32().to_u64() << 32)
+    let monitor = Win.monitor(packed, 2)
+    let info = Monitor {}
+    let _ = Win.monitor_info(monitor, mut info)
+    let (dx, dy): (u32, u32) = (96, 96)
+    let _ = Win.dpi(monitor, 0, mut dx, mut dy)
+    p.scale120 = dx * 120 / 96
+    let (w, h) = (wide * dx.to_i32() / 96, high * dx.to_i32() / 96)
+    p.at = Point {
+        x: info.work.left + (info.work.right - info.work.left - w) / 2
+        y: info.work.top + (info.work.bottom - info.work.top - h) / 2
+    }
+    p.visible = true
+    p.active = false
+    true
+}
+
+/// `pixels` have their colours multiplied by their transparency already, as Windows wants them.
+pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs { Win } {
+    if !p.visible || pixels.len() != (wide * high).to_u64() {
+        return
+    }
+    let screen = Win.dc(0)
+    let dc = Win.memory_dc(screen)
+    let info = Bitmap { w: wide, h: 0 - high }
+    let bits: u64 = 0
+    let bitmap = Win.dib(dc, info, 0, mut bits, 0, 0)
+    if bitmap != 0 {
+        let _ = Win.set_bits(dc, bitmap, 0, high.to_u32(), pixels, info, 0)
+        let old = Win.select(dc, bitmap)
+        let _ = Win.update(p.window, screen, p.at, Point { x: wide, y: high }, dc, Point {}, 0, Blend {}, 2)
+        let _ = Win.select(dc, old)
+        let _ = Win.delete(bitmap)
+    }
+    let _ = Win.delete_dc(dc)
+    let _ = Win.release(0, screen)
+    if !p.active {
+        let _ = Win.show(p.window, 5)
+        // -1 keeps it above everything; 3 leaves its size and place alone.
+        let _ = Win.place(p.window, -1, 0, 0, 0, 0, 3)
+        let _ = Win.to_front(p.window)
+        p.active = Win.front() == p.window
+    }
+}
+
+pub fn Panel.hide(mut p: Panel) needs { Win } {
+    if !p.visible {
+        return
+    }
+    p.visible = false
+    let ours = Win.front() == p.window
+    let _ = Win.show(p.window, 0)
+    if ours && p.before != 0 {
+        let _ = Win.to_front(p.before)
+    }
+}
+
+/// Sleep until there is news or `ms` are over; no limit at 0xffffffff.
+pub fn Panel.wait(mut p: Panel, ms: u32) needs { Win, std.sys.Clock } {
+    // Losing the keyboard is never announced in the queue, so an open panel looks now and then.
+    let most: u32 = if p.visible && ms > 120 { 120 } else { ms }
+    if most > 0 {
+        let _ = Win.wait(0, 0, most, 0x1cff, 4)
+    }
+    let m = Msg {}
+    let some: u64 = 0
+    while some < 200 && Win.peek(mut m, 0, 0, 0, 1) != 0 {
+        some += 1
+        p.hear(m)
+    }
+    if p.visible {
+        let front = Win.front()
+        if front == p.window {
+            p.active = true
+        } else if p.active && front != 0 {
+            p.news.push(.Dismiss)
+        }
+    }
+}
+
+priv fn Panel.hear(mut p: Panel, m: Msg) needs { Win } {
+    let unit = 96.0 * 120.0 / (p.scale120.to_f32() * 96.0)
+    let (x, y) = ((m.l & 0xffff).to_u16().to_i16().to_f32() * unit, ((m.l >> 16) & 0xffff).to_u16().to_i16().to_f32() * unit)
+    match m.what {
+        COMMAND => p.news.push(.Command(m.w.to_u8()))
+        // WM_HOTKEY, WM_CLIPBOARDUPDATE
+        0x0312 => p.news.push(.Command(m.w.to_u8()))
+        0x031d => {
+            p.ours = Win.holder() == p.window
+            if !p.ours {
+                p.news.push(.Copied)
+            }
+        }
+        // WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSEWHEEL
+        0x0200 => p.news.push(.Move { x, y })
+        0x0201 => p.news.push(.Click { x, y })
+        0x020a => p.news.push(.Scroll(0.0 - (m.w >> 16).to_u16().to_i16().to_f32() / 120.0 * 10.0))
+        // WM_KEYDOWN, WM_SYSKEYDOWN
+        0x0100 | 0x0104 => p.key(m)
+        0x0102 => p.typed(m.w.to_u32())
+        // WM_CLOSE, sent by the task manager and by Alt+F4
+        0x0010 => p.news.push(.Command('q'))
+        _ => {
+            let _ = Win.dispatch(m)
+        }
+    }
+}
+
+// The bits `wayland/keyboard.blood` uses.
+priv const SHIFT: u32 = bloodcast.wayland.SHIFT
+priv const CTRL: u32 = bloodcast.wayland.CTRL
+priv const ALT: u32 = bloodcast.wayland.ALT
+priv const SUPER: u32 = bloodcast.wayland.SUPER
+
+priv fn mods() -> u32 needs { Win } {
+    let out: u32 = 0
+    for (key, bit) in [(0x10i32, SHIFT), (0x11, CTRL), (0x12, ALT), (0x5b, SUPER), (0x5c, SUPER)] {
+        if Win.held(key) < 0 { out |= bit }
+    }
+    out
+}
+
+/// The xkb keysym for a key without text of its own, or 0.
+pub fn sym_of(key: u32, mods: u32) -> u32 {
+    let named: u32 = match key {
+        0x08 => 0xff08
+        0x09 => if mods & SHIFT != 0 { 0xfe20 } else { 0xff09 }
+        0x0d => 0xff0d
+        0x1b => 0xff1b
+        0x21 => 0xff55
+        0x22 => 0xff56
+        0x23 => 0xff57
+        0x24 => 0xff50
+        0x25 => 0xff51
+        0x26 => 0xff52
+        0x27 => 0xff53
+        0x28 => 0xff54
+        0x2d => 0xff63
+        0x2e => 0xffff
+        _ => 0
+    }
+    if named != 0 {
+        return named
+    }
+    // Ctrl and Alt together are AltGr, which types.
+    let shortcut = (mods & CTRL != 0) != (mods & ALT != 0) || mods & SUPER != 0
+    if !shortcut {
+        return 0
+    }
+    match key {
+        0xbc => ','
+        0xbe => '.'
+        0xbd => '-'
+        0xbb => '='
+        0xbf => '/'
+        _ => if key >= 'A' && key <= 'Z' { key + 32 } else if key >= '0' && key <= '9' { key } else { 0 }
+    }
+}
+
+priv fn Panel.key(mut p: Panel, m: Msg) needs { Win } {
+    let held = mods()
+    let sym = sym_of(m.w.to_u32(), held)
+    // Three modifiers together never type, and shortcuts use them.
+    let all = held & (CTRL | ALT | SHIFT) == CTRL | ALT | SHIFT
+    if sym != 0 {
+        p.news.push(.Key { sym, mods: held, typed: "" })
+    } else if all && m.w >= 'A' && m.w <= 'Z' {
+        p.news.push(.Key { sym: m.w.to_u32() + 32, mods: held, typed: "" })
+    } else {
+        // Its text follows as a message of its own.
+        let _ = Win.translate(m)
+    }
+}
+
+priv fn Panel.typed(mut p: Panel, unit: u32) needs { Win } {
+    if unit >= 0xd800 && unit < 0xdc00 {
+        p.half = unit
+        return
+    }
+    let c = if unit >= 0xdc00 && unit < 0xe000 {
+        if p.half == 0 { return }
+        0x10000 + ((p.half - 0xd800) << 10) + (unit - 0xdc00)
+    } else { unit }
+    p.half = 0
+    if c >= 32 && c != 127 {
+        p.news.push(.Key { sym: c, mods: mods() & SHIFT, typed: letter(c) })
+    }
+}
+
+/// Press Ctrl+V in the window in use, then Left `back` times.
+pub fn press_paste(back: u64) -> bool needs { Win } {
+    let keys: Vec<Input> = [Input { key: 0x11 }, Input { key: 0x56 }, Input { key: 0x56, flags: 2 }, Input { key: 0x11, flags: 2 }]
+    for _ in 0..back {
+        keys.push(Input { key: 0x25 })
+        keys.push(Input { key: 0x25, flags: 2 })
+    }
+    // Keys the person still holds would change what ours mean.
+    let up: Vec<Input> = []
+    for key in [0x10u16, 0x12, 0x5b, 0x5c] {
+        if Win.held(key.to_i32()) < 0 { up.push(Input { key, flags: 2 }) }
+    }
+    for k in keys { up.push(k) }
+    Win.send(up.len().to_u32(), up, 40) == up.len().to_u32()
+}

@@ -78,6 +78,10 @@ priv fn text_forms() -> Vec<str> { [PLAIN, "text/plain", "UTF8_STRING", "STRING"
 
 /// Make `text` what the next paste anywhere gives. It lasts until something else is copied or we quit.
 pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
+    if std.os.target() is .Windows {
+        w.panel_win.ours = bloodcast.win32.write_clipboard(w.panel_win.window, PLAIN, std.bytes.of_str(text))
+        return
+    }
     if w.clipboard.device != 0 {
         let old = w.clipboard.ours.source
         w.clipboard.ours = Held { source: w.hold_out(text_forms(), 0, old), text: text.clone() }
@@ -87,6 +91,10 @@ pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
 
 /// The same for a picture or a list of files.
 pub fn Window.set_clipboard_data(mut w: Window, form: str, data: Vec<u8>) needs { System } {
+    if std.os.target() is .Windows {
+        w.panel_win.ours = bloodcast.win32.write_clipboard(w.panel_win.window, form, data)
+        return
+    }
     if w.clipboard.device != 0 {
         let old = w.clipboard.ours.source
         w.clipboard.ours = Held { source: w.hold_out(if form == "text/uri-list" { with_text(form) } else { [form.clone()] }, 0, old), data: data.clone() }
@@ -104,10 +112,14 @@ pub fn Window.set_marked(mut w: Window, text: str) needs { System } {
 }
 
 /// Whether the clipboard still has what we put there.
-pub fn Window.holding(w: Window) -> bool { w.clipboard.ours.source != 0 }
+pub fn Window.holding(w: Window) -> bool { w.clipboard.ours.source != 0 || w.panel_win.ours }
 
 /// The text on the clipboard, or empty.
 pub fn Window.copied_text(mut w: Window) -> str needs { System } {
+    if std.os.target() is .Windows {
+        let (form, data) = bloodcast.win32.read_clipboard(w.panel_win.window, true)
+        return if form == PLAIN { std.text.from_utf8_lossy(data) } else { "" }
+    }
     // Asking ourselves would wait for an answer we cannot give meanwhile.
     if w.clipboard.ours.source != 0 { w.clipboard.ours.text.clone() } else { w.fetch(w.clipboard.copied) }
 }

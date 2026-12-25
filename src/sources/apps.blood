@@ -119,6 +119,9 @@ pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
 }
 
 pub fn apps() -> Vec<Item> needs { Disk } {
+    if std.os.target() is .Windows {
+        return start_menu()
+    }
     let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "Hyprland"
     let seen: Map<str, bool> = Map.new()
     let items: Vec<Item> = []

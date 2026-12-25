@@ -85,8 +85,7 @@ priv fn Clip.has_file(c: Clip) -> bool { c.size > HEAD || c.mime.starts_with("im
 pub fn History.path(h: History, id: str) -> str { "${h.dir}/$id" }
 
 pub fn History.load(rules: bloodcast.settings.Clipboard, now: u64) -> History needs { Files } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    let base = "${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/bloodcast"
+    let base = "${bloodcast.sys.data_dir()}/bloodcast"
     std.sys.Fs.make_dir_all(base) ?? ()
     // Nobody else may read what was copied.
     std.sys.Fs.create_dir_mode("$base/clipboard", 0o700) ?? ()

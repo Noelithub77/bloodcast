@@ -8,13 +8,19 @@ logout|Log Out|logout|loginctl terminate-session self|Log out and close everythi
 reboot|Restart|reset|systemctl reboot|Restart the computer now?
 shutdown|Shut Down|power|systemctl poweroff|Shut the computer down now?"
 
+priv const WINDOWS_ONES: str = "lock|Lock Screen|lock|rundll32.exe user32.dll,LockWorkStation|
+suspend|Sleep|moon|rundll32.exe powrprof.dll,SetSuspendState 0,1,0|
+logout|Log Out|logout|shutdown.exe /l|Log out and close everything?
+reboot|Restart|reset|shutdown.exe /r /t 0|Restart the computer now?
+shutdown|Shut Down|power|shutdown.exe /s /t 0|Shut the computer down now?"
+
 /// What Omarchy does better, such as closing programs first.
 priv const OMARCHY: str = " lock logout reboot shutdown "
 
 pub fn system(commands: Map<str, str>) -> Vec<Item> needs { Disk } {
     let omarchy = std.sys.Fs.exists("/usr/bin/omarchy") ?? false
     let out: Vec<Item> = []
-    for line in PLAIN.split("\n") {
+    for line in (if std.os.target() is .Windows { WINDOWS_ONES } else { PLAIN }).split("\n") {
         let p: Vec<str> = line.split("|")
         let run = if omarchy && OMARCHY.contains(" ${p[0]} ") { "omarchy system ${p[0]}" } else { p[3].clone() }
         let own = commands.get(p[0]) ?? ""
