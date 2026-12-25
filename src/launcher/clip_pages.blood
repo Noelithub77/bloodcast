@@ -197,6 +197,7 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
         .TrayMenu => 'y'
         .Settings => 'g'
         .Themes => 'k'
+        .Emoji => 'e'
         _ => 't'
     }
 }

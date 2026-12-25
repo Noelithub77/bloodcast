@@ -22,6 +22,7 @@ pub enum Page {
     TrayMenu
     Settings
     Themes
+    Emoji
     Form { purpose: Purpose, from: u8 }
 }
 
@@ -34,6 +35,8 @@ pub fn Launcher.show_root(mut l: Launcher) {
     l.view.confirm = .None
     l.view.menu = .None
     l.view.prefs = .None
+    l.view.grid = false
+    l.emoji = []
     l.choose_from([])
     l.search()
 }

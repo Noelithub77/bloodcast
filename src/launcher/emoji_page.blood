@@ -1,0 +1,107 @@
+/// The grid of emoji and signs.
+namespace bloodcast.launcher
+
+priv const TONES: str = "Yellow,Light,Medium Light,Medium,Medium Dark,Dark"
+
+pub fn Launcher.show_emoji(mut l: Launcher) {
+    l.enter_page(.Emoji, "", "Search emoji and symbols...")
+    l.emoji = bloodcast.emoji.all()
+    l.view.grid = true
+    let groups: Vec<str> = ["All"]
+    for e in l.emoji {
+        if groups[groups.len() - 1] != e.group { groups.push(e.group.clone()) }
+    }
+    l.choose_from(groups)
+    l.search()
+}
+
+pub fn Launcher.search_emoji(mut l: Launcher, want: str) {
+    let tone = l.settings.skin_tone
+    let only = if l.choice == 0 { "" } else { l.choices[l.choice].clone() }
+    if want.is_empty() && only.is_empty() {
+        for i in 0..l.often.len() {
+            for k in 0..l.emoji.len() {
+                if l.emoji[k].text == l.often[i] || (!l.emoji[k].toned.is_empty() && l.emoji[k].with_tone(tone) == l.often[i]) {
+                    l.found.push(k)
+                    l.view.rows.push(bloodcast.draw.Row { heading: if l.view.rows.is_empty() { "Frequently Used" } else { "" }, title: l.often[i].clone(), kind: "" })
+                }
+            }
+        }
+    }
+    let order: Vec<(u64, u64)> = []
+    for i in 0..l.emoji.len() {
+        if !only.is_empty() && l.emoji[i].group != only {
+            continue
+        }
+        // Every word has to fit somewhere; the name counts more than the other words.
+        let score = if want.is_empty() { 1u64 } else if l.emoji[i].text == want { 9000 } else {
+            let name = fit(l.emoji[i].name.lower(), want)
+            if name >= 700 { name * 4 } else if whole_words(l.emoji[i], want) { 2000 } else { 0 }
+        }
+        if score > 0 { order.push((10000 - score, i)) }
+    }
+    if !want.is_empty() { order.sort_by_key(|o| (o.0, o.1)) }
+    let last = ""
+    for (_, i) in order {
+        let group = if want.is_empty() { l.emoji[i].group.clone() } else { "Results" }
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row { heading: if group == last { "" } else { group.clone() }, title: l.emoji[i].with_tone(tone), kind: "" })
+        last = group
+    }
+}
+
+/// Whether each word typed starts one of the emoji's words.
+priv fn whole_words(e: bloodcast.emoji.Emoji, want: str) -> bool {
+    let all = " ${e.name.lower()} ${e.words}"
+    for w in want.split(" ") {
+        if !w.is_empty() && !all.contains(" $w") { return false }
+    }
+    true
+}
+
+/// Say at the bottom what the selected one is called.
+pub fn Launcher.name_emoji(mut l: Launcher) {
+    l.view.page = if l.view.selected < l.found.len() { l.emoji[l.found[l.view.selected]].name.clone() } else { "Emoji" }
+}
+
+pub fn Launcher.emoji_actions(l: Launcher) -> Vec<Action> {
+    let out: Vec<Action> = [
+        Action { id: "emoji-paste", title: if l.target.is_empty() { "Paste" } else { "Paste to ${l.target}" }, icon: "paste", keys: "↵" },
+        Action { id: "emoji-copy", title: "Copy to Clipboard", icon: "copy", keys: "Ctrl ↵" },
+        Action { id: "emoji-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: true }
+    ]
+    if !l.emoji[l.found[l.view.selected]].toned.is_empty() {
+        out.push(Action { id: "emoji-tone", title: "Change Skin Tone", icon: "smile", keys: "Ctrl T", divider: true })
+    }
+    out
+}
+
+pub fn Launcher.emoji_act(mut l: Launcher, action: str) -> Act {
+    if action.starts_with("tone:") {
+        l.settings.skin_tone = std.num.parse_u64(action[5..action.len()].clone()) ?? 0
+        let (at, scroll) = (l.view.selected, l.view.scroll)
+        l.search()
+        l.pick(at)
+        l.view.scroll = scroll
+        return .SaveSettings
+    }
+    let text = l.view.rows[l.view.selected].title.clone()
+    match action {
+        "emoji-paste" => .UseEmoji { text, paste: true }
+        "emoji-copy" => .UseEmoji { text, paste: false }
+        "emoji-name" => .Say(l.emoji[l.found[l.view.selected]].name.clone())
+        "emoji-tone" => {
+            l.actions = []
+            let e = l.emoji[l.found[l.view.selected]].clone()
+            let n: u64 = 0
+            for t in TONES.split(",") {
+                l.actions.push(Action { id: "tone:$n", title: "${e.with_tone(n)}  $t", icon: if n == l.settings.skin_tone { "check" } else { "blank" } })
+                n += 1
+            }
+            l.view.menu = .Some(bloodcast.draw.Menu { title: "Skin Tone", hint: "Search..." })
+            l.filter()
+            .Redraw
+        }
+        _ => .None
+    }
+}

@@ -60,6 +60,7 @@ priv fn commands() -> Vec<Item> {
         Item { id: "processes", title: "Processes", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:pulse", words: "kill task manager port cpu memory" },
         Item { id: "ports", title: "Open Ports", subtitle: "Developer", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plug", words: "dev server localhost listening kill port" },
         Item { id: "tray", title: "Tray Menus", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu" },
+        Item { id: "emoji", title: "Search Emoji and Symbols", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:smile", words: "smiley arrows signs picker" },
         Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },

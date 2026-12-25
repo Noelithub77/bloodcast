@@ -164,7 +164,7 @@ pub fn Icons.rest(mut i: Icons) {
 }
 
 /// Four bytes a pixel, red first.
-priv fn canvas_of(pixels: Vec<u8>, w: u64, h: u64) -> Canvas {
+pub fn canvas_of(pixels: Vec<u8>, w: u64, h: u64) -> Canvas {
     if pixels.len() != w * h * 4 {
         return Canvas {}
     }

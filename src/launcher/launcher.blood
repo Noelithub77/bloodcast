@@ -8,6 +8,10 @@ pub struct Launcher {
     priv favorites: Vec<str> = []
     priv found: Vec<u64> = []
     pub themes: Vec<bloodcast.themes.Theme> = []
+    /// Filled while their page is open.
+    pub emoji: Vec<bloodcast.emoji.Emoji> = []
+    /// Those used most, best first.
+    pub often: Vec<str> = []
     /// The theme from before one is tried out.
     priv worn: str = ""
     /// What the open Actions panel can do, and which of it fits what was typed there.
@@ -74,6 +78,7 @@ pub enum Act {
     End { program: bloodcast.sources.Program, how: End }
     /// The same for a program known by its key.
     Quit { key: str, how: End }
+    UseEmoji { text: str, paste: bool }
     /// Draw in another theme.
     Wear
     /// Open the folder with the settings.
@@ -138,6 +143,8 @@ pub fn Launcher.search(mut l: Launcher) {
         l.search_settings(want)
     } else if l.page is .Themes {
         l.search_themes(want)
+    } else if l.page is .Emoji {
+        l.search_emoji(want)
     } else if l.page.clone() is .Section(section) {
         l.search_section(section, want)
     } else if want.is_empty() {
@@ -287,6 +294,8 @@ pub fn Launcher.pick(mut l: Launcher, at: u64) {
         l.describe_clip()
     } else if l.page is .Themes {
         l.try_theme()
+    } else if l.page is .Emoji {
+        l.name_emoji()
     }
 }
 
@@ -363,6 +372,9 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
     if l.page is .Themes {
         return theme_actions()
     }
+    if l.page is .Emoji {
+        return l.emoji_actions()
+    }
     let at = l.found[l.view.selected]
     if l.page is .Programs {
         return program_actions(l.programs[at])
@@ -404,6 +416,9 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     }
     if l.page is .Themes {
         return l.theme_act(action)
+    }
+    if l.page is .Emoji {
+        return l.emoji_act(action)
     }
     if l.page is .TrayMenu {
         let .Some(a) = l.tray.clone() else { return .None }
@@ -655,6 +670,13 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
             return if held == 0 { l.enter(0) } else if ctrl { l.enter(1) } else if held == bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT { l.enter(2) } else { .None }
         }
         0xff08 if l.view.field.text.is_empty() && !(l.page is .Root) => return l.back()
+        LEFT | RIGHT if held == 0 && l.view.grid => return l.step(sym == RIGHT, 1)
+        UP | DOWN if held == 0 && l.view.grid => {
+            let to = l.view.beside(sym == DOWN)
+            if to == l.view.selected { return .None }
+            l.pick(to)
+            return .Redraw
+        }
         UP | DOWN if held == 0 => return l.step(sym == DOWN, 1)
         UP | DOWN if ctrl => return l.section(sym == DOWN)
         UP | DOWN if alt => return l.step(sym == DOWN, PAGE)

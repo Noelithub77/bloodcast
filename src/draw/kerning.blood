@@ -35,7 +35,7 @@ pub fn Font.kerning(f: Font) -> Vec<u64> {
     out
 }
 
-priv fn covered(b: Vec<u8>, at: u64, glyph: u64) -> Option<u64> {
+pub fn covered(b: Vec<u8>, at: u64, glyph: u64) -> Option<u64> {
     let ranges = u16_at(b, at) == 2
     let (low, high) = (0u64, u16_at(b, at + 2))
     while low < high {

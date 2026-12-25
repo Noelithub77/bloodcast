@@ -22,6 +22,7 @@ pub fn Launcher.enter_page(mut l: Launcher, page: Page, title: str, hint: str) {
     l.view.menu = .None
     l.view.confirm = .None
     l.view.prefs = .None
+    l.view.grid = false
     l.view.field.set("")
     l.choose_from([])
 }

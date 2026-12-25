@@ -1,0 +1,252 @@
+/// Coloured letters. On Linux the font has a small PNG for each emoji, on Windows layers of plain
+/// shapes in different colours. Only the tables that find an emoji stay in memory.
+namespace bloodcast.draw
+
+pub struct EmojiFont {
+    priv looked: bool = false
+    priv path: str = ""
+    priv cmap: Vec<u8> = []
+    priv letters: u64 = 0
+    /// Which glyphs in a row become one, such as a family from its members.
+    priv gsub: Vec<u8> = []
+    /// Where the pictures are.
+    priv places: Vec<u8> = []
+    priv pictures: u64 = 0
+    /// The whole font and its colours, for one made of layers.
+    priv shapes: Option<Font> = .None
+    priv colr: Vec<u8> = []
+    priv cpal: Vec<u8> = []
+    priv drawn: Map<u64, Canvas> = Map.new()
+    priv known: Map<str, u64> = Map.new()
+}
+
+/// Part of a file, or nothing.
+priv fn piece(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if len == 0 || len > 8_000_000 {
+        return []
+    }
+    try {
+        let file = std.sys.Fs.open(path, .Read)?
+        defer { std.sys.Fs.close(move file) ?? () }
+        let all: Vec<u8> = []
+        while all.len() < len {
+            let part = std.bytes.Bytes.new()
+            let n = std.sys.Fs.read_at(file, at + all.len(), len - all.len(), mut part)?
+            if n == 0 { break }
+            for b in (move part).into_vec() { all.push(b) }
+        }
+        all
+    } catch { _ => [] }
+}
+
+priv fn EmojiFont.look(mut e: EmojiFont, files: Vec<str>) needs { std.sys.Fs } {
+    e.looked = true
+    for path in files {
+        if !path.ends_with("ColorEmoji.ttf") && !path.ends_with("seguiemj.ttf") {
+            continue
+        }
+        let head = piece(path, 0, 4096)
+        let (cmap, cmap_len) = table(head, "cmap")
+        e.cmap = piece(path, cmap, cmap_len)
+        e.letters = letters_in(e.cmap, 0)
+        let (gsub, gsub_len) = table(head, "GSUB")
+        e.gsub = piece(path, gsub, gsub_len)
+        let (cblc, cblc_len) = table(head, "CBLC")
+        e.places = piece(path, cblc, cblc_len)
+        e.pictures = table(head, "CBDT").0
+        let (colr, colr_len) = table(head, "COLR")
+        e.colr = piece(path, colr, colr_len)
+        let (cpal, cpal_len) = table(head, "CPAL")
+        e.cpal = piece(path, cpal, cpal_len)
+        if e.letters != 0 && (!e.places.is_empty() || !e.colr.is_empty()) {
+            e.path = path.clone()
+            return
+        }
+    }
+}
+
+/// Give back what drawing took. The tables stay, they are small.
+pub fn EmojiFont.rest(mut e: EmojiFont) {
+    e.drawn = Map.new()
+    e.shapes = .None
+}
+
+/// The longest run of glyphs from `at` on that one part of the table makes into one: that one, and
+/// how many it takes.
+priv fn joins(b: Vec<u8>, sub: u64, glyphs: Vec<u64>, at: u64) -> (u64, u64) {
+    let best: (u64, u64) = (0, 0)
+    let .Some(place) = covered(b, sub + u16_at(b, sub + 2), glyphs[at]) else { return best }
+    if place >= u16_at(b, sub + 4) {
+        return best
+    }
+    let set = sub + u16_at(b, sub + 6 + place * 2)
+    for i in 0..u16_at(b, set) {
+        let one = set + u16_at(b, set + 2 + i * 2)
+        let n = u16_at(b, one + 2)
+        if n <= best.1 || at + n > glyphs.len() || n == 0 {
+            continue
+        }
+        let same = true
+        for k in 1..n { same = same && u16_at(b, one + 4 + (k - 1) * 2) == glyphs[at + k] }
+        if same { best = (u16_at(b, one), n) }
+    }
+    best
+}
+
+/// The single glyph for an emoji, or 0 when the font has none.
+pub fn EmojiFont.glyph(mut e: EmojiFont, emoji: str, files: Vec<str>) -> u64 needs { std.sys.Fs } {
+    if !e.looked { e.look(files) }
+    if e.path.is_empty() {
+        return 0
+    }
+    if (try e.known.get(emoji)).ok() is .Some(g) {
+        return g
+    }
+    let glyphs: Vec<u64> = []
+    let at: u64 = 0
+    while at < emoji.len() {
+        let letter = std.text.scalar_at(emoji, at)
+        at += std.text.decode_char(emoji, at).len
+        if letter != 0xfe0f { glyphs.push(glyph_in(e.cmap, e.letters, letter)) }
+    }
+    let list = u16_at(e.gsub, 8)
+    if glyphs.len() > 1 && list != 0 {
+        for i in 0..u16_at(e.gsub, list) {
+            let lookup = list + u16_at(e.gsub, list + 2 + i * 2)
+            for k in 0..u16_at(e.gsub, lookup + 4) {
+                let kind = u16_at(e.gsub, lookup)
+                let sub = lookup + u16_at(e.gsub, lookup + 6 + k * 2)
+                // 7 only says where the real one is.
+                if kind == 7 {
+                    kind = u16_at(e.gsub, sub + 2)
+                    sub += u32_at(e.gsub, sub + 4)
+                }
+                if kind != 4 { continue }
+                let from: u64 = 0
+                while from < glyphs.len() {
+                    let (one, n) = joins(e.gsub, sub, glyphs, from)
+                    if n > 1 {
+                        let next: Vec<u64> = []
+                        for g in 0..glyphs.len() {
+                            if g == from { next.push(one) } else if g < from || g >= from + n { next.push(glyphs[g]) }
+                        }
+                        glyphs = next
+                    }
+                    from += 1
+                }
+            }
+        }
+    }
+    let found = if glyphs.len() == 1 { glyphs[0] } else { 0 }
+    e.known.insert(emoji.clone(), found)
+    found
+}
+
+/// The file position and size of a glyph's PNG.
+priv fn png_at(b: Vec<u8>, glyph: u64) -> (u64, u64, u64) {
+    for s in 0..u32_at(b, 4) {
+        let size = 8 + s * 48
+        let list = u32_at(b, size)
+        for i in 0..u32_at(b, size + 8) {
+            let entry = list + i * 8
+            let (first, last) = (u16_at(b, entry), u16_at(b, entry + 2))
+            if glyph < first || glyph > last {
+                continue
+            }
+            let sub = list + u32_at(b, entry + 4)
+            let (kind, picture, start) = (u16_at(b, sub), u16_at(b, sub + 2), u32_at(b, sub + 4))
+            let k = glyph - first
+            let (from, to) = match kind {
+                1 => (u32_at(b, sub + 8 + k * 4), u32_at(b, sub + 12 + k * 4))
+                2 => (k * u32_at(b, sub + 8), (k + 1) * u32_at(b, sub + 8))
+                3 => (u16_at(b, sub + 8 + k * 2), u16_at(b, sub + 10 + k * 2))
+                _ => (0u64, 0u64)
+            }
+            if to > from {
+                // Measures and a length come before the picture.
+                let skip: u64 = match picture { 17 => 9, 18 => 12, _ => 4 }
+                return (start + from, to - from, skip)
+            }
+        }
+    }
+    (0, 0, 0)
+}
+
+/// An emoji `size` pixels square.
+pub fn EmojiFont.draw(mut e: EmojiFont, glyph: u64, size: u64) -> Canvas needs { std.sys.Fs } {
+    let key = (glyph << 16) | size
+    if (try e.drawn.get(key)).ok() is .Some(done) {
+        return done
+    }
+    if e.drawn.len() > 600 { e.drawn = Map.new() }
+    let c = if e.places.is_empty() { e.layers(glyph, size) } else { e.png(glyph, size) }
+    e.drawn.insert(key, c.clone())
+    c
+}
+
+priv fn EmojiFont.png(e: EmojiFont, glyph: u64, size: u64) -> Canvas needs { std.sys.Fs } {
+    let (at, len, skip) = png_at(e.places, glyph)
+    let data = piece(e.path, e.pictures + at, len)
+    if data.len() <= skip {
+        return Canvas {}
+    }
+    let png: Vec<u8> = []
+    for i in skip..data.len() { png.push(data[i]) }
+    try {
+        let whole = image.decode(png, image.Caps.default())?
+        // They are a little wider than high.
+        let high = size * whole.h.to_u64() / whole.w.to_u64()
+        let small = image.resize(whole, size.to_u32(), high.to_u32())?
+        canvas_of(small.pixels.clone(), size, high)
+    } catch { _ => Canvas {} }
+}
+
+/// One shape on another, each in a colour of the font's palette.
+priv fn EmojiFont.layers(mut e: EmojiFont, glyph: u64, size: u64) -> Canvas needs { std.sys.Fs } {
+    if e.shapes.is_none() {
+        e.shapes = Font.open(std.sys.Fs.read(e.path) ?? [], 400)
+    }
+    let .Some(font) = e.shapes else { return Canvas {} }
+    let (low, high) = (0u64, u16_at(e.colr, 2))
+    let base = u32_at(e.colr, 4)
+    let (first, count) = (0u64, 0u64)
+    while low < high {
+        let middle = (low + high) / 2
+        let g = u16_at(e.colr, base + middle * 6)
+        if glyph < g { high = middle } else if glyph > g { low = middle + 1 } else {
+            first = u16_at(e.colr, base + middle * 6 + 2)
+            count = u16_at(e.colr, base + middle * 6 + 4)
+            break
+        }
+    }
+    let c = Canvas.new(size.to_i32(), size.to_i32())
+    let wide = font.outline(glyph).advance
+    let scale = size.to_f32() / (if wide > font.units { wide } else { font.units })
+    let line = (size.to_f32() * 0.8).to_i32()
+    for i in first..first + count {
+        let layer = u32_at(e.colr, 8) + i * 4
+        let color: u32 = 0xff000000
+        let at = u16_at(e.colr, layer + 2)
+        if at != 0xffff {
+            // Blue, green, red, how solid.
+            let record = u32_at(e.cpal, 8) + (u16_at(e.cpal, 12) + at) * 4
+            color = ((u8_at(e.cpal, record + 3) << 24) | (u8_at(e.cpal, record + 2) << 16) | (u8_at(e.cpal, record + 1) << 8) | u8_at(e.cpal, record)).to_u32()
+        }
+        let s = rasterise(font.outline(u16_at(e.colr, layer)).points, scale, 0.0)
+        c.stamp(s.left, line - s.top, s.w, s.h, s.cover, color)
+    }
+    // Pictures keep their colours apart from how solid they are; drawing has mixed the two.
+    for i in 0..c.px.len() {
+        let v = c.px[i]
+        let a = v >> 24
+        if a > 0 && a < 255 {
+            c.px[i] = (a << 24) | apart(v, a, 16) | apart(v, a, 8) | apart(v, a, 0)
+        }
+    }
+    c
+}
+
+priv fn apart(v: u32, a: u32, shift: u32) -> u32 {
+    let x = ((v >> shift) & 255) * 255 / a
+    (if x > 255 { 255 } else { x }) << shift
+}

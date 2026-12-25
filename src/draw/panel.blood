@@ -13,7 +13,7 @@ pub struct Painter {
     priv paper_of: str = ""
     priv paper: Canvas = Canvas {}
     priv empty: Canvas = Canvas {}
-    priv fonts: Fonts = Fonts {}
+    pub fonts: Fonts = Fonts {}
     pub icons: Icons = Icons {}
     pub canvas: Canvas = Canvas {}
 }
@@ -187,6 +187,7 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
 pub fn Painter.rest(mut p: Painter) {
     p.canvas = Canvas {}
     p.icons.rest()
+    p.fonts.emoji.rest()
 }
 
 /// Returns where the footer's buttons ended up.
@@ -223,7 +224,7 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
             p.glyph("choose", WIDTH - 43, HEADER / 2 - 8, 16, p.look.muted)
         }
         p.rule(0, HEADER, WIDTH)
-        if v.prefs is .Some(f) { p.prefs(f, if live { v.hover } else { .Nothing }) } else { p.list(v) }
+        if v.prefs is .Some(f) { p.prefs(f, if live { v.hover } else { .Nothing }) } else if v.grid { p.tiles(v) } else { p.list(v) }
         if v.detail is .Some(d) {
             p.detail(d)
         }
@@ -236,6 +237,38 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
         p.confirm(c)
     }
     buttons
+}
+
+/// Emoji and signs. The title of a row is what is drawn.
+priv fn Painter.tiles(mut p: Painter, v: View) needs { Disk } {
+    if v.rows.is_empty() {
+        let w = p.width("No Results", 14.0, 500)
+        p.text("No Results", (WIDTH.to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, p.look.muted, 0.0)
+        return
+    }
+    p.clip(HEADER, HEIGHT - FOOTER)
+    p.canvas.top += 1
+    let all = v.tiles()
+    for i in 0..all.len() {
+        let (x, y) = (all[i].0, all[i].1 + HEADER - v.scroll)
+        if y > HEIGHT - FOOTER + SECTION {
+            break
+        }
+        if y + TILE < HEADER {
+            continue
+        }
+        p.heading(v.rows[i], y, WIDTH)
+        p.box(x, y, TILE, TILE, 8, if i == v.selected { p.look.selected } else { p.look.field })
+        if i == v.selected {
+            let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + TILE), p.at(y + TILE))
+            p.canvas.outline(x0, y0, x1, y1, 8.0 * p.scale, 2.0 * p.scale, p.look.text)
+        }
+        // Colour letters fill their square, signs are small in theirs.
+        let size: f32 = 40.0
+        let w = p.width(v.rows[i].title, size, 400)
+        p.text(v.rows[i].title, x.to_f32() + (TILE.to_f32() - w) / 2.0, y + TILE / 2, size, 400, p.look.text, 0.0)
+    }
+    p.clip(0, 0)
 }
 
 priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {

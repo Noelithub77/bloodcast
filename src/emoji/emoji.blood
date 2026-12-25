@@ -1,0 +1,34 @@
+/// Emoji and signs with their names.
+namespace bloodcast.emoji
+
+pub struct Emoji {
+    pub text: str
+    /// The same with `~` where a skin tone goes, or empty.
+    pub toned: str = ""
+    pub name: str
+    pub words: str = ""
+    pub group: str = ""
+}
+
+pub fn all() -> Vec<Emoji> {
+    let out: Vec<Emoji> = []
+    let group = ""
+    for line in DATA.split("\n") {
+        let p: Vec<str> = line.split("|")
+        if p.len() < 4 {
+            group = line[1..line.len()].clone()
+        } else {
+            out.push(Emoji { text: p[0].clone(), toned: p[1].clone(), name: p[2].clone(), words: p[3].clone(), group: group.clone() })
+        }
+    }
+    out
+}
+
+/// `tone` is 0 for yellow, 1 to 5 from light to dark.
+pub fn Emoji.with_tone(e: Emoji, tone: u64) -> str {
+    if tone == 0 || e.toned.is_empty() {
+        return e.text.clone()
+    }
+    let tones: Vec<str> = "🏻 🏼 🏽 🏾 🏿".split(" ")
+    e.toned.replace("~", tones[if tone > 5 { 4 } else { tone - 1 }])
+}

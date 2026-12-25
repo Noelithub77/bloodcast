@@ -22,6 +22,7 @@ priv struct Placed { face: u64, glyph: u64, x: f32, advance: f32 }
 
 pub struct Fonts {
     priv files: FontFiles = FontFiles {}
+    pub emoji: EmojiFont = EmojiFont {}
     priv faces: Vec<Face> = []
     /// The face for each letter the main font lacks.
     priv others: Map<u32, u64> = Map.new()
@@ -67,6 +68,45 @@ priv fn Fonts.main(mut f: Fonts, weight: i32) -> Option<u64> needs { Disk } {
     .None
 }
 
+/// Stands for the emoji font among the faces.
+priv const EMOJI: u64 = 0xffff
+
+/// How many bytes from `at` on are one emoji, or 0. "❤" alone is a sign; with a mark behind it, or
+/// from the emoji blocks, it is one.
+pub fn emoji_length(text: str, at: u64) -> u64 {
+    let first = std.text.scalar_at(text, at)
+    let end = at + std.text.decode_char(text, at).len
+    let next: u32 = if end < text.len() { std.text.scalar_at(text, end) } else { 0 }
+    let flag = first >= 0x1f1e6 && first <= 0x1f1ff
+    let key = next == 0x20e3 || (next == 0xfe0f && (first < 0x80))
+    let sure = (first >= 0x1f000 && first < 0x20000) || next == 0xfe0f || key || (first >= 0x231a && first < 0x2c00 && plain_emoji(first))
+    if !sure {
+        return 0
+    }
+    let joined = false
+    while end < text.len() {
+        let c = std.text.scalar_at(text, end)
+        let tone = c >= 0x1f3fb && c <= 0x1f3ff
+        let tag = c >= 0xe0020 && c <= 0xe007f
+        let half = flag && c >= 0x1f1e6 && c <= 0x1f1ff
+        if !(joined || c == 0xfe0f || c == 0x200d || c == 0x20e3 || tone || tag || half) {
+            break
+        }
+        if half { flag = false }
+        joined = c == 0x200d
+        end += std.text.decode_char(text, end).len
+    }
+    end - at
+}
+
+/// Older signs that come in colour by themselves.
+priv fn plain_emoji(c: u32) -> bool {
+    for (from, to) in [(0x231au32, 0x231bu32), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2614, 0x2615), (0x2648, 0x2653), (0x267f, 0x267f), (0x2693, 0x2693), (0x26a1, 0x26a1), (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce), (0x26d4, 0x26d4), (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd), (0x2705, 0x2705), (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf), (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55)] {
+        if c >= from && c <= to { return true }
+    }
+    false
+}
+
 /// The first other font that has `letter`, or `main` when none does.
 priv fn Fonts.other(mut f: Fonts, letter: u32, main: u64) -> u64 needs { Disk } {
     if (try f.others.get(letter)).ok() is .Some(known) {
@@ -107,6 +147,17 @@ priv fn Fonts.lay(mut f: Fonts, text: str, size: f32, weight: i32, x: f32, mut l
     let end = x
     let before: Option<(u64, u64)> = .None
     while at < text.len() {
+        let length = if text.byte(at) < 0x80 && at + 1 < text.len() && text.byte(at + 1) < 0x80 { 0 } else { emoji_length(text, at) }
+        if length > 0 {
+            let glyph = f.emoji.glyph(text[at..at + length].clone(), f.files.all())
+            if glyph != 0 {
+                line.push(Placed { face: EMOJI, glyph, x: end, advance: size * 1.24 })
+                end += size * 1.24
+                at += length
+                before = .None
+                continue
+            }
+        }
         let d = std.text.decode_char(text, at)
         at += d.len
         let letter: u32 = std.text.scalar_at(text, at - d.len)
@@ -145,6 +196,10 @@ pub fn Fonts.wrap(mut f: Fonts, text: str, size: f32, room: f32, most: u64) -> V
     let wide: f32 = 0.0
     while at < text.len() && lines.len() < most {
         let n = std.text.decode_char(text, at).len
+        if text.byte(at) >= 0x80 {
+            let whole = emoji_length(text, at)
+            if whole > 0 { n = whole }
+        }
         if text.byte(at) == '\n' {
             lines.push((from, at))
             from = at + 1
@@ -205,6 +260,12 @@ pub fn Fonts.draw(mut f: Fonts, mut c: Canvas, text: str, x: f32, y: f32, size: 
     for g in line {
         let at = x + g.x
         let whole = std.f32.floor(at)
+        if g.face == EMOJI {
+            let picture = f.emoji.draw(g.glyph, (size * 1.2).to_u64())
+            // Centred on the letters around it.
+            c.picture(whole.to_i32(), base - (size * 0.36).to_i32() - picture.h / 2, picture)
+            continue
+        }
         let key = f.render(g.face, g.glyph, size, ((at - whole) * 4.0).to_u64())
         if f.shapes.get_view(key) is .Some(s) {
             c.stamp(whole.to_i32() + s.left, base - s.top, s.w, s.h, s.cover, color)

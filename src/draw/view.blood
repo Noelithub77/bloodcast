@@ -41,6 +41,8 @@ pub fn Row.high(r: Row) -> i32 { if r.card.is_some() { CARD } else { ROW } }
 pub struct View {
     pub field: bloodcast.edit.Field = bloodcast.edit.Field.new()
     pub rows: Vec<Row> = []
+    /// Rows are tiles, eight beside each other.
+    pub grid: bool = false
     pub selected: u64 = 0
     /// How far the list is scrolled down.
     pub scroll: i32 = 0
@@ -110,8 +112,59 @@ priv const LIST_SPLIT: i32 = 314
 
 pub fn View.list_width(v: View) -> i32 { if v.detail.is_some() { LIST_SPLIT } else { WIDTH } }
 
+pub const TILE: i32 = 90
+priv const COLUMNS: i32 = 8
+
+/// Where each tile is in the unscrolled grid.
+pub fn View.tiles(v: View) -> Vec<(i32, i32)> {
+    let out: Vec<(i32, i32)> = []
+    let (y, column): (i32, i32) = (EDGE, 0)
+    for i in 0..v.rows.len() {
+        if !v.rows[i].heading.is_empty() {
+            if column > 0 { y += TILE + 10 }
+            column = 0
+            y += SECTION
+        } else if column == COLUMNS {
+            column = 0
+            y += TILE + 10
+        }
+        out.push((18 + column * (WIDTH - 36 - TILE) / (COLUMNS - 1), y))
+        column += 1
+    }
+    out
+}
+
+/// The tile above or below the selected one, or the selected one itself at the ends.
+pub fn View.beside(v: View, down: bool) -> u64 {
+    let at = v.tiles()
+    if v.selected >= at.len() {
+        return 0
+    }
+    let (x, y) = at[v.selected]
+    let (best, line) = (v.selected, y)
+    let n = at.len()
+    for k in 1..n {
+        let i = if down { v.selected + k } else { v.selected - k }
+        if (down && i >= n) || (!down && k > v.selected) {
+            break
+        }
+        if at[i].1 == y {
+            continue
+        }
+        if line == y { line = at[i].1 }
+        // Only the next line counts, and there the tile straight above or below, or the last one.
+        if at[i].1 != line { break }
+        if best == v.selected || (at[i].0 - x) * (at[i].0 - x) < (at[best].0 - x) * (at[best].0 - x) { best = i }
+    }
+    best
+}
+
 /// Where a row starts, counted from the top of the unscrolled list. Its heading is just above.
 pub fn View.row_top(v: View, at: u64) -> i32 {
+    if v.grid {
+        let all = v.tiles()
+        return if at < all.len() { all[at].1 } else { EDGE }
+    }
     let y = EDGE
     for i in 0..at + 1 {
         if i > 0 {
@@ -129,7 +182,7 @@ pub fn View.scroll_most(v: View) -> i32 {
     if v.rows.is_empty() {
         return 0
     }
-    let over = v.row_top(v.rows.len() - 1) + v.rows[v.rows.len() - 1].high() + EDGE - LIST_HEIGHT
+    let over = v.row_top(v.rows.len() - 1) + (if v.grid { TILE + 6 } else { v.rows[v.rows.len() - 1].high() }) + EDGE - LIST_HEIGHT
     if over > 0 { over } else { 0 }
 }
 
@@ -137,7 +190,7 @@ pub fn View.scroll_most(v: View) -> i32 {
 pub fn View.reveal(mut v: View) {
     let top = v.row_top(v.selected)
     let headed = v.selected < v.rows.len() && !v.rows[v.selected].heading.is_empty()
-    v.scroll = scrolled(v.scroll, top - (if headed { SECTION + EDGE } else { EDGE }), top + (if v.selected < v.rows.len() { v.rows[v.selected].high() } else { ROW }) + EDGE, LIST_HEIGHT)
+    v.scroll = scrolled(v.scroll, top - (if headed { SECTION + EDGE } else { EDGE }), top + (if v.grid { TILE + 6 } else if v.selected < v.rows.len() { v.rows[v.selected].high() } else { ROW }) + EDGE, LIST_HEIGHT)
 }
 
 /// The nearest scroll position to `now` that shows `from..to` in a list `high` units high.
@@ -187,6 +240,16 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
         return .Nothing
     }
     let inside = down - HEADER + v.scroll
+    if v.grid {
+        let all = v.tiles()
+        for i in 0..all.len() {
+            let (left, top) = all[i]
+            if across.to_i32() >= left && across.to_i32() < left + TILE && inside >= top && inside < top + TILE {
+                return .Row(i)
+            }
+        }
+        return .Nothing
+    }
     let top = EDGE
     for i in 0..v.rows.len() {
         if i > 0 {
