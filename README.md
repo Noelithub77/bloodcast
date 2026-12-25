@@ -32,7 +32,7 @@ Set up Bloodcast from https://github.com/Noelithub77/bloodcast and read its skil
 | Compared | **1×** | 6× | 17× | 45× |
 | Size on disk | **4.5 MB** | needs GTK and WebKit | 303 MB | 562 MB |
 | Processes | **1** | 4 | 4 | 10 |
-| Clean build on GitHub | **25 s** | nothing to build | 47 to 155 s | closed source |
+| Clean build on GitHub | **about 40 s** | nothing to build | about 4½ minutes | closed source |
 | Made with | Blood | Python, GTK | C++, Qt | WebView2, Node |
 
 It starts in 6 to 16 ms and opens in 3 to 13 ms on a Linux desktop. After a change, a new build takes about a second. The only library it loads is libc.
@@ -44,7 +44,7 @@ On one Windows laptop, Bloodcast took 34 MB of private memory and Raycast 852 MB
 
 On 25 December 2026. Bloodcast, Ulauncher 5.16.3 and Vicinae ran in the same empty Wayland session on Linux; memory is the proportional share (PSS) of all their processes. Bloodcast and Vicinae had been opened and closed once; Bloodcast was measured again on 26 December, and takes about 27 MB while open. After opening every page, with a large Omarchy menu, it hides at 14 MB. On a Mac it takes 27 to 45 MB hidden. Ulauncher was measured after starting only, on its first-run screen. Raycast 2.18 has no Linux version, so it was measured on a Windows 11 ARM laptop as private memory, which leaves shared memory out and so flatters it.
 
-Build times are from each project's own GitHub runs. Vicinae's are on a 16-core machine with a compiler cache, Bloodcast's on the standard one without. The Windows laptop is a Snapdragon X Plus, where Bloodcast ran through Windows' translation from x86-64. It opened there in 83 ms.
+Build times are from each project's own GitHub runs. Both start with nothing cached: Bloodcast's [44 seconds](https://github.com/Noelithub77/bloodcast/actions/runs/51847739396) on the standard machine, Vicinae's [276 seconds](https://github.com/vicinaehq/vicinae/actions/runs/49813904986/job/153478001745) for its 0.31.2 release on a 16-core one. With a compiler cache Vicinae takes 47 to 155. The Windows laptop is a Snapdragon X Plus, where Bloodcast ran through Windows' translation from x86-64. It opened there in 83 ms.
 
 rofi (18 MB), fuzzel (14 MB) and wofi (34 MB) are about as light. They run only while open, so they keep no clipboard history, and those numbers are taken while open.
 
