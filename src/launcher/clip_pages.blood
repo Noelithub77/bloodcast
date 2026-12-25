@@ -1,0 +1,197 @@
+/// The clipboard history: a list by day with the text or picture beside it.
+namespace bloodcast.launcher
+
+/// More rows than this nobody scrolls through; searching looks at all of them.
+priv const MOST_CLIPS: u64 = 300
+priv const KINDS: str = "All Types,Text,Image,File,Link,Color"
+
+pub fn Launcher.show_clips(mut l: Launcher) {
+    l.page = .Clips
+    l.view.page = "Clipboard History"
+    l.view.hint = "Search clipboard..."
+    l.view.form = .None
+    l.view.menu = .None
+    l.view.confirm = .None
+    l.view.field.set("")
+    l.choose_from(KINDS.split(","))
+    l.search()
+}
+
+/// Newest first, pinned ones on top.
+pub fn Launcher.search_clips(mut l: Launcher, want: str) {
+    let kind = if l.choice == 0 { "" } else { l.choices[l.choice].clone() }
+    let today = (l.now.to_i64() + l.ahead) / 86400
+    let n = l.history.list.len()
+    let last = ""
+    for group in 0..2u64 {
+        for k in 0..n {
+            let i = n - 1 - k
+            let c = l.history.list[i].clone()
+            if c.pinned != (group == 0) || l.found.len() >= MOST_CLIPS || (!kind.is_empty() && c.kind() != kind) {
+                continue
+            }
+            if !want.is_empty() && !c.text.lower().contains(want) && !c.app.lower().contains(want) && !c.title().lower().contains(want) {
+                continue
+            }
+            let days = today - (c.when.to_i64() + l.ahead) / 86400
+            let heading = if c.pinned { "Pinned" } else if days <= 0 { "Today" } else if days == 1 { "Yesterday" } else if days < 7 { "This Week" } else { "Earlier" }
+            l.found.push(i)
+            l.view.rows.push(bloodcast.draw.Row { heading: if heading == last { "" } else { heading.clone() }, icon: clip_icon(c), title: c.title(), kind: "" })
+            last = heading
+        }
+    }
+}
+
+priv fn clip_icon(c: bloodcast.clips.Clip) -> str {
+    match c.kind() {
+        "Image" => "glyph:image"
+        "File" => "glyph:file"
+        "Link" => "glyph:globe"
+        "Color" => "color:${c.text.trim()}"
+        _ => "glyph:text"
+    }
+}
+
+priv fn said_size(n: u64) -> str {
+    if n < 1000 { "$n bytes" } else if n < 1_000_000 { "${n / 1000} KB" } else { "${n / 1_000_000}.${n % 1_000_000 / 100_000} MB" }
+}
+
+/// Fill the right side for the selected clip.
+pub fn Launcher.describe_clip(mut l: Launcher) {
+    if l.view.selected >= l.found.len() {
+        l.view.detail = .Some(bloodcast.draw.Detail { text: "" })
+        return
+    }
+    let c = l.history.list[l.found[l.view.selected]].clone()
+    let facts: Vec<(str, str)> = []
+    if !c.app.is_empty() {
+        facts.push(("Application", c.app.clone()))
+    }
+    facts.push(("Content Type", c.kind()))
+    let picture = c.mime.starts_with("image/")
+    if picture && c.wide > 0 {
+        facts.push(("Dimensions", "${c.wide} × ${c.high}"))
+    }
+    facts.push(("Size", said_size(c.size)))
+    if c.times > 1 {
+        facts.push(("Times Copied", "${c.times}"))
+    }
+    facts.push(("Copied", l.said_date(c.when)))
+    let text = if c.mime == "text/uri-list" { bloodcast.sources.plain(c.text).replace("file://", "") } else { c.text }
+    l.view.detail = .Some(bloodcast.draw.Detail { text, facts, picture: if picture { l.history.path(c.id) } else { "" } })
+}
+
+pub fn Launcher.clip_act(mut l: Launcher, action: str, at: u64) -> Act {
+    if at >= l.history.list.len() {
+        return .None
+    }
+    let c = l.history.list[at].clone()
+    match action {
+        "clip-paste" => .UseClip { id: c.id, paste: true }
+        "clip-copy" => .UseClip { id: c.id, paste: false }
+        "clip-open" => .Open(c.text.trim().clone())
+        "clip-pin" => .PinClip(c.id)
+        "clip-snippet" => {
+            l.write(.None, bloodcast.snippets.Snippet { name: "", text: c.text })
+            .Redraw
+        }
+        "clip-delete" => .DeleteClip(c.id)
+        "clips-delete" => {
+            l.confirm(action, "Delete All Entries", "Everything that is not pinned is deleted and cannot be brought back.", "Delete All")
+            .Redraw
+        }
+        _ => .None
+    }
+}
+
+/// The history changed: look again, staying near the same row.
+pub fn Launcher.reclip(mut l: Launcher) {
+    if !(l.page is .Clips) {
+        return
+    }
+    let row = l.view.selected
+    l.search()
+    if !l.found.is_empty() {
+        l.pick(if row < l.found.len() { row } else { l.found.len() - 1 })
+    }
+}
+
+// ---- the filter in the header
+
+/// Offer `choices` in the header; none takes the filter away.
+pub fn Launcher.choose_from(mut l: Launcher, choices: Vec<str>) {
+    l.choices = choices.clone()
+    l.choice = 0
+    l.view.choice = if choices.is_empty() { "" } else { choices[0].clone() }
+}
+
+pub fn Launcher.open_choices(mut l: Launcher) -> Act {
+    if l.choices.is_empty() {
+        return .None
+    }
+    if l.view.menu.is_some() {
+        l.view.menu = .None
+        return .Redraw
+    }
+    l.actions = []
+    for i in 0..l.choices.len() {
+        l.actions.push(Action { id: "choice:$i", title: l.choices[i].clone(), icon: if i == l.choice { "check" } else { "blank" } })
+    }
+    l.view.menu = .Some(bloodcast.draw.Menu { title: "Show", drop: true })
+    l.filter()
+    .Redraw
+}
+
+pub fn Launcher.chosen(mut l: Launcher, action: str) -> Act {
+    for i in 0..l.choices.len() {
+        if action == "choice:$i" {
+            l.choice = i
+            l.view.choice = l.choices[i].clone()
+        }
+    }
+    l.search()
+    .Redraw
+}
+
+// ---- one section of the main search as a page of its own
+
+pub fn Launcher.show_section(mut l: Launcher, section: str, hint: str) {
+    l.page = .Section(section.clone())
+    l.view.page = section.clone()
+    l.view.hint = hint.clone()
+    l.view.form = .None
+    l.view.detail = .None
+    l.view.menu = .None
+    l.view.confirm = .None
+    l.view.field.set("")
+    l.choose_from([])
+    l.search()
+}
+
+pub fn Launcher.search_section(mut l: Launcher, section: str, want: str) {
+    let scores: Vec<(u64, u64)> = []
+    for i in 0..l.items.len() {
+        if l.items[i].section != section {
+            continue
+        }
+        let title = fit(l.items[i].title.lower(), want) * 4
+        let score = if title > 0 { title } else if l.items[i].subtitle.lower().contains(want) { 1000 } else { 0 }
+        if score > 0 {
+            scores.push((1_000_000 - score, i))
+        }
+    }
+    scores.sort_by_key(|s| (s.0, s.1))
+    for (_, i) in scores {
+        l.add(i, section)
+    }
+}
+
+/// Which page is open, by the letter that opens it.
+pub fn Launcher.letter(l: Launcher) -> u8 {
+    match l.page {
+        .Clips => 'c'
+        .Snippets => 'n'
+        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else { 'w' }
+        _ => 't'
+    }
+}

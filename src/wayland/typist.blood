@@ -3,19 +3,21 @@ namespace bloodcast.wayland
 
 priv const INSERT: u32 = 110
 priv const LEFT_KEY: u32 = 105
+priv const V_KEY: u32 = 47
 
-/// Just the two keys we press, under the numbers real keyboards use.
+/// Just the keys we press, under the numbers real keyboards use.
 priv const SMALL_KEYMAP: str = "xkb_keymap {
-xkb_keycodes \"bloodcast\" { minimum = 8; maximum = 255; <LFSH> = 50; <LEFT> = 113; <INS> = 118; };
+xkb_keycodes \"bloodcast\" { minimum = 8; maximum = 255; <LCTL> = 37; <LFSH> = 50; <V> = 55; <LEFT> = 113; <INS> = 118; };
 xkb_types \"bloodcast\" { include \"complete\" };
 xkb_compatibility \"bloodcast\" { include \"complete\" };
-xkb_symbols \"bloodcast\" { key <LFSH> { [ Shift_L ] }; key <LEFT> { [ Left ] }; key <INS> { [ Insert ] }; modifier_map Shift { <LFSH> }; };
+xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; key <LFSH> { [ Shift_L ] }; key <LEFT> { [ Left ] }; key <INS> { [ Insert ] }; modifier_map Shift { <LFSH> }; modifier_map Control { <LCTL> }; };
 };
 "
 
-/// Press Shift+Insert, which pastes in terminals and everywhere else, and then Left `back` times.
+/// Press Shift+Insert, which pastes text in terminals and everywhere else, and then Left `back`
+/// times. Pictures need Ctrl+V: terminals would paste the highlighted text instead.
 /// `false` when the compositor does not let us.
-pub fn Window.press_paste(mut w: Window, back: u64) -> bool needs { System } {
+pub fn Window.press_paste(mut w: Window, picture: bool, back: u64) -> bool needs { System } {
     if w.typists == 0 || w.seat == 0 {
         return false
     }
@@ -30,8 +32,9 @@ pub fn Window.press_paste(mut w: Window, back: u64) -> bool needs { System } {
     w.socket.request(board, 0, [.U(1), .Fd(raw), .U(size.to_u32())])
     let _ = w.socket.flush()
     bloodcast.sys.close(raw)
-    w.socket.request(board, 2, [.U(1), .U(0), .U(0), .U(0)])
-    w.tap(board, INSERT)
+    // 1 is Shift, 4 is Ctrl.
+    w.socket.request(board, 2, [.U(if picture { 4 } else { 1 }), .U(0), .U(0), .U(0)])
+    w.tap(board, if picture { V_KEY } else { INSERT })
     w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
     for _ in 0..back {
         w.tap(board, LEFT_KEY)

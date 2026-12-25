@@ -1,0 +1,34 @@
+/// Commands for the whole computer. Omarchy's own scripts are used where they are installed.
+namespace bloodcast.sources
+
+/// Id, title, icon, what runs, and the question asked first.
+priv const PLAIN: str = "lock|Lock Screen|lock|loginctl lock-session|
+suspend|Sleep|moon|systemctl suspend|
+logout|Log Out|logout|loginctl terminate-session self|Log out and close everything?
+reboot|Restart|reset|systemctl reboot|Restart the computer now?
+shutdown|Shut Down|power|systemctl poweroff|Shut the computer down now?"
+
+/// What Omarchy does better, such as closing programs first.
+priv const OMARCHY: str = " lock logout reboot shutdown "
+
+pub fn system(commands: Map<str, str>) -> Vec<Item> needs { Disk } {
+    let omarchy = std.sys.Fs.exists("/usr/bin/omarchy") ?? false
+    let out: Vec<Item> = []
+    for line in PLAIN.split("\n") {
+        let p: Vec<str> = line.split("|")
+        let run = if omarchy && OMARCHY.contains(" ${p[0]} ") { "omarchy system ${p[0]}" } else { p[3].clone() }
+        let own = commands.get(p[0]) ?? ""
+        out.push(Item {
+            id: "system:${p[0]}"
+            title: p[1].clone()
+            subtitle: "System"
+            kind: "Command"
+            section: "Commands"
+            verb: "Open Command"
+            icon: "glyph:${p[2]}"
+            run: (if own.is_empty() { run } else { own }).split(" ")
+            ask: p[4].clone()
+        })
+    }
+    out
+}

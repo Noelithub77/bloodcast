@@ -1,0 +1,65 @@
+/// Questions to Hyprland over its own socket, which takes well under a millisecond.
+namespace bloodcast.sys
+
+/// Hyprland's answer to a command such as "j/clients", or empty without Hyprland.
+pub fn hyprland(command: str) -> str needs { Sockets } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let id = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
+    if id.is_empty() {
+        return ""
+    }
+    let .Some(raw) = connect("$dir/hypr/$id/.socket.sock") else { return "" }
+    let fd = std.os.from_raw(raw)
+    let got = std.bytes.Bytes.new()
+    let _ = std.sys.Net.send(fd, std.bytes.of_str(command)) ?? ()
+    while got.len() < 1 << 22 {
+        if (std.sys.Net.recv_upto(fd, mut got, 65536) ?? 0) == 0 {
+            break
+        }
+    }
+    std.sys.Net.close(move fd) ?? ()
+    (move got).into_str_lossy()
+}
+
+@derive(std.Json)
+pub struct HyprWindow {
+    pub address: str = ""
+    pub class: str = ""
+    pub title: str = ""
+    pub mapped: bool = true
+    pub hidden: bool = false
+    /// 0 is the window in use, 1 the one before it.
+    @std.Json(rename: "focusHistoryID") pub order: i64 = 0
+}
+
+/// "com.example.Files" is "Files".
+pub fn HyprWindow.app(w: HyprWindow) -> str {
+    let parts: Vec<str> = w.class.split(".")
+    let name = parts[parts.len() - 1].clone()
+    if name.is_empty() {
+        return name
+    }
+    let first = std.text.decode_char(name, 0).len
+    "${name[0..first].clone().upper()}${name[first..name.len()]}"
+}
+
+pub fn active_window() -> Option<HyprWindow> needs { Sockets } {
+    let found = (try std.json.decode<HyprWindow>(hyprland("j/activewindow"))).ok()
+    match found {
+        .Some(w) if !w.address.is_empty() => .Some(w)
+        _ => .None
+    }
+}
+
+/// Every window, the last used first.
+pub fn windows() -> Vec<HyprWindow> needs { Sockets } {
+    let all: Vec<HyprWindow> = (try std.json.decode<Vec<HyprWindow>>(hyprland("j/clients"))).ok() ?? []
+    let out: Vec<HyprWindow> = []
+    for w in all {
+        if w.mapped && !w.hidden && !w.title.is_empty() {
+            out.push(w.clone())
+        }
+    }
+    out.sort_by_key(|w| w.order)
+    out
+}

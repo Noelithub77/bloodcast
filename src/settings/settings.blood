@@ -1,0 +1,48 @@
+/// The person's choices, in `~/.config/bloodcast/settings.json`. Everything has a default, so the
+/// file only needs what differs. It is read again every time the launcher opens.
+namespace bloodcast.settings
+
+@derive(std.Json)
+pub struct Clipboard {
+    /// Keep a history at all.
+    pub record: bool = true
+    /// 0 keeps everything.
+    pub keep_days: u64 = 30
+    /// The oldest unpinned entries go when all of them take more than this.
+    pub most_megabytes: u64 = 1000
+    pub pictures: bool = true
+    /// Leave out what a password manager marks as secret.
+    pub skip_passwords: bool = true
+    /// Nothing copied in these programs is kept. Part of a name is enough.
+    pub skip_apps: Vec<str> = ["keepassxc", "bitwarden", "1password"]
+    /// Enter pastes; otherwise it only copies.
+    pub paste: bool = true
+    pub erase_on_start: bool = false
+    /// Hold on to a copy when the program it came from closes.
+    pub keep_after_close: bool = true
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub clipboard: Clipboard = Clipboard {}
+    /// How long a search waits after closing.
+    pub search_seconds: u64 = 90
+    /// Other programs for the system commands, such as {"suspend": "my-suspend"}.
+    pub commands: Map<str, str> = Map.new()
+}
+
+pub struct Loaded { pub settings: Settings, pub broken: bool }
+
+pub fn load() -> Loaded needs { std.sys.Fs, std.sys.Env } {
+    let path = "${bloodcast.snippets.library_dir()}/settings.json"
+    let text = std.sys.Fs.read_text(path) ?? "{}"
+    let read = (try std.json.decode<Settings>(text)).ok()
+    match read {
+        .Some(s) => Loaded { settings: s, broken: false }
+        .None => Loaded { settings: Settings {}, broken: true }
+    }
+}
+
+pub fn save(s: Settings) needs { std.sys.Fs, std.sys.Env } {
+    bloodcast.launcher.replace_file(bloodcast.snippets.library_dir(), "settings.json", "${std.json.encode_pretty(s)}\n")
+}

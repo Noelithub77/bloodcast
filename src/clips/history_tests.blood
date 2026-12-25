@@ -1,0 +1,55 @@
+namespace bloodcast.clips
+
+priv fn text(t: str) -> Clip { Clip { id: "x", mime: "text/plain;charset=utf-8", size: t.len(), when: 0, text: t.clone() } }
+
+test "a clip is a link or a colour only when it is nothing else" {
+    assert text(" https://a.b/c \n").kind() == "Link"
+    assert text("see https://a.b/c").kind() == "Text"
+    assert text("https://a.b\nhttps://c.d").kind() == "Text"
+    assert text("#fa0").kind() == "Color" && text("#12345678").kind() == "Color"
+    assert text("#12345").kind() == "Text" && text("#ggg").kind() == "Text"
+}
+
+test "the title is the first line with something on it" {
+    assert text("\n   \n  let x = 1\nmore").title() == "let x = 1"
+    let files = text("file:///home/a/My%20File.txt")
+    files.mime = "text/uri-list"
+    assert files.title() == "My File.txt"
+}
+
+test "the index and its files survive a restart, with one entry for each thing copied" {
+    provide { std.sys.SystemFs } {
+        let dir = "/tmp/bloodcast-history-test"
+        std.sys.Fs.remove_tree(dir) ?? ()
+        std.sys.Fs.make_dir_all(dir) ?? ()
+        let rules = bloodcast.settings.Clipboard {}
+        let h = History { dir: dir.clone() }
+        h.add("text/plain;charset=utf-8", std.bytes.of_str("one"), "A", 100)
+        h.add("text/plain;charset=utf-8", Vec.filled(5000, 'x'), "A", 200)
+        h.add("text/plain;charset=utf-8", std.bytes.of_str("one"), "B", 86400 * 40)
+        h.add("text/plain;charset=utf-8", std.bytes.of_str("  \n"), "B", 86400 * 40)
+        assert h.list.len() == 2 && h.list[1].text == "one" && h.list[1].times == 2
+        assert h.body(h.list[0]).len() == 5000
+        // The long text is too old by now, and its file goes with it.
+        let old = h.path(h.list[0].id)
+        let again = History.read(dir, rules, 86400 * 41)
+        assert again.list.len() == 1 && again.list[0].text == "one"
+        assert !(std.sys.Fs.exists(old) ?? true)
+        std.sys.Fs.remove_tree(dir) ?? ()
+    }
+}
+
+test "making room drops the oldest first but never a pinned one or the newest" {
+    provide { std.sys.SystemFs } {
+        let rules = bloodcast.settings.Clipboard {}
+        rules.most_megabytes = 1
+        let h = History { dir: "/tmp/bloodcast-room-test" }
+        std.sys.Fs.make_dir_all(h.dir) ?? ()
+        for i in 0..4u64 {
+            h.list.push(Clip { id: "$i", mime: "image/png", size: 600_000, when: i, pinned: i == 0 })
+        }
+        h.make_room(rules)
+        assert h.list.len() == 2 && h.list[0].id == "0" && h.list[1].id == "3"
+        std.sys.Fs.remove_tree(h.dir) ?? ()
+    }
+}

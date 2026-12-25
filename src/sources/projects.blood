@@ -8,6 +8,7 @@ VSCodium:codium:VSCodium
 Cursor:cursor:Cursor
 Windsurf:windsurf:Windsurf"
 
+pub const PROJECTS: str = "Recent Projects"
 priv const MOST: u64 = 40
 
 /// Undo the `%20` way of writing a path in a link.
@@ -98,7 +99,7 @@ priv fn project(f: Found, command: str, editor: str, home: str) -> Item {
         title: if title.is_empty() { shown.clone() } else { title }
         subtitle: if local { shown } else { path.replace("vscode-remote://", "") }
         kind: "$editor Project"
-        section: "Recent Projects"
+        section: PROJECTS
         verb: "Open in $editor"
         icon: if command == "code" { "visual-studio-code" } else { command.clone() }
         path: if local { path.clone() } else { "" }

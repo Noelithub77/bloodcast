@@ -1,0 +1,23 @@
+/// Open windows, the last used first and the one in use at the end.
+namespace bloodcast.sources
+
+pub const WINDOWS: str = "Open Windows"
+
+pub fn windows() -> Vec<Item> needs { bloodcast.sys.Sockets } {
+    let all = bloodcast.sys.windows()
+    let out: Vec<Item> = []
+    for k in 0..all.len() {
+        let w = all[(k + 1) % all.len()].clone()
+        out.push(Item {
+            id: "window:${w.address}"
+            title: w.title
+            subtitle: w.app()
+            kind: "Window"
+            section: WINDOWS
+            verb: "Switch to Window"
+            icon: w.class
+            page_only: true
+        })
+    }
+    out
+}

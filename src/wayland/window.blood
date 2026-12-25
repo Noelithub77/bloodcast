@@ -14,6 +14,10 @@ pub enum Event {
     Redraw
     /// The time set with `Window.wake_in` is over.
     Alarm
+    /// Somebody copied something. An empty form says it is nothing we may or can keep.
+    Copied { form: str, data: Vec<u8> }
+    /// The clipboard is empty, often because the program that filled it closed.
+    Emptied
     /// The first letter of `toggle`, `show`, `hide` or `quit`.
     Command(u8)
 }
@@ -93,6 +97,7 @@ priv const REGISTRY: u32 = 2
 priv const COMPOSITOR: std.sys.Token = std.sys.Token { raw: 1 }
 priv const CONTROL: std.sys.Token = std.sys.Token { raw: 2 }
 priv const CALLER: std.sys.Token = std.sys.Token { raw: 3 }
+priv const INCOMING: std.sys.Token = std.sys.Token { raw: 4 }
 
 pub fn Window.id(mut w: Window) -> u32 {
     if w.free_ids.is_empty() {
@@ -562,6 +567,8 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
                 w.answer()
             } else if e.token == CALLER {
                 w.hear_caller()
+            } else if e.token == INCOMING {
+                w.keep_on()
             }
         }
         if w.alarm != 0 && std.sys.Clock.now() >= w.alarm {

@@ -2,23 +2,45 @@
 /// because it uses the protocol made for clipboard programs.
 namespace bloodcast.wayland
 
-/// Something another program offers to hand over.
-@derive(Copy)
-priv struct Offer { id: u32, text: bool = false }
+/// Something another program offers to hand over, and the forms it can take.
+priv struct Offer { id: u32, forms: Vec<str> = [] }
 
-/// Text we hand over, for as long as nobody else copies something.
-priv struct Held { source: u32 = 0, text: str = "" }
+/// What we hand over, for as long as nobody else copies something.
+priv struct Held { source: u32 = 0, text: str = "", data: Vec<u8> = [] }
+
+/// A copy that is still coming in.
+priv struct Incoming { fd: i32, form: str, got: std.bytes.Bytes }
 
 pub struct Clipboard {
     /// The manager and our seat's device; 0 while missing.
     pub manager: u32 = 0
     pub device: u32 = 0
+    /// Also hand over what a password manager marks as secret.
+    pub secrets: bool = false
     priv offers: Vec<Offer> = []
     /// The offers on the clipboard and for the highlighted text; 0 for none.
     priv copied: u32 = 0
     priv marked: u32 = 0
     priv ours: Held = Held {}
     priv ours_marked: Held = Held {}
+    priv incoming: Vec<Incoming> = []
+}
+
+/// Marks what we put there ourselves.
+priv const OURS: str = "application/x-bloodcast"
+/// Password managers add this to what nobody should keep.
+priv const SECRET: str = "x-kde-passwordManagerHint"
+/// The forms worth keeping, best first.
+priv const WANTED: str = "text/uri-list text/plain;charset=utf-8 image/png image/jpeg image/webp"
+priv const BIGGEST: u64 = 1 << 26
+
+priv fn Offer.has(o: Offer, form: str) -> bool {
+    for f in o.forms {
+        if f == form {
+            return true
+        }
+    }
+    false
 }
 
 priv const PLAIN: str = "text/plain;charset=utf-8"
@@ -30,25 +52,44 @@ pub fn Window.clipboard_ready(mut w: Window) {
     }
 }
 
-/// A source for `text`, set on the clipboard (0) or as the highlighted text (2).
-priv fn Window.hold_out(mut w: Window, text: str, where: u32, old: u32) -> Held {
+/// A source, set on the clipboard (0) or as the highlighted text (2).
+priv fn Window.hold_out(mut w: Window, forms: Vec<str>, where: u32, old: u32) -> u32 {
     if old != 0 {
         w.socket.request(old, 1, [])
     }
     let source = w.id()
     w.socket.request(w.clipboard.manager, 0, [.U(source)])
-    for kind in [PLAIN, "text/plain", "UTF8_STRING", "STRING", "TEXT"] {
-        w.socket.request(source, 0, [.S(kind.clone())])
+    for form in forms {
+        w.socket.request(source, 0, [.S(form.clone())])
     }
+    w.socket.request(source, 0, [.S(OURS)])
     w.socket.request(w.clipboard.device, where, [.U(source)])
-    Held { source, text: text.clone() }
+    source
 }
+
+/// Files can be pasted as text too.
+priv fn with_text(form: str) -> Vec<str> {
+    let all = text_forms()
+    all.push(form.clone())
+    all
+}
+
+priv fn text_forms() -> Vec<str> { [PLAIN, "text/plain", "UTF8_STRING", "STRING", "TEXT"] }
 
 /// Make `text` what the next paste anywhere gives. It lasts until something else is copied or we quit.
 pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
     if w.clipboard.device != 0 {
         let old = w.clipboard.ours.source
-        w.clipboard.ours = w.hold_out(text, 0, old)
+        w.clipboard.ours = Held { source: w.hold_out(text_forms(), 0, old), text: text.clone() }
+        let _ = w.socket.flush()
+    }
+}
+
+/// The same for a picture or a list of files.
+pub fn Window.set_clipboard_data(mut w: Window, form: str, data: Vec<u8>) needs { System } {
+    if w.clipboard.device != 0 {
+        let old = w.clipboard.ours.source
+        w.clipboard.ours = Held { source: w.hold_out(if form == "text/uri-list" { with_text(form) } else { [form.clone()] }, 0, old), data: data.clone() }
         let _ = w.socket.flush()
     }
 }
@@ -57,7 +98,7 @@ pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
 pub fn Window.set_marked(mut w: Window, text: str) needs { System } {
     if w.clipboard.device != 0 {
         let old = w.clipboard.ours_marked.source
-        w.clipboard.ours_marked = w.hold_out(text, 2, old)
+        w.clipboard.ours_marked = Held { source: w.hold_out(text_forms(), 2, old), text: text.clone() }
         let _ = w.socket.flush()
     }
 }
@@ -80,17 +121,13 @@ pub fn Window.marked_text(mut w: Window) -> str needs { System } {
 priv fn Window.fetch(mut w: Window, offer: u32) -> str needs { System } {
     let readable = false
     for o in w.clipboard.offers {
-        readable = readable || (o.id == offer && o.text)
+        readable = readable || (o.id == offer && o.has(PLAIN))
     }
     if offer == 0 || !readable {
         return ""
     }
-    let ends = (try std.sys.Unix.pair_nonblocking()).ok()
-    let .Some((ours, theirs)) = move ends else { return "" }
-    let give = std.os.into_raw(move theirs)
-    w.socket.request(offer, 0, [.S(PLAIN), .Fd(give)])
-    let _ = w.socket.flush()
-    bloodcast.sys.close(give)
+    let .Some(raw) = w.request_offer(offer, PLAIN) else { return "" }
+    let ours = std.os.from_raw(raw)
     let got = std.bytes.Bytes.new()
     let until = std.sys.Clock.now() + 300_000_000
     while std.sys.Clock.now() < until && got.len() < 1 << 20 {
@@ -110,12 +147,100 @@ priv fn Window.fetch(mut w: Window, offer: u32) -> str needs { System } {
     (move got).into_str_lossy()
 }
 
+/// Ask for an offer in one form. It can be read from the descriptor this returns.
+priv fn Window.request_offer(mut w: Window, offer: u32, form: str) -> Option<i32> needs { System } {
+    let ends = (try std.sys.Unix.pair_nonblocking()).ok()
+    let .Some((ours, theirs)) = move ends else { return .None }
+    let give = std.os.into_raw(move theirs)
+    w.socket.request(offer, 0, [.S(form.clone()), .Fd(give)])
+    let _ = w.socket.flush()
+    bloodcast.sys.close(give)
+    .Some(std.os.into_raw(move ours))
+}
+
+/// Something new is on the clipboard: start fetching it without waiting.
+priv fn Window.begin_keeping(mut w: Window) needs { System } {
+    w.stop_keeping()
+    if w.clipboard.copied == 0 {
+        w.events.push(.Emptied)
+        return
+    }
+    for o in w.clipboard.offers.clone() {
+        if o.id != w.clipboard.copied || o.has(OURS) {
+            continue
+        }
+        for form in WANTED.split(" ") {
+            if (w.clipboard.secrets || !o.has(SECRET)) && o.has(form) {
+                if w.request_offer(o.id, form) is .Some(fd) {
+                    std.sys.Poll.register(mut w.poller, fd, INCOMING, std.sys.Interest.of(.Readable)) ?? ()
+                    w.clipboard.incoming.push(Incoming { fd, form: form.clone(), got: std.bytes.Bytes.new() })
+                }
+                return
+            }
+        }
+        w.events.push(.Copied { form: "", data: [] })
+    }
+}
+
+priv fn Window.stop_keeping(mut w: Window) needs { System } {
+    while !w.clipboard.incoming.is_empty() {
+        let i = (try w.clipboard.incoming.pop()).ok()
+        if move i is .Some(i) {
+            std.sys.Poll.deregister(mut w.poller, i.fd) ?? ()
+            bloodcast.sys.close(i.fd)
+        }
+    }
+}
+
+/// More of a copy came in.
+pub fn Window.keep_on(mut w: Window) needs { System } {
+    if w.clipboard.incoming.is_empty() {
+        return
+    }
+    let fd = std.os.from_raw(w.clipboard.incoming[0].fd)
+    let over = false
+    let good = true
+    while true {
+        let n: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut w.clipboard.incoming[0].got, 1 << 18)
+        match n {
+            .Ok(0) => {
+                over = true
+                break
+            }
+            .Ok(_) => {
+                if w.clipboard.incoming[0].got.len() > BIGGEST {
+                    over = true
+                    good = false
+                    break
+                }
+            }
+            .Err(e) => {
+                if e.kind != .WouldBlock {
+                    over = true
+                    good = false
+                }
+                break
+            }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if over {
+        if good && w.clipboard.incoming[0].got.len() > 0 {
+            let data = w.clipboard.incoming[0].got.clone().into_vec()
+            w.events.push(.Copied { form: w.clipboard.incoming[0].form.clone(), data })
+        } else {
+            w.events.push(.Copied { form: "", data: [] })
+        }
+        w.stop_keeping()
+    }
+}
+
 /// Tell the compositor which offers are over.
 priv fn Window.drop_offers(mut w: Window) {
     let keep: Vec<Offer> = []
     for o in w.clipboard.offers.clone() {
         if o.id == w.clipboard.copied || o.id == w.clipboard.marked {
-            keep.push(o)
+            keep.push(o.clone())
         } else {
             w.socket.request(o.id, 1, [])
         }
@@ -135,6 +260,7 @@ pub fn Window.hear_clipboard(mut w: Window, mut m: Message) -> bool needs { Syst
             1 => {
                 w.clipboard.copied = m.u()
                 w.drop_offers()
+                w.begin_keeping()
             }
             3 => {
                 w.clipboard.marked = m.u()
@@ -146,8 +272,8 @@ pub fn Window.hear_clipboard(mut w: Window, mut m: Message) -> bool needs { Syst
     }
     for i in 0..w.clipboard.offers.len() {
         if w.clipboard.offers[i].id == from {
-            if m.code == 0 && m.s() == PLAIN {
-                w.clipboard.offers[i].text = true
+            if m.code == 0 {
+                w.clipboard.offers[i].forms.push(m.s())
             }
             return true
         }
@@ -160,7 +286,8 @@ pub fn Window.hear_clipboard(mut w: Window, mut m: Message) -> bool needs { Syst
         let _ = m.s()
         if !w.socket.got_files.is_empty() {
             let file = w.socket.got_files.remove(0) ?? -1
-            give(file, if copied { w.clipboard.ours.text } else { w.clipboard.ours_marked.text })
+            let held = if copied { w.clipboard.ours.clone() } else { w.clipboard.ours_marked.clone() }
+            give(file, if held.data.is_empty() { std.bytes.of_str(held.text) } else { held.data })
         }
     } else {
         w.socket.request(from, 1, [])
@@ -170,11 +297,11 @@ pub fn Window.hear_clipboard(mut w: Window, mut m: Message) -> bool needs { Syst
 }
 
 /// Somebody pastes what we hold out. They may close early, which must not end us.
-priv fn give(file: i32, text: str) needs { System } {
+priv fn give(file: i32, data: Vec<u8>) needs { System } {
     let out = std.os.from_raw(file)
     let guard = (try std.sys.ignore_sigpipe_scoped()).ok()
     if move guard is .Some(g) {
-        std.sys.Fs.write_all(out, std.bytes.of_str(text)) ?? ()
+        std.sys.Fs.write_all(out, data) ?? ()
         std.sys.SigpipeGuard.restore(move g)
     }
     std.sys.Fs.close(move out) ?? ()

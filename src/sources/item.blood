@@ -21,15 +21,21 @@ pub struct Item {
     pub words: str = ""
     /// The program and its arguments, or empty for something Bloodcast does itself.
     pub run: Vec<str> = []
+    /// Asked before it runs, or empty.
+    pub ask: str = ""
+    /// Only on the page for its section, not in the main search.
+    pub page_only: bool = false
 }
 
 pub bundle Disk = { std.sys.Fs, std.sys.Env }
 
-pub fn all() -> Vec<Item> needs { Disk } {
+/// `programs` replaces those of the system commands.
+pub fn all(programs: Map<str, str>) -> Vec<Item> needs { Disk } {
     let items: Vec<Item> = []
     for i in apps() { items.push(i.clone()) }
     for i in projects() { items.push(i.clone()) }
     for i in commands() { items.push(i.clone()) }
+    for i in system(programs) { items.push(i.clone()) }
     for i in fallbacks() { items.push(i.clone()) }
     items
 }
@@ -37,10 +43,14 @@ pub fn all() -> Vec<Item> needs { Disk } {
 /// What Bloodcast itself can do.
 priv fn commands() -> Vec<Item> {
     [
+        Item { id: "clipboard", title: "Clipboard History", subtitle: "Clipboard", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:paste" },
+        Item { id: "projects", title: "Search Recent Projects", subtitle: "VS Code", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:folder" },
+        Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
         Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
+        Item { id: "settings", title: "Settings", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:gear" },
         Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "glyph:power" }
     ]
 }

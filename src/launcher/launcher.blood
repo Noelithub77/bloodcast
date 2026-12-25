@@ -12,6 +12,13 @@ pub struct Launcher {
     priv offered: Vec<u64> = []
     priv page: Page = .Root
     pub library: bloodcast.snippets.Library = bloodcast.snippets.Library {}
+    pub settings: bloodcast.settings.Settings = bloodcast.settings.Settings {}
+    pub history: bloodcast.clips.History = bloodcast.clips.History {}
+    /// The program a paste would go to.
+    pub target: str = ""
+    /// What the filter in the header offers, and which of it is on.
+    priv choices: Vec<str> = []
+    priv choice: u64 = 0
     /// The action a yes to the open question stands for.
     priv asked: str = ""
     /// Seconds since 1970, and how many seconds local time is ahead of UTC.
@@ -44,6 +51,14 @@ pub enum Act {
     /// Read snippets from a file.
     Import(str)
     Export(Vec<bloodcast.snippets.Snippet>)
+    UseClip { id: str, paste: bool }
+    PinClip(str)
+    DeleteClip(str)
+    DeleteClips
+    /// `settings` changed: write them down and follow them.
+    SaveSettings
+    /// Open a link.
+    Open(str)
 }
 
 pub fn Launcher.new() -> Launcher {
@@ -93,12 +108,16 @@ pub fn Launcher.search(mut l: Launcher) {
     l.view.rows = []
     if l.page is .Snippets {
         l.search_snippets(want)
+    } else if l.page is .Clips {
+        l.search_clips(want)
+    } else if l.page.clone() is .Section(section) {
+        l.search_section(section, want)
     } else if want.is_empty() {
         l.overview()
     } else {
         let scores: Vec<(u64, u64)> = []
         for i in 0..l.items.len() {
-            if l.items[i].id.starts_with(FALLBACK) {
+            if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only {
                 continue
             }
             let score = fit(l.items[i].title.lower(), want) * 4
@@ -149,7 +168,7 @@ priv fn Launcher.overview(mut l: Launcher) {
     }
     let used: Vec<(u64, u64)> = []
     for i in 0..l.items.len() {
-        if l.weights[i] > 0 && !l.items[i].id.starts_with(FALLBACK) && !l.is_favorite(l.items[i].id) {
+        if l.weights[i] > 0 && !l.items[i].page_only && !l.items[i].id.starts_with(FALLBACK) && !l.is_favorite(l.items[i].id) {
             used.push((l.weights[i], i))
         }
     }
@@ -160,7 +179,7 @@ priv fn Launcher.overview(mut l: Launcher) {
         }
     }
     for i in 0..l.items.len() {
-        if !l.items[i].id.starts_with(FALLBACK) && !shown(l.found, i) {
+        if !l.items[i].page_only && !l.items[i].id.starts_with(FALLBACK) && !shown(l.found, i) {
             let section = l.items[i].section.clone()
             l.add(i, section)
         }
@@ -177,7 +196,7 @@ priv fn shown(rows: Vec<u64>, at: u64) -> bool {
 }
 
 /// Show an item as the next row, starting `section` unless the last row was in it.
-priv fn Launcher.add(mut l: Launcher, at: u64, section: str) {
+pub fn Launcher.add(mut l: Launcher, at: u64, section: str) {
     let i = l.items[at].clone()
     let last = l.last_heading()
     l.found.push(at)
@@ -208,6 +227,8 @@ pub fn Launcher.pick(mut l: Launcher, at: u64) {
     l.view.primary = if first.is_empty() { "" } else { first[0].title.clone() }
     if l.page is .Snippets {
         l.describe()
+    } else if l.page is .Clips {
+        l.describe_clip()
     }
 }
 
@@ -275,6 +296,9 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
     if l.view.selected >= l.found.len() {
         return []
     }
+    if l.page is .Clips {
+        return clip_actions(l.history.list[l.found[l.view.selected]], l.target, l.settings.clipboard.paste)
+    }
     let at = l.found[l.view.selected]
     actions_for(l.items[at], l.is_favorite(l.items[at].id), l.weights[at] > 0)
 }
@@ -287,10 +311,21 @@ pub fn Launcher.enter(mut l: Launcher, nth: u64) -> Act {
 
 priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     l.view.menu = .None
+    if action.starts_with("choice:") {
+        return l.chosen(action)
+    }
+    if l.page is .Clips {
+        return l.clip_act(action, l.found[l.view.selected])
+    }
     if l.page is .Snippets {
         return l.snippet_act(action, if l.view.selected < l.found.len() { l.found[l.view.selected] } else { u64.MAX })
     }
-    .Do { action: action.clone(), id: l.items[l.found[l.view.selected]].id.clone() }
+    let i = l.items[l.found[l.view.selected]].clone()
+    if action == "run" && !i.ask.is_empty() {
+        l.confirm("run:${i.id}", i.title, i.ask, i.title)
+        return .Redraw
+    }
+    .Do { action: action.clone(), id: i.id }
 }
 
 priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
@@ -308,7 +343,7 @@ priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
 }
 
 /// Show the actions that fit what is typed in the panel.
-priv fn Launcher.filter(mut l: Launcher) {
+pub fn Launcher.filter(mut l: Launcher) {
     let .Some(m) = l.view.menu.clone() else { return }
     let want = m.field.text.trim().lower()
     l.offered = []
@@ -470,6 +505,13 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     if l.view.form.is_some() {
         return l.form_key(sym, mods, typed)
     }
+    if ctrl && sym == ',' {
+        l.show_settings()
+        return .Redraw
+    }
+    if ctrl && sym == 'p' && !l.choices.is_empty() {
+        return l.open_choices()
+    }
     if ctrl && sym == 'k' {
         return l.toggle_menu()
     }
@@ -561,7 +603,12 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
             if l.view.form.clone() is .Some(f) {
                 let form = f
                 form.focus = at
+                let choice = !form.fields[at].options.is_empty()
                 l.view.form = .Some(form)
+                // A click on a choice goes to the next one.
+                if choice {
+                    return l.form_key(DOWN, 0, "")
+                }
             }
             .Redraw
         }
@@ -573,6 +620,7 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
             .Redraw
         }
         .Actions => l.toggle_menu()
+        .Choice => l.open_choices()
         .MenuRow(at) => {
             let _ = l.menu_pick(at, false)
             l.menu_enter()

@@ -35,6 +35,28 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
     out
 }
 
+/// `app` is where a paste would go.
+pub fn clip_actions(c: bloodcast.clips.Clip, app: str, paste_first: bool) -> Vec<Action> {
+    let kind = c.kind()
+    let out: Vec<Action> = [
+        Action { id: "clip-paste", title: if app.is_empty() { "Paste" } else { "Paste to $app" }, icon: "paste", keys: if paste_first { "↵" } else { "Ctrl ↵" } },
+        Action { id: "clip-copy", title: "Copy to Clipboard", icon: "copy", keys: if paste_first { "Ctrl ↵" } else { "↵" } }
+    ]
+    if !paste_first {
+        out.swap(0, 1)
+    }
+    if kind == "Link" {
+        out.push(Action { id: "clip-open", title: "Open in Browser", icon: "globe", keys: "Ctrl O" })
+    }
+    out.push(Action { id: "clip-pin", title: if c.pinned { "Unpin Entry" } else { "Pin Entry" }, icon: "pin", keys: "Ctrl .", divider: true })
+    if kind != "Image" && kind != "File" && c.size <= c.text.len() {
+        out.push(Action { id: "clip-snippet", title: "Save as Snippet", icon: "snippet", keys: "Ctrl S" })
+    }
+    out.push(Action { id: "clip-delete", title: "Delete Entry", icon: "trash", keys: "Ctrl D", divider: true, danger: true })
+    out.push(Action { id: "clips-delete", title: "Delete All Entries", icon: "trash", keys: "Ctrl Alt D", danger: true })
+    out
+}
+
 pub fn snippet_actions(some: bool, pinned: bool) -> Vec<Action> {
     let make = Action { id: "snippet-new", title: "Create Snippet", icon: "plus", keys: "Ctrl N" }
     let bring = Action { id: "snippets-import", title: "Import Snippets", icon: "import", keys: "Ctrl Shift I" }

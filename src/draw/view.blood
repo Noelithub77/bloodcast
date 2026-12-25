@@ -43,6 +43,8 @@ pub struct View {
     pub hint: str = ""
     /// A screen inside the launcher, named at the bottom left; empty for the main one.
     pub page: str = ""
+    /// The filter in the header, by what it shows now; empty for none.
+    pub choice: str = ""
     /// Shown beside the list, which gets narrow.
     pub detail: Option<Detail> = .None
     /// Shown instead of the search and the list.
@@ -65,6 +67,8 @@ pub enum Spot {
     Row(u64)
     Primary
     Actions
+    /// The filter in the header.
+    Choice
     MenuRow(u64)
     /// Elsewhere on the Actions panel.
     Menu
@@ -73,6 +77,9 @@ pub enum Spot {
     /// The two buttons of a question: go ahead, or cancel.
     Answer(bool)
 }
+
+/// How wide the filter in the header is.
+priv const CHOICE: i32 = 150
 
 /// How wide the list is when something is shown beside it.
 priv const LIST_SPLIT: i32 = 314
@@ -136,6 +143,9 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     if v.menu.is_none() && !v.page.is_empty() && down < HEADER && across > 0.0 && across < 50.0 {
         return .Back
     }
+    if v.menu.is_none() && !v.choice.is_empty() && down >= 18 && down < HEADER - 18 && across >= (WIDTH - 18 - CHOICE).to_f32() && across < (WIDTH - 18).to_f32() {
+        return .Choice
+    }
     if v.form is .Some(f) {
         return match f.at(across.to_i32(), down) {
             .Some(i) => .Field(i)
@@ -146,8 +156,14 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
         return .Nothing
     }
     let inside = down - HEADER + v.scroll
+    let top = EDGE
     for i in 0..v.rows.len() {
-        let top = v.row_top(i)
+        if i > 0 {
+            top += ROW
+        }
+        if !v.rows[i].heading.is_empty() {
+            top += SECTION + (if i > 0 { EDGE } else { 0 })
+        }
         if inside >= top && inside < top + ROW {
             return .Row(i)
         }

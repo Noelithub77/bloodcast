@@ -105,6 +105,8 @@ priv fn Painter.area(mut p: Painter, b: FormField, on: bool) needs { Disk } {
 pub struct Detail {
     pub text: str
     pub facts: Vec<(str, str)> = []
+    /// A picture file to show in place of the text.
+    pub picture: str = ""
 }
 
 priv const FACT: i32 = 34
@@ -114,8 +116,11 @@ pub fn Painter.detail(mut p: Painter, d: Detail) needs { Disk } {
     let (left, wide) = (LIST_SPLIT + 18, WIDTH - LIST_SPLIT - 36)
     p.box(LIST_SPLIT, HEADER, 1, bottom - HEADER, 0, LINE)
     let info = bottom - 38 - FACT * d.facts.len().to_i32()
-    let lines = p.wrap(d.text, 14.0, wide.to_f32(), 24)
     p.clip(HEADER + 1, info)
+    let lines = if d.picture.is_empty() { p.wrap(d.text, 14.0, wide.to_f32(), 24) } else { [] }
+    if !d.picture.is_empty() {
+        p.photo(d.picture, left, HEADER + 16, wide, info - HEADER - 32)
+    }
     for i in 0..lines.len() {
         let (from, to) = lines[i]
         p.text(d.text[from..to].clone(), left.to_f32(), HEADER + 26 + i.to_i32() * AREA_LINE, 14.0, 400, 0xffd8d8dc, 0.0)

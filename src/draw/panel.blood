@@ -150,6 +150,7 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
 /// Give back what is only needed while the panel is open.
 pub fn Painter.rest(mut p: Painter) {
     p.canvas = Canvas {}
+    p.icons.rest()
 }
 
 /// Returns where the footer's buttons ended up.
@@ -165,7 +166,15 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
     if v.form is .Some(f) {
         p.form(f, live)
     } else {
-        p.input(v.field, v.hint, 55.0, HEADER / 2, (WIDTH - 75).to_f32(), 20.0, live)
+        let room = if v.choice.is_empty() { WIDTH - 75 } else { WIDTH - 90 - CHOICE }
+        p.input(v.field, v.hint, 55.0, HEADER / 2, room.to_f32(), 20.0, live)
+        if !v.choice.is_empty() {
+            let x = WIDTH - 18 - CHOICE
+            p.box(x, HEADER / 2 - 17, CHOICE, 34, 7, 0xff484848)
+            p.box(x + 1, HEADER / 2 - 16, CHOICE - 2, 32, 6, if v.hover == .Choice { SELECTED } else { 0xff262626 })
+            p.text(v.choice, (x + 12).to_f32(), HEADER / 2, 13.5, 500, TEXT, (CHOICE - 44).to_f32())
+            p.glyph("choose", WIDTH - 43, HEADER / 2 - 8, 16, MUTED)
+        }
         p.rule(0, HEADER, WIDTH)
         p.list(v)
         if v.detail is .Some(d) {
@@ -227,10 +236,39 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32)
     p.text(r.kind, right, cy, 14.0, 400, MUTED, 0.0)
 }
 
+/// "fa0" and "ffaa00" alike; see-through digits are ignored.
+priv fn hex_color(digits: str) -> u32 {
+    let v: u32 = 0
+    let short = digits.len() < 6
+    for i in 0..(if short { 3u64 } else { 6 }) {
+        let d = (if i < digits.len() { std.enc.hex_nibble(digits.byte(i)) ?? 0 } else { 0 }).to_u32()
+        v = if short { (v << 8) | (d * 17) } else { (v << 4) | d }
+    }
+    0xff000000 | v
+}
+
+/// A picture file, as large as fits and never enlarged.
+pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high: i32) needs { Disk } {
+    let (w, h) = ((wide.to_f32() * p.scale).to_u32(), (high.to_f32() * p.scale).to_u32())
+    let picture = p.icons.photo(path, w, h)
+    if picture.w == 0 {
+        p.text("This picture cannot be shown", x.to_f32(), y + 10, 14.0, 400, MUTED, 0.0)
+        return
+    }
+    let (x0, y0) = (p.at(x) + (w.to_i32() - picture.w) / 2, p.at(y) + (h.to_i32() - picture.h) / 2)
+    p.canvas.picture(x0, y0, picture)
+}
+
 /// 24 units square. Without a usable icon, the first letter on a tile stands in.
 priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     let (x0, y0) = (p.at(x), p.at(y))
     let size = (24.0 * p.scale + 0.5).to_i32()
+    if r.icon.starts_with("color:") {
+        let c = hex_color(r.icon[7..r.icon.len()].clone())
+        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, c)
+        p.canvas.outline(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 1.0, 0x40ffffff)
+        return
+    }
     if r.icon.starts_with("glyph:") {
         p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 0xffb3202f)
         p.glyph(r.icon[6..r.icon.len()].clone(), x + 4, y + 4, 16, 0xffffffff)

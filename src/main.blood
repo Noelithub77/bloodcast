@@ -5,6 +5,8 @@ priv const HELP: str = "bloodcast: a launcher for Hyprland
 
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
+  bloodcast toggle clipboard|projects|snippets|windows
+                     the same for one of its pages
   bloodcast show     open it, starting it if needed
   bloodcast hide     close it
   bloodcast quit     stop it
@@ -14,8 +16,26 @@ pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, 
     provide { bloodcast.sys.Descriptors } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
-            "start" => serve(false)
-            "toggle" | "show" => if bloodcast.sys.control_send(word.byte(0)) { 0 } else { serve(true) }
+            "start" => serve(0)
+            "toggle" | "show" => {
+                let page = std.sys.Env.arg(1) ?? ""
+                let letter: u8 = match page {
+                    "" => word.byte(0)
+                    "clipboard" => 'c'
+                    "projects" => 'r'
+                    "snippets" => 'n'
+                    "windows" => 'w'
+                    _ => 0
+                }
+                if letter == 0 {
+                    std.sys.Stdio.eprintln(HELP)
+                    2
+                } else if bloodcast.sys.control_send(letter) {
+                    0
+                } else {
+                    serve(letter)
+                }
+            }
             "hide" | "quit" => {
                 if bloodcast.sys.control_send(word.byte(0)) {
                     0
@@ -45,12 +65,14 @@ priv struct App {
     closed: u64 = 0
     /// What was on the clipboard before we pasted something, to be put back.
     before: str = ""
+    before_id: str = ""
     dirty: bool = false
     quit: bool = false
 }
 
 /// Stay and answer until told to quit.
-priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
+/// Opens the page `open` stands for first, if any.
+priv fn serve(open: u8) -> u8 needs { Host, std.sys.Stdio } {
     let control = match bloodcast.sys.control_listen() {
         .Yes(fd) => fd
         .AlreadyRunning => {
@@ -78,8 +100,10 @@ priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
         painter: bloodcast.draw.Painter.new()
     }
     a.painter.icons.use_theme(icon_theme())
-    if open {
-        a.show()
+    let _ = a.read_settings()
+    a.launcher.history = bloodcast.clips.History.load(a.launcher.settings.clipboard, seconds())
+    if open != 0 {
+        a.command(open)
     }
     while !a.quit {
         if a.open && a.dirty {
@@ -97,8 +121,15 @@ priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
     0
 }
 
-/// How long a search waits for you after closing.
-priv const KEEP: u64 = 90_000_000_000
+/// `false` when the file has a mistake in it; the settings from before stay.
+priv fn App.read_settings(mut a: App) -> bool needs { Host } {
+    let got = bloodcast.settings.load()
+    if !got.broken {
+        a.launcher.settings = got.settings.clone()
+        a.window.clipboard.secrets = !got.settings.clipboard.skip_passwords
+    }
+    !got.broken
+}
 
 priv fn App.show(mut a: App) needs { Host } {
     if a.open {
@@ -106,8 +137,14 @@ priv fn App.show(mut a: App) needs { Host } {
     }
     let m = bloodcast.draw.MARGIN
     // Read again on every opening, so that new apps and projects are there at once.
-    let items = bloodcast.sources.all()
-    if std.sys.Clock.now() - a.closed > KEEP {
+    let readable = a.read_settings()
+    let items = bloodcast.sources.all(a.launcher.settings.commands)
+    for w in bloodcast.sources.windows() { items.push(w.clone()) }
+    a.launcher.target = match bloodcast.sys.active_window() {
+        .Some(w) => w.app()
+        .None => ""
+    }
+    if std.sys.Clock.now() - a.closed > a.launcher.settings.search_seconds * 1_000_000_000 {
         a.launcher.clear()
     }
     a.launcher.library = bloodcast.snippets.Library.load()
@@ -118,6 +155,9 @@ priv fn App.show(mut a: App) needs { Host } {
     a.launcher.open(move items, move weights, a.favorites.ids)
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.dirty = true
+    if !readable {
+        a.complain("settings.json has a mistake in it, so it was not used")
+    }
 }
 
 priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs { std.sys.Clock } {
@@ -142,15 +182,40 @@ priv fn App.paint(mut a: App) needs { Host } {
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }
 
+/// Do what a letter from `bloodcast toggle` and friends asks for.
+priv fn App.command(mut a: App, c: u8) needs { Host } {
+    match c {
+        't' => if a.open { a.hide() } else { a.show() }
+        's' => a.show()
+        'h' => a.hide()
+        'q' => a.quit = true
+        _ => {
+            if a.open && a.launcher.letter() == c {
+                a.hide()
+                return
+            }
+            a.show()
+            a.turn_to(c)
+            a.dirty = true
+        }
+    }
+}
+
+priv fn App.turn_to(mut a: App, page: u8) {
+    match page {
+        'c' => a.launcher.show_clips()
+        'n' => a.launcher.show_snippets()
+        'r' => a.launcher.show_section(bloodcast.sources.PROJECTS, "Search recent projects...")
+        'w' => a.launcher.show_section(bloodcast.sources.WINDOWS, "Search windows...")
+        _ => {}
+    }
+}
+
 priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
     match e {
-        .Command(c) => match c {
-            't' => if a.open { a.hide() } else { a.show() }
-            's' => a.show()
-            'h' => a.hide()
-            'q' => a.quit = true
-            _ => {}
-        }
+        .Command(c) => a.command(c)
+        .Copied { form, data } => a.keep(form, data)
+        .Emptied => a.hold_on()
         .Alarm => {
             a.put_back()
             a.launcher.view.toast = ""
@@ -186,6 +251,34 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
         .Use { text, answers, paste } => a.use_snippet(text, answers, paste)
         .Import(path) => a.import_from(path)
         .Export(list) => a.export(list)
+        .UseClip { id, paste } => a.use_clip(id, paste)
+        .PinClip(id) => {
+            a.launcher.history.pin(id)
+            a.launcher.reclip()
+            a.tell("Entry Updated")
+        }
+        .DeleteClip(id) => {
+            a.launcher.history.remove(id)
+            a.launcher.reclip()
+            a.tell("Entry Deleted")
+        }
+        .DeleteClips => {
+            a.launcher.history.clear()
+            a.launcher.reclip()
+            a.tell("Entries Deleted")
+        }
+        .SaveSettings => {
+            let s = a.launcher.settings.clone()
+            bloodcast.settings.save(s)
+            a.window.clipboard.secrets = !s.clipboard.skip_passwords
+            a.launcher.history.make_room(s.clipboard)
+            a.launcher.clear()
+            a.tell("Settings Saved")
+        }
+        .Open(link) => {
+            a.hide()
+            launch(["xdg-open", link.clone()])
+        }
     }
 }
 
@@ -223,7 +316,7 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
 }
 
 priv fn App.copy_text(mut a: App, text: str) needs { Host } {
-    a.window.set_clipboard(text)
+    a.keep_ours(text)
     a.tell("Copied to Clipboard")
 }
 
@@ -252,6 +345,29 @@ priv fn folder_of(path: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
+    let page: u8 = match item.id {
+        "clipboard" => 'c'
+        "projects" => 'r'
+        "windows" => 'w'
+        _ => 0
+    }
+    if page != 0 {
+        a.usage.add(item.id, seconds())
+        a.turn_to(page)
+        return
+    }
+    if item.id == "settings" {
+        a.launcher.show_settings()
+        return
+    }
+    if item.id.starts_with("window:") {
+        a.launcher.clear()
+        a.hide()
+        // The compositor gives the keyboard back only once our window is gone.
+        let _ = a.window.settle()
+        let _ = bloodcast.sys.hyprland(FOCUS.replace("ADDRESS", item.id[7..item.id.len()].clone()))
+        return
+    }
     if item.id.starts_with("snippet") {
         a.usage.add(item.id, seconds())
         a.launcher.now = seconds()
@@ -275,6 +391,78 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     }
 }
 
+// ---- clipboard history
+
+/// Somebody copied something.
+priv fn App.keep(mut a: App, form: str, data: Vec<u8>) needs { Host } {
+    let rules = a.launcher.settings.clipboard.clone()
+    a.launcher.history.current = ""
+    if form.is_empty() || !rules.record || (form.starts_with("image/") && !rules.pictures) {
+        return
+    }
+    let app = match bloodcast.sys.active_window() {
+        .Some(w) => w.app()
+        .None => ""
+    }
+    for skip in rules.skip_apps {
+        if !skip.is_empty() && app.lower().contains(skip.lower()) {
+            return
+        }
+    }
+    a.launcher.history.add(form, data, app, seconds())
+    a.launcher.history.make_room(rules)
+    if a.open {
+        a.launcher.reclip()
+        a.dirty = true
+    }
+}
+
+/// The clipboard went empty: its program closed, so we hand out the copy from now on.
+priv fn App.hold_on(mut a: App) needs { Host } {
+    if a.launcher.settings.clipboard.keep_after_close {
+        let id = a.launcher.history.current.clone()
+        let _ = a.offer(id)
+    }
+}
+
+/// Put a clip on the clipboard again.
+priv fn App.offer(mut a: App, id: str) -> Option<bloodcast.clips.Clip> needs { Host } {
+    let .Some(at) = a.launcher.history.place(id) else { return .None }
+    let c = a.launcher.history.list[at].clone()
+    let data = a.launcher.history.body(c)
+    if data.is_empty() {
+        return .None
+    }
+    if c.mime.starts_with("text/plain") {
+        a.window.set_clipboard(std.text.from_utf8_lossy(data))
+    } else {
+        a.window.set_clipboard_data(c.mime, data)
+    }
+    a.launcher.history.current = id.clone()
+    .Some(c)
+}
+
+priv fn App.use_clip(mut a: App, id: str, paste: bool) needs { Host } {
+    let .Some(c) = a.offer(id) else {
+        a.complain("This entry's file is gone")
+        return
+    }
+    // It moves to the top, as if it had been copied just now.
+    a.launcher.history.add(c.mime, a.launcher.history.body(c), c.app, seconds())
+    a.launcher.clear()
+    a.hide()
+    if !paste {
+        return
+    }
+    let picture = !c.mime.starts_with("text/plain")
+    if !picture {
+        a.window.set_marked(std.text.from_utf8_lossy(a.launcher.history.body(c)))
+    }
+    let _ = a.window.settle()
+    std.sys.Clock.sleep(std.time.millis(60))
+    let _ = a.window.press_paste(picture, 0)
+}
+
 // ---- snippets
 
 priv const UNREADABLE: str = "snippets.json has a mistake in it, so nothing was saved"
@@ -282,8 +470,9 @@ priv const UNREADABLE: str = "snippets.json has a mistake in it, so nothing was 
 /// Fill in a snippet and hand it over.
 priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: bool) needs { Host } {
     let old = a.window.copied_text()
+    let old_id = a.launcher.history.current.clone()
     let c = bloodcast.snippets.Context {
-        clipboard: [old.clone()]
+        clipboard: a.recent(old)
         selection: a.window.marked_text()
         now: now_ns()
         ahead: a.launcher.ahead
@@ -294,26 +483,50 @@ priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: 
     let done = bloodcast.snippets.fill(text, c)
     a.launcher.clear()
     a.hide()
-    a.window.set_clipboard(done.text)
     if !paste {
+        a.keep_ours(done.text)
         return
     }
+    a.window.set_clipboard(done.text)
     a.window.set_marked(done.text)
     // The window below needs a moment to get the keyboard back.
     let _ = a.window.settle()
     std.sys.Clock.sleep(std.time.millis(60))
-    if a.window.press_paste(done.back) {
+    if a.window.press_paste(false, done.back) {
         a.before = old
+        a.before_id = old_id
         a.window.wake_in(700)
     }
 }
 
+/// The texts copied last, for `{clipboard offset=1}`.
+priv fn App.recent(a: App, now: str) -> Vec<str> needs { Host } {
+    let out: Vec<str> = [now.clone()]
+    let n = a.launcher.history.list.len()
+    for k in 0..n {
+        let c = a.launcher.history.list[n - 1 - k].clone()
+        if out.len() < 20 && c.mime.starts_with("text/plain") && c.id != a.launcher.history.current {
+            out.push(std.text.from_utf8_lossy(a.launcher.history.body(c)))
+        }
+    }
+    out
+}
+
+/// Copy a text of our own, which belongs in the history like any other.
+priv fn App.keep_ours(mut a: App, text: str) needs { Host } {
+    a.window.set_clipboard(text)
+    a.launcher.history.add("text/plain;charset=utf-8", std.bytes.of_str(text), "Bloodcast", seconds())
+}
+
 /// Give the clipboard back what our paste pushed off it.
 priv fn App.put_back(mut a: App) needs { Host } {
-    if !a.before.is_empty() && a.window.holding() {
-        a.window.set_clipboard(a.before)
+    if (!a.before.is_empty() || !a.before_id.is_empty()) && a.window.holding() {
+        if a.offer(a.before_id).is_none() && !a.before.is_empty() {
+            a.window.set_clipboard(a.before)
+        }
     }
     a.before = ""
+    a.before_id = ""
 }
 
 priv fn App.import_from(mut a: App, path: str) needs { Host } {
@@ -374,10 +587,14 @@ priv fn random() -> u64 needs { std.sys.Fs, std.sys.Clock } {
     v
 }
 
+/// How Hyprland is told to switch to a window.
+priv const FOCUS: str = "dispatch hl.dsp.focus({ window = 'address:ADDRESS' })"
+
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.
-priv fn launch(run: Vec<str>) needs { std.sys.Process } {
+/// `uwsm-app`, where there is one, gives the program a place of its own in the session.
+priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs } {
     let c = std.sys.command("setsid")
-    c.args = ["-f"]
+    c.args = if std.sys.Fs.exists("/usr/bin/uwsm-app") ?? false { ["-f", "uwsm-app", "--"] } else { ["-f"] }
     for word in run {
         c.args.push(word.clone())
     }

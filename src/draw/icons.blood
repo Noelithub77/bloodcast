@@ -4,6 +4,9 @@ namespace bloodcast.draw
 pub struct Icons {
     priv themes: Vec<str> = []
     priv drawn: Map<str, Canvas> = Map.new()
+    /// The last photo and what it was asked for as.
+    priv last_photo: str = ""
+    priv last: Canvas = Canvas {}
 }
 
 /// Where themes keep app icons, best first. Themes disagree on the order of the two parts.
@@ -89,6 +92,42 @@ pub fn Icons.get(mut i: Icons, name: str, size: u64) -> Canvas needs { Disk } {
     c
 }
 
+/// A picture file made to fit into `wide` by `high` pixels. The last one is remembered.
+pub fn Icons.photo(mut i: Icons, path: str, wide: u32, high: u32) -> Canvas needs { std.sys.Fs } {
+    let key = "$wide $high $path"
+    if i.last_photo != key {
+        i.last_photo = key
+        i.last = try {
+            let data: Vec<u8> = std.sys.Fs.read(path) ?? []
+            let whole = image.decode(data, image.Caps.default())?
+            let (w, h) = (whole.w.to_u64(), whole.h.to_u64())
+            let (rw, rh) = if w <= wide.to_u64() && h <= high.to_u64() { (w, h) } else if w * high.to_u64() > h * wide.to_u64() { (wide.to_u64(), h * wide.to_u64() / w) } else { (w * high.to_u64() / h, high.to_u64()) }
+            let small = image.resize(whole, (if rw == 0 { 1 } else { rw }).to_u32(), (if rh == 0 { 1 } else { rh }).to_u32())?
+            canvas_of(small.pixels.clone(), small.w.to_u64(), small.h.to_u64())
+        } catch { _ => Canvas {} }
+    }
+    i.last.clone()
+}
+
+/// Let go of the last photo, which can be large.
+pub fn Icons.rest(mut i: Icons) {
+    i.last_photo = ""
+    i.last = Canvas {}
+}
+
+/// Four bytes a pixel, red first.
+priv fn canvas_of(pixels: Vec<u8>, w: u64, h: u64) -> Canvas {
+    if pixels.len() != w * h * 4 {
+        return Canvas {}
+    }
+    let c = Canvas.new(w.to_i32(), h.to_i32())
+    for p in 0..w * h {
+        let (r, g, b, a) = (pixels[p * 4].to_u32(), pixels[p * 4 + 1].to_u32(), pixels[p * 4 + 2].to_u32(), pixels[p * 4 + 3].to_u32())
+        c.px[p] = (a << 24) | (r << 16) | (g << 8) | b
+    }
+    c
+}
+
 priv fn draw_icon(data: Vec<u8>, size: u64) -> Canvas {
     let small = size.to_u32()
     let pixels: Vec<u8> = if data.len() > 8 && data[0] == 0x89 {
@@ -99,13 +138,5 @@ priv fn draw_icon(data: Vec<u8>, size: u64) -> Canvas {
     } else {
         try { svg.render(data, size, size)?.pixels.clone() } catch { _ => [] }
     }
-    if pixels.len() != size * size * 4 {
-        return Canvas {}
-    }
-    let c = Canvas.new(size.to_i32(), size.to_i32())
-    for p in 0..size * size {
-        let (r, g, b, a) = (pixels[p * 4].to_u32(), pixels[p * 4 + 1].to_u32(), pixels[p * 4 + 2].to_u32(), pixels[p * 4 + 3].to_u32())
-        c.px[p] = (a << 24) | (r << 16) | (g << 8) | b
-    }
-    c
+    canvas_of(pixels, size, size)
 }

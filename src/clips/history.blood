@@ -1,0 +1,253 @@
+/// Everything that was copied, newest last. A small index is kept in memory; pictures and long
+/// texts stay in files of their own until they are needed.
+namespace bloodcast.clips
+
+@derive(std.Json, Eq, Show)
+pub struct Clip {
+    /// Made from the content, so copying the same thing again finds it.
+    pub id: str
+    pub mime: str
+    pub size: u64
+    /// Seconds since 1970, when it was copied last.
+    pub when: u64
+    pub times: u64 = 1
+    pub app: str = ""
+    /// The start of a text, or all of it when it is short.
+    pub text: str = ""
+    /// Of a picture, in pixels.
+    pub wide: u64 = 0
+    pub high: u64 = 0
+    pub pinned: bool = false
+    /// Only in the index file: forget the clip.
+    pub gone: bool = false
+}
+
+pub struct History {
+    pub list: Vec<Clip> = []
+    pub dir: str = ""
+    /// What is on the clipboard now, or empty when we did not keep it.
+    pub current: str = ""
+}
+
+/// This much of a text is in the index. Longer ones have a file too.
+priv const HEAD: u64 = 600
+pub bundle Files = { std.sys.Fs, std.sys.Env }
+
+/// Text, Image, File, Link or Color.
+pub fn Clip.kind(c: Clip) -> str {
+    if c.mime.starts_with("image/") {
+        return "Image"
+    }
+    if c.mime == "text/uri-list" {
+        return "File"
+    }
+    let t = c.text.trim().clone()
+    if (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(" ") && !t.contains("\n") {
+        return "Link"
+    }
+    if is_color(t) { "Color" } else { "Text" }
+}
+
+/// "#fa0" or "#ffaa00", also with see-through digits.
+pub fn is_color(t: str) -> bool {
+    if t.is_empty() || t.byte(0) != '#' || !(t.len() == 4 || t.len() == 5 || t.len() == 7 || t.len() == 9) {
+        return false
+    }
+    for i in 1..t.len() {
+        if std.enc.hex_nibble(t.byte(i)).is_none() {
+            return false
+        }
+    }
+    true
+}
+
+/// One line that tells it apart in a list.
+pub fn Clip.title(c: Clip) -> str {
+    if c.mime.starts_with("image/") {
+        return if c.wide > 0 { "Image (${c.wide}×${c.high})" } else { "Image" }
+    }
+    for line in c.text.split("\n") {
+        let t = line.trim().clone()
+        if t.is_empty() {
+            continue
+        }
+        if c.mime == "text/uri-list" {
+            let parts: Vec<str> = t.split("/")
+            return bloodcast.sources.plain(parts[parts.len() - 1])
+        }
+        return if t.len() > 200 { t[0..t.floor_char_boundary(200)].clone() } else { t }
+    }
+    "Blank text"
+}
+
+priv fn Clip.has_file(c: Clip) -> bool { c.size > HEAD || c.mime.starts_with("image/") }
+
+pub fn History.path(h: History, id: str) -> str { "${h.dir}/$id" }
+
+pub fn History.load(rules: bloodcast.settings.Clipboard, now: u64) -> History needs { Files } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let base = "${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/bloodcast"
+    std.sys.Fs.make_dir_all(base) ?? ()
+    // Nobody else may read what was copied.
+    std.sys.Fs.create_dir_mode("$base/clipboard", 0o700) ?? ()
+    History.read("$base/clipboard", rules, now)
+}
+
+pub fn History.read(dir: str, rules: bloodcast.settings.Clipboard, now: u64) -> History needs { std.sys.Fs } {
+    let h = History { dir: dir.clone() }
+    let lines: u64 = 0
+    let place: Map<str, u64> = Map.new()
+    let all: Vec<Clip> = []
+    for line in (std.sys.Fs.read_text(h.path("index")) ?? "").split("\n") {
+        // A line cut short by a crash is skipped.
+        let read = (try std.json.decode<Clip>(line)).ok()
+        let .Some(c) = read else { continue }
+        lines += 1
+        if (try place.get(c.id)).ok() is .Some(old) {
+            all[old].gone = true
+        }
+        place.insert(c.id.clone(), all.len())
+        all.push(c)
+    }
+    for c in all {
+        if c.gone {
+            continue
+        }
+        if !c.pinned && (rules.erase_on_start || (rules.keep_days > 0 && c.when + rules.keep_days * 86400 < now)) {
+            std.sys.Fs.remove(h.path(c.id)) ?? ()
+        } else {
+            h.list.push(c.clone())
+        }
+    }
+    if lines > h.list.len() + 200 {
+        h.rewrite()
+    }
+    h.make_room(rules)
+    h
+}
+
+/// Drop the oldest unpinned clips until the rest fits.
+pub fn History.make_room(mut h: History, rules: bloodcast.settings.Clipboard) needs { std.sys.Fs } {
+    let most = rules.most_megabytes * 1_000_000
+    let total: u64 = 0
+    for c in h.list {
+        total += c.size
+    }
+    if total <= most {
+        return
+    }
+    let keep: Vec<Clip> = []
+    for i in 0..h.list.len() {
+        let c = h.list[i].clone()
+        // The newest stays whatever its size.
+        if total > most && !c.pinned && i + 1 < h.list.len() {
+            total -= c.size
+            std.sys.Fs.remove(h.path(c.id)) ?? ()
+        } else {
+            keep.push(c)
+        }
+    }
+    h.list = keep
+    h.rewrite()
+}
+
+/// Write the index anew.
+priv fn History.rewrite(h: History) needs { std.sys.Fs } {
+    let lines = ""
+    for c in h.list {
+        lines.push(std.json.encode(c))
+        lines.push("\n")
+    }
+    std.sys.Fs.write(h.path("index.new"), std.bytes.of_str(lines)) ?? ()
+    std.sys.Fs.rename(h.path("index.new"), h.path("index")) ?? ()
+}
+
+priv fn History.note(h: History, c: Clip) needs { std.sys.Fs } {
+    let line = "${std.json.encode(c)}\n"
+    let _ = try {
+        let f = std.sys.Fs.open(h.path("index"), .Append)?
+        std.sys.Fs.write_all(f, std.bytes.of_str(line)) ?? ()
+        std.sys.Fs.close(move f) ?? ()
+        true
+    } catch { _ => false }
+}
+
+pub fn History.place(h: History, id: str) -> Option<u64> {
+    for i in 0..h.list.len() {
+        let at = h.list.len() - 1 - i
+        if h.list[at].id == id {
+            return .Some(at)
+        }
+    }
+    .None
+}
+
+/// Keep something that was copied. Blank text is not worth keeping.
+pub fn History.add(mut h: History, mime: str, data: Vec<u8>, app: str, now: u64) needs { std.sys.Fs } {
+    let id = std.enc.hex_str(std.hash.blake3(data)[0..16])
+    h.current = id.clone()
+    let c = Clip { id: id.clone(), mime: mime.clone(), size: data.len(), when: now, app: app.clone() }
+    if h.place(id) is .Some(at) {
+        if at + 1 == h.list.len() {
+            return
+        }
+        c = h.list[at].clone()
+        c.when = now
+        c.times += 1
+        let _ = try h.list.remove(at)
+    } else {
+        if mime.starts_with("image/") {
+            if image.probe(data, image.Caps.default()) is .Some(head) {
+                c.wide = head.w.to_u64()
+                c.high = head.h.to_u64()
+            }
+        } else {
+            let text = std.text.from_utf8_lossy(data)
+            if text.trim().is_empty() {
+                h.current = ""
+                return
+            }
+            c.text = if text.len() > HEAD { text[0..text.floor_char_boundary(HEAD)].clone() } else { text }
+        }
+        if c.has_file() {
+            std.sys.Fs.write(h.path(id), data) ?? ()
+        }
+    }
+    h.note(c)
+    h.list.push(c)
+}
+
+/// All of a clip, or nothing when its file is lost.
+pub fn History.body(h: History, c: Clip) -> Vec<u8> needs { std.sys.Fs } {
+    if c.has_file() { std.sys.Fs.read(h.path(c.id)) ?? [] } else { std.bytes.of_str(c.text) }
+}
+
+pub fn History.pin(mut h: History, id: str) needs { std.sys.Fs } {
+    let .Some(at) = h.place(id) else { return }
+    h.list[at].pinned = !h.list[at].pinned
+    // The order in the file is the order of the list, so it has to be written whole.
+    h.rewrite()
+}
+
+pub fn History.remove(mut h: History, id: str) needs { std.sys.Fs } {
+    let .Some(at) = h.place(id) else { return }
+    let c = h.list[at].clone()
+    c.gone = true
+    h.note(c)
+    std.sys.Fs.remove(h.path(id)) ?? ()
+    let _ = try h.list.remove(at)
+}
+
+/// Forget everything that is not pinned.
+pub fn History.clear(mut h: History) needs { std.sys.Fs } {
+    let keep: Vec<Clip> = []
+    for c in h.list {
+        if c.pinned {
+            keep.push(c.clone())
+        } else {
+            std.sys.Fs.remove(h.path(c.id)) ?? ()
+        }
+    }
+    h.list = keep
+    h.rewrite()
+}
