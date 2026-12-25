@@ -22,8 +22,8 @@ for (const list of document.querySelectorAll("[role=tablist]")) {
 }
 
 const system = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent
-if (/win/i.test(system)) choose(document.getElementById("t-windows"))
-else if (/mac/i.test(system)) choose(document.getElementById("t-mac"))
+const yours = /win/i.test(system) ? "windows" : /mac/i.test(system) ? "mac" : "linux"
+document.querySelector(`.get.${yours}`).dataset.yours = ""
 
 for (const prompt of document.querySelectorAll(".prompt")) {
   const words = prompt.querySelector(".words"), said = prompt.querySelector(".copy")

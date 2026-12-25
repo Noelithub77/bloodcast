@@ -60,7 +60,6 @@ header > :not(.mark) { animation: come .7s cubic-bezier(.22, 1, .36, 1) both }
 .tabs [aria-selected=true]::after { height: 3px; background: var(--red); filter: url(#stamp-a) }
 
 .start { margin-top: 36px }
-.start [role=tabpanel] { margin-top: 18px }
 .prompt { border-radius: 12px; display: flex; justify-content: space-between; align-items: baseline; gap: 4ch; width: fit-content; max-width: 100%; padding: 16px 20px; background: var(--plate); transition: background .16s, transform .25s cubic-bezier(.22, 1, .36, 1) }
 .prompt:hover { transform: translateY(-2px) }
 .prompt:active { transform: scale(.99) }
@@ -74,8 +73,10 @@ header > :not(.mark) { animation: come .7s cubic-bezier(.22, 1, .36, 1) both }
 .get { position: relative; z-index: 0; padding: 6px 16px; color: #fff }
 .get::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 3px; background: #2c2422; filter: url(#stamp-b) }
 .get:hover::before { background: #3d312e }
-.start:has(#t-linux[aria-selected=true]) .linux, .start:has(#t-windows[aria-selected=true]) .windows, .start:has(#t-mac[aria-selected=true]) .mac { font-weight: 700; color: #0a0a0a }
-.start:has(#t-linux[aria-selected=true]) .linux::before, .start:has(#t-windows[aria-selected=true]) .windows::before, .start:has(#t-mac[aria-selected=true]) .mac::before { background: var(--red) }
+.get[data-yours] { font-weight: 700; color: #0a0a0a }
+.get[data-yours]::before { background: var(--red) }
+.chip { display: none }
+.mac[data-yours] + .chip { display: inline }
 .links { margin-top: 34px; display: flex; gap: 3ch }
 
 /* Bands */
