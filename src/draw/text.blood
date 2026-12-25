@@ -59,6 +59,15 @@ priv fn Fonts.main(mut f: Fonts, weight: i32) -> Option<u64> needs { Disk } {
             return .Some(i)
         }
     }
+    if weight == ITALIC || weight == MONO {
+        for path in f.files.special(weight) {
+            if f.load(path, 400, true) is .Some(i) {
+                f.faces[i].weight = weight
+                return .Some(i)
+            }
+        }
+        return f.main(400)
+    }
     for path in f.files.all() {
         for other in heavier(path, weight) {
             if other != path && f.load(other, weight, true) is .Some(i) {

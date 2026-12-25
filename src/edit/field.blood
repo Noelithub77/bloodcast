@@ -29,6 +29,9 @@ pub enum Edit {
 
 pub fn Field.new() -> Field { Field {} }
 
+/// Text of many lines.
+pub fn Field.page(text: str, caret: u64) -> Field { Field { text: text.clone(), caret, anchor: caret, lines: true } }
+
 pub fn Field.selection(f: Field) -> (u64, u64) { if f.anchor < f.caret { (f.anchor, f.caret) } else { (f.caret, f.anchor) } }
 
 pub fn Field.selected(f: Field) -> str {

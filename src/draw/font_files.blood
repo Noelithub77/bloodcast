@@ -69,6 +69,24 @@ pub fn heavier(path: str, weight: i32) -> Vec<str> {
     [path.replace("-Regular.", "-SemiBold."), path.replace("-Regular.", "-Bold.")]
 }
 
+/// Slanted letters and letters of one width, asked for in place of a weight.
+pub const ITALIC: i32 = 1400
+pub const MONO: i32 = 2400
+
+/// Files for one of those, best first.
+pub fn FontFiles.special(mut f: FontFiles, which: i32) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let all = f.all()
+    if all.is_empty() { return [] }
+    if which == ITALIC {
+        let main = all[0].clone()
+        let made: Vec<str> = [main.replace("-Regular.", "-Italic."), main.replace("InterVariable.", "InterVariable-Italic."), main.replace("segoeui.ttf", "segoeuii.ttf")]
+        made.retain(|p| p != main)
+        return made
+    }
+    all.retain(|p| p.ends_with("Mono-Regular.ttf") || p.ends_with("consola.ttf"))
+    all
+}
+
 /// Whether the font in a file has a letter, reading no more of it than that takes.
 pub fn file_has(path: str, letter: u32) -> bool needs { std.sys.Fs } {
     try {

@@ -37,6 +37,7 @@ pub struct Item {
     pub open: Vec<str> = []
 }
 
+pub const NOTES: str = "Notes"
 pub const QUICKLINKS: str = "Quicklinks"
 pub const CALCULATOR: str = "calculator"
 
@@ -70,6 +71,10 @@ priv fn commands() -> Vec<Item> {
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus:snippet" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
         Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
+        Item { id: "notes", title: "Notes", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Notes", icon: "glyph:pencil:smile", words: "floating markdown" },
+        Item { id: "note-new", title: "Create Note", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Create Note", icon: "glyph:plus:smile" },
+        Item { id: "note-daily", title: "Create Daily Note", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Note", icon: "glyph:pencil:smile", words: "today journal diary" },
+        Item { id: "notes-search", title: "Search Notes", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:search:smile" },
         Item { id: "omarchy", title: "Omarchy Menu", subtitle: "Omarchy", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu:drop", words: "setup install remove update learn appearance system" },
         Item { id: "themes", title: "Switch Theme", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:drop", words: "colors appearance dark light glass mica acrylic" },
         Item { id: "settings", title: "Settings", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:gear" },

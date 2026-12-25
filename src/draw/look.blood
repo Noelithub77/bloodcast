@@ -24,12 +24,15 @@ pub struct Look {
     /// Switches that are on.
     pub accent: u32 = 0xffb3202f
     pub marked: u32 = 0x55ff6363
+    pub caret: u32 = 0xffff6363
 }
 
 priv fn clear(color: u32, part: u32) -> u32 { (color & 0xffffff) | (part << 24) }
 
 /// How bright a colour looks, 0 to 255.
 priv fn bright(c: u32) -> u32 { (((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114) / 1000 }
+
+priv fn contrast(a: u32, b: u32) -> u32 { if bright(a) > bright(b) { bright(a) - bright(b) } else { bright(b) - bright(a) } }
 
 pub fn look_of(t: bloodcast.themes.Theme) -> Look {
     let c = t.colors.clone()
@@ -55,5 +58,7 @@ pub fn look_of(t: bloodcast.themes.Theme) -> Look {
         good: bloodcast.themes.color(c.green, 0xff59d499)
         accent
         marked: clear(red, 0x55)
+        // Always easy to find: an accent too close to the ground gives way to the theme's red.
+        caret: if contrast(accent, ground) >= 60 { accent } else if contrast(red, ground) >= 60 { red } else { text }
     }
 }

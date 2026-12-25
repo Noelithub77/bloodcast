@@ -11,6 +11,9 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
                    emoji|quicklinks|themes|omarchy|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
+  bloodcast notes    open or close the notes window
+  bloodcast notes new|daily|ID
+                     the same with a new note, today's or a certain one
   bloodcast show     open it, starting it if needed
   bloodcast hide     close it
   bloodcast quit     stop it
@@ -23,7 +26,11 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
             "start" => serve(0, "")
             "run" => {
                 let id = std.sys.Env.arg(1) ?? ""
-                if bloodcast.sys.control_send('x', id) { 0 } else { serve(0, id) }
+                if bloodcast.sys.control_send("bloodcast", 'x', id) { 0 } else { serve(0, id) }
+            }
+            "notes" => {
+                let which = std.sys.Env.arg(1) ?? ""
+                if bloodcast.sys.control_send("bloodcast-notes", 'x', which) { 0 } else { bloodcast.notes.serve(which) }
             }
             "toggle" | "show" => {
                 let page = std.sys.Env.arg(1) ?? ""
@@ -47,14 +54,14 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                 if letter == 0 {
                     std.sys.Stdio.eprintln(HELP)
                     2
-                } else if bloodcast.sys.control_send(letter, "") {
+                } else if bloodcast.sys.control_send("bloodcast", letter, "") {
                     0
                 } else {
                     serve(letter, "")
                 }
             }
             "hide" | "quit" => {
-                if bloodcast.sys.control_send(word.byte(0), "") {
+                if bloodcast.sys.control_send("bloodcast", word.byte(0), "") {
                     0
                 } else {
                     std.sys.Stdio.eprintln("bloodcast: not running")
@@ -97,6 +104,8 @@ priv struct App {
     /// What runs was read since the panel opened. Only Windows asks, where icons come bit by bit.
     running_known: bool = false
     dirty: bool = false
+    /// How often the caret still blinks before it rests, so that a forgotten panel costs nothing.
+    blinks: u64 = 0
     /// When things on the panel last moved, in nanoseconds; 0 while nothing does.
     moved: u64 = 0
     /// The classes of the windows used last.
@@ -114,7 +123,7 @@ priv struct Returning { program: bloodcast.sources.Program, until: u64 }
 /// Stay and answer until told to quit.
 /// Opens the page `open` stands for first, or does the item `id`, if any.
 priv fn serve(open: u8, id: str) -> u8 needs { Host } {
-    let control = match bloodcast.sys.control_listen() {
+    let control = match bloodcast.sys.control_listen("bloodcast") {
         .Yes(fd) => fd
         .AlreadyRunning => {
             std.sys.Stdio.eprintln("bloodcast: already running")
@@ -125,7 +134,7 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
             return 1
         }
     }
-    defer bloodcast.sys.control_close(control)
+    defer bloodcast.sys.control_close("bloodcast", control)
     let window = match bloodcast.wayland.Window.open(control) {
         .Ok(w) => w
         .Err(why) => {
@@ -258,6 +267,7 @@ priv fn App.show(mut a: App) needs { Host } {
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.look = true
     a.dirty = true
+    a.light_caret()
     a.painter.moves.arriving = !bloodcast.sys.blurs()
     if !readable {
         a.complain("settings.json has a mistake in it, so it was not used")
@@ -355,6 +365,12 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     if s.show_running {
         for i in bloodcast.sources.program_items(running) { items.push(i.clone()) }
+    }
+    // The notes window needs a desktop with layers.
+    if std.os.target() is .Windows || a.window.panel_x.on() {
+        items.retain(|i| !i.id.starts_with("notes") && i.id != "note-new" && i.id != "note-daily")
+    } else {
+        for n in bloodcast.notes.items() { items.push(n.clone()) }
     }
     for q in a.launcher.links.list {
         items.push(bloodcast.sources.Item { id: "quicklink:${q.name}", title: q.name.clone(), kind: "Quicklink", section: bloodcast.sources.QUICKLINKS, verb: "Open Quicklink", icon: "glyph:link", words: q.link.clone() })
@@ -576,6 +592,7 @@ priv fn App.save_settings(mut a: App) needs { Host } {
 
 priv fn App.hide(mut a: App) needs { Host } {
     a.window.hide()
+    a.window.blink_in(0)
     a.moved = 0
     if a.unsaved { a.save_settings() }
     a.painter.rest()
@@ -671,6 +688,7 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
             a.window.tick_in(1)
         }
         'k' => a.launcher.show_themes()
+        'b' => a.launcher.show_section(bloodcast.sources.NOTES, "Search notes...")
         'm' => a.launcher.show_omarchy("")
         'e' => {
             a.launcher.often = a.usage.best("emoji:", seconds(), hour(), 16)
@@ -683,6 +701,14 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
         }
         _ => {}
     }
+}
+
+/// The caret stays lit while the person types, then blinks for half a minute.
+priv fn App.light_caret(mut a: App) needs { Host } {
+    a.dirty = a.dirty || a.painter.caret_off
+    a.painter.caret_off = false
+    a.blinks = 56
+    a.window.blink_in(530)
 }
 
 priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
@@ -705,9 +731,24 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
         .Dismiss => a.hide()
         .Redraw => a.dirty = true
         .Frame => a.dirty = a.dirty || a.moved != 0
-        .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
+        .Release => {}
+        .Blink => {
+            a.painter.caret_off = !a.painter.caret_off && a.blinks > 0
+            a.dirty = true
+            if a.blinks > 0 {
+                a.blinks -= 1
+                a.window.blink_in(530)
+            }
+        }
+        .Key { sym, mods, typed } => {
+            a.light_caret()
+            a.act(a.launcher.key(sym, mods, typed))
+        }
         .Move { x, y } => a.act(a.launcher.hover(x, y))
-        .Click { x, y } => a.act(a.launcher.click(x, y))
+        .Click { x, y } => {
+            a.light_caret()
+            a.act(a.launcher.click(x, y))
+        }
         .Scroll(by) => a.act(a.launcher.wheel(by))
     }
 }
@@ -883,6 +924,7 @@ priv fn page_of(id: str) -> u8 {
         "themes" => 'k'
         "emoji" => 'e'
         "files" => 'f'
+        "notes-search" => 'b'
         "omarchy" => 'm'
         "quicklinks" => 'l'
         _ => 0
@@ -908,6 +950,19 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     if item.id.starts_with("snip:") {
         a.usage.add(item.id, seconds(), hour())
         a.act(a.launcher.use_named(item.title))
+        return
+    }
+    if item.id == "notes" || item.id.starts_with("note:") || item.id == "note-new" || item.id == "note-daily" {
+        a.usage.add(item.id, seconds(), hour())
+        a.launcher.clear()
+        a.hide()
+        let which = match item.id {
+            "notes" => ""
+            "note-new" => "new"
+            "note-daily" => "daily"
+            _ => item.id[5..item.id.len()].clone()
+        }
+        launch([std.sys.Fs.read_link("/proc/self/exe") ?? "bloodcast", "notes", which])
         return
     }
     if item.id.starts_with("omarchy:") {
@@ -1149,7 +1204,7 @@ priv fn App.export(mut a: App, list: Vec<bloodcast.snippets.Snippet>) needs { Ho
 priv fn now_ns() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
 
 /// How far local time is ahead of UTC.
-priv fn seconds_ahead() -> i64 needs { std.sys.Clock } {
+pub fn seconds_ahead() -> i64 needs { std.sys.Clock } {
     let t = std.time.Timestamp { ns: now_ns() }
     let here = std.time.local(t) ?? std.time.utc(t)
     let there = std.time.utc(t)
@@ -1178,7 +1233,7 @@ priv fn random() -> u64 needs { std.sys.Fs, std.sys.Clock } {
 
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.
 /// `uwsm-app`, where there is one, gives the program a place of its own in the session.
-priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win32.Win } {
+pub fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win32.Win } {
     if std.os.target() is .Windows {
         let opens = run[0] == "xdg-open" || run[0] == "open"
         // Editors come as scripts, which need the shell to run them.

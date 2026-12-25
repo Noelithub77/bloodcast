@@ -1,0 +1,668 @@
+/// The notes window: a program of its own that is gone when closed, so notes cost nothing until
+/// they are wanted.
+namespace bloodcast.notes
+
+pub bundle Desktop = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio }
+
+priv const WIDE: i32 = 420
+priv const LOWEST: i32 = 200
+priv const HIGHEST: i32 = 620
+priv const HEAD: i32 = 42
+/// Space left and right of the text.
+priv const SIDE: i32 = 22
+priv const BELOW: i32 = 18
+priv const ROW: i32 = 36
+priv const EDGE: i32 = bloodcast.draw.MARGIN
+
+priv const LEFT: u32 = 0xff51
+priv const UP: u32 = 0xff52
+priv const DOWN: u32 = 0xff54
+priv const ESCAPE: u32 = 0xff1b
+priv const TAB: u32 = 0xff09
+priv const BACK_TAB: u32 = 0xfe20
+priv const BACKSPACE: u32 = 0xff08
+
+pub enum Hold { Nothing, Text, Window(f32, f32) }
+
+pub struct Desk {
+    window: bloodcast.wayland.Window
+    painter: bloodcast.draw.Painter
+    theme: bloodcast.themes.Theme
+    material: str
+    library: Library
+    field: bloodcast.edit.Field
+    id: str = ""
+    /// What the file says as far as we know.
+    kept: str = ""
+    rows: Vec<Row> = []
+    scroll: i32 = 0
+    high: i32 = LOWEST
+    /// Where up and down aim at, or below 0.
+    aim: f32 = -1.0
+    /// Bring the caret into sight with the next picture.
+    follow: bool = true
+    hold: Hold = .Nothing
+    pointer: (f32, f32)
+    pressed_at: u64 = 0
+    presses: u64 = 0
+    sheet: Option<Sheet> = .None
+    /// Notes looked at before this one, and after it.
+    past: Vec<str> = []
+    ahead: Vec<str> = []
+    toast: str = ""
+    checked: u64 = 0
+    blinks: u64 = 0
+    dirty: bool = true
+    quit: bool = false
+}
+
+/// `which` is "new", "daily", the id of a note, or empty for the one that was open last.
+pub fn serve(which: str) -> u8 needs { Desktop } {
+    let control = match bloodcast.sys.control_listen("bloodcast-notes") {
+        .Yes(fd) => fd
+        _ => {
+            std.sys.Stdio.eprintln("bloodcast: cannot make the socket for notes in XDG_RUNTIME_DIR")
+            return 1
+        }
+    }
+    defer bloodcast.sys.control_close("bloodcast-notes", control)
+    let window = match bloodcast.wayland.Window.open(control) {
+        .Ok(w) => w
+        .Err(why) => {
+            std.sys.Stdio.eprintln("bloodcast: $why")
+            return 1
+        }
+    }
+    if std.os.target() is .Windows || window.panel_x.on() {
+        std.sys.Stdio.eprintln("bloodcast: the notes window needs a Wayland desktop with layers")
+        return 1
+    }
+    let l = bloodcast.launcher.Launcher.new()
+    l.settings = bloodcast.settings.load().settings.clone()
+    l.themes = bloodcast.themes.load()
+    let d = Desk { window: move window, pointer: (0.0, 0.0), painter: bloodcast.draw.Painter.new(), field: bloodcast.edit.Field.page("", 0), theme: l.theme(), material: l.material(), library: Library.load(seconds()) }
+    d.window.floating = true
+    d.window.top = d.library.state.top
+    d.window.right = d.library.state.right
+    if d.library.state.zoom < 50 || d.library.state.zoom > 300 { d.library.state.zoom = 100 }
+    bloodcast.sys.dress_notes()
+    d.start(which)
+    if !d.window.show(WIDE + 2 * EDGE, d.high + 2 * EDGE, EDGE) {
+        std.sys.Stdio.eprintln("bloodcast: the desktop refused the notes window")
+        return 1
+    }
+    d.light_caret()
+    d.paint()
+    let gone = false
+    while !d.quit && !gone {
+        match d.window.wait() {
+            .Some(events) => for e in events { d.take(e) }
+            .None => gone = true
+        }
+        if d.dirty && !d.quit && !gone { d.paint() }
+    }
+    d.keep()
+    d.library.state.open = d.id.clone()
+    d.library.state.top = d.window.top
+    d.library.state.right = d.window.right
+    d.library.save_state()
+    d.window.hide()
+    0
+}
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+/// The time in a form such as "yyyy-MM-dd".
+priv fn time_as(form: str) -> str needs { std.sys.Clock } {
+    let c = bloodcast.snippets.Context { now: std.sys.Clock.wall().ns, ahead: bloodcast.seconds_ahead() }
+    bloodcast.snippets.fill("{date format=\"$form\"}", c).text
+}
+
+pub fn Desk.zoom(d: Desk) -> f32 { d.library.state.zoom.to_f32() / 100.0 }
+
+// ---- which note
+
+pub fn Desk.start(mut d: Desk, which: str) needs { Desktop } {
+    match which {
+        "" | "show" => {
+            let last = d.library.state.open.clone()
+            if d.library.place(last) is .Some(_) { d.open(last) } else if d.library.list.is_empty() { d.fresh() } else { d.open(d.library.list[0].id.clone()) }
+        }
+        "new" => d.fresh()
+        "daily" => {
+            let id = "daily-${time_as("yyyy-MM-dd")}"
+            if d.library.place(id) is .None {
+                let text = "# ${time_as("MMMM d, yyyy")}\n\n"
+                save(id, text)
+                d.library.list.push(Note { id: id.clone(), text, when: seconds() })
+            }
+            d.open(id)
+        }
+        _ => if d.library.place(which) is .Some(_) { d.open(which) } else { d.start("") }
+    }
+}
+
+pub fn Desk.fresh(mut d: Desk) needs { Desktop } {
+    // An empty one is as good as new.
+    if !d.id.is_empty() && d.field.text.trim().is_empty() { return }
+    let id = time_as("yyyy-MM-dd-HHmmss")
+    d.library.list.push(Note { id: id.clone(), text: "", when: seconds() })
+    d.open(id)
+}
+
+/// Turn to another note, remembering this one.
+pub fn Desk.open(mut d: Desk, id: str) needs { Desktop } {
+    if id == d.id { return }
+    if !d.id.is_empty() {
+        d.past.push(d.id.clone())
+        d.ahead = []
+    }
+    d.turn_to(id)
+}
+
+pub fn Desk.turn_to(mut d: Desk, id: str) needs { Desktop } {
+    d.keep()
+    d.library.list.retain(|n| n.id == id || !n.text.trim().is_empty())
+    let .Some(i) = d.library.place(id) else { return }
+    // Something else may have written to it since.
+    let text = std.sys.Fs.read_text("${dir()}/$id.md") ?? d.library.list[i].text
+    d.library.list[i].text = text.clone()
+    d.id = id.clone()
+    d.kept = text.clone()
+    d.field = bloodcast.edit.Field.page(text, text.len())
+    d.scroll = 0
+    d.aim = -1.0
+    d.follow = true
+    d.dirty = true
+}
+
+pub fn Desk.step(mut d: Desk, back: bool) needs { Desktop } {
+    while true {
+        let from = if back { (try d.past.pop()).ok() } else { (try d.ahead.pop()).ok() }
+        let .Some(id) = from else { return }
+        if d.library.place(id) is .None { continue }
+        if back { d.ahead.push(d.id.clone()) } else { d.past.push(d.id.clone()) }
+        d.turn_to(id)
+        return
+    }
+}
+
+/// Write the note down if it changed.
+pub fn Desk.keep(mut d: Desk) needs { Desktop } {
+    if d.id.is_empty() || d.field.text == d.kept { return }
+    let there = std.sys.Fs.read_text("${dir()}/${d.id}.md") ?? ""
+    if there != d.kept && there != d.field.text && !there.trim().is_empty() {
+        // Somebody else changed it at the same time. Theirs becomes a note beside ours.
+        let other = "${d.id}-${time_as("HHmmss")}"
+        save(other, there)
+        d.library.list.push(Note { id: other, text: there, when: seconds() })
+        d.say("Changed elsewhere too; both were kept")
+    }
+    save(d.id, d.field.text)
+    d.kept = d.field.text.clone()
+    if d.library.place(d.id) is .Some(i) {
+        d.library.list[i].text = d.kept.clone()
+        d.library.list[i].when = seconds()
+    }
+    d.library.sort()
+}
+
+/// Agents and editors write to the same files, so look now and then while the window is in use.
+pub fn Desk.look(mut d: Desk) needs { Desktop } {
+    let now = std.sys.Clock.now()
+    if now < d.checked + 1_000_000_000 { return }
+    d.checked = now
+    if d.field.text != d.kept { return }
+    let there = std.sys.Fs.read_text("${dir()}/${d.id}.md") ?? ""
+    if there == d.kept || there.trim().is_empty() { return }
+    let caret = there.floor_char_boundary(if d.field.caret > there.len() { there.len() } else { d.field.caret })
+    d.field = bloodcast.edit.Field.page(there, caret)
+    d.kept = there.clone()
+    if d.library.place(d.id) is .Some(i) { d.library.list[i].text = there }
+    d.dirty = true
+}
+
+pub fn Desk.delete(mut d: Desk, id: str) needs { Desktop } {
+    d.keep()
+    d.library.delete(id)
+    d.library.save_state()
+    if id == d.id {
+        d.id = ""
+        d.kept = ""
+        d.field.set("")
+        if d.library.list.is_empty() { d.fresh() } else { d.turn_to(d.library.list[0].id.clone()) }
+    }
+    d.say("Moved to Recently Deleted")
+}
+
+pub fn Desk.say(mut d: Desk, what: str) needs { Desktop } {
+    d.toast = what.clone()
+    d.window.wake_in(1800)
+    d.dirty = true
+}
+
+// ---- events
+
+pub fn Desk.light_caret(mut d: Desk) needs { Desktop } {
+    d.dirty = d.dirty || d.painter.caret_off
+    d.painter.caret_off = false
+    d.blinks = 56
+    d.window.blink_in(530)
+}
+
+pub fn Desk.take(mut d: Desk, e: bloodcast.wayland.Event) needs { Desktop } {
+    match e {
+        .Key { sym, mods, typed } => {
+            d.look()
+            d.light_caret()
+            if d.sheet is .Some(_) { d.sheet_key(sym, mods, typed) } else { d.key(sym, mods, typed) }
+        }
+        .Move { x, y } => d.point(x - EDGE.to_f32(), y - EDGE.to_f32())
+        .Click { x, y } => {
+            d.look()
+            d.light_caret()
+            d.press(x - EDGE.to_f32(), y - EDGE.to_f32())
+        }
+        .Release => d.hold = .Nothing
+        .Scroll(by) => {
+            if d.sheet is .Some(s) {
+                let moved = s.clone()
+                moved.scroll += by.to_i32()
+                d.sheet = .Some(moved)
+            } else {
+                d.scroll += by.to_i32()
+            }
+            d.dirty = true
+        }
+        .Redraw => {
+            d.look()
+            d.dirty = true
+        }
+        .Blink => {
+            d.painter.caret_off = !d.painter.caret_off && d.blinks > 0
+            d.dirty = true
+            if d.blinks > 0 {
+                d.blinks -= 1
+                d.window.blink_in(530)
+            }
+        }
+        .Tick => d.keep()
+        .Alarm => {
+            d.toast = ""
+            d.dirty = true
+        }
+        .Dismiss => d.quit = true
+        .Command(_) => d.quit = true
+        .Run(which) => {
+            if which.is_empty() {
+                d.quit = true
+            } else {
+                d.sheet = .None
+                d.start(which)
+                // Coming anew, it gets the keyboard, and appears on the screen in use.
+                if !d.window.focused {
+                    d.window.hide()
+                    d.quit = !d.window.show(WIDE + 2 * EDGE, d.high + 2 * EDGE, EDGE)
+                }
+                d.light_caret()
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The text changed, or the caret moved.
+pub fn Desk.touched(mut d: Desk) needs { Desktop } {
+    d.aim = -1.0
+    d.follow = true
+    d.dirty = true
+    if d.field.text != d.kept { d.window.tick_in(700) }
+}
+
+pub fn Desk.key(mut d: Desk, sym: u32, mods: u32, typed: str) needs { Desktop } {
+    let held = mods & (bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT | bloodcast.wayland.ALT | bloodcast.wayland.SUPER)
+    let shift = held & bloodcast.wayland.SHIFT != 0
+    let ctrl = held & bloodcast.wayland.CTRL != 0
+    if sym == ESCAPE {
+        d.quit = true
+        return
+    }
+    for a in d.actions() {
+        if hit(a.keys, sym, held) {
+            d.carry(a.id)
+            return
+        }
+    }
+    if ctrl && !shift && sym >= '1' && sym <= '9' {
+        let n = (sym - '1').to_u64()
+        if n < d.library.list.len() && d.library.list[n].pinned { d.open(d.library.list[n].id.clone()) }
+        return
+    }
+    match sym {
+        UP | DOWN if held & bloodcast.wayland.CTRL == 0 && held & bloodcast.wayland.ALT == 0 => {
+            d.up_or_down(sym == DOWN, shift)
+            return
+        }
+        TAB | BACK_TAB => {
+            d.shift_line(sym == BACK_TAB || shift)
+            return
+        }
+        0xff0d | 0xff8d if held == 0 => {
+            enter(mut d.field)
+            d.touched()
+            return
+        }
+        BACKSPACE if held == 0 && d.field.caret == d.field.anchor => {
+            let from = line_from(d.field.text, d.field.caret)
+            let sign = list_mark(d.field.text[from..line_to(d.field.text, from)].clone()).0
+            if sign > 0 && d.field.caret == from + sign {
+                d.field.anchor = from
+                d.field.insert("")
+                d.touched()
+                return
+            }
+        }
+        _ => {}
+    }
+    let before = d.field.caret
+    match bloodcast.launcher.line_key(mut d.field, sym, held, typed) {
+        .Ignored => return
+        .Changed => {}
+        .Moved => d.skip_sign(before, sym == LEFT)
+        .Copy(text) => d.window.set_clipboard(text)
+        .Paste => {
+            let text = d.window.copied_text()
+            if text.is_empty() { return }
+            let some = d.field.selected()
+            let address = text.trim()
+            let whole = address.starts_with("http") && !address.contains(" ") && !address.contains("\n")
+            d.field.insert(if whole && !some.is_empty() && !some.contains("\n") { "[$some]($address)" } else { text })
+        }
+    }
+    d.touched()
+}
+
+/// The box or dot of a line counts as one thing the caret cannot stand in.
+pub fn Desk.skip_sign(mut d: Desk, before: u64, left: bool) {
+    if d.field.caret != d.field.anchor { return }
+    let from = line_from(d.field.text, d.field.caret)
+    let sign = list_mark(d.field.text[from..line_to(d.field.text, from)].clone()).0
+    if sign == 0 || d.field.caret >= from + sign { return }
+    d.field.caret = if left && before == from + sign && from > 0 { from - 1 } else { from + sign }
+    d.field.anchor = d.field.caret
+}
+
+pub fn Desk.up_or_down(mut d: Desk, down: bool, extend: bool) needs { Desktop } {
+    if d.rows.is_empty() { return }
+    let z = d.zoom()
+    let at = row_at(d.rows, d.field.caret)
+    if d.aim < 0.0 { d.aim = across(mut d.painter, d.field.text, d.rows[at], d.field.caret, z) }
+    let to = if down {
+        if at + 1 == d.rows.len() { d.field.text.len() } else { nearest(mut d.painter, d.field.text, d.rows[at + 1], d.aim, z) }
+    } else if at == 0 {
+        0
+    } else {
+        nearest(mut d.painter, d.field.text, d.rows[at - 1], d.aim, z)
+    }
+    d.field.caret = to
+    if !extend { d.field.anchor = to }
+    let aim = d.aim
+    d.skip_sign(to, false)
+    d.touched()
+    d.aim = aim
+}
+
+/// Move a line of a list two spaces in or out.
+pub fn Desk.shift_line(mut d: Desk, out: bool) needs { Desktop } {
+    let caret = d.field.caret
+    let from = line_from(d.field.text, caret)
+    let deep = spaces(d.field.text[from..line_to(d.field.text, from)].clone())
+    if out && deep < 2 { return }
+    d.field.anchor = from
+    d.field.caret = if out { from + 2 } else { from }
+    d.field.insert(if out { "" } else { "  " })
+    d.field.caret = if !out { caret + 2 } else if caret >= from + 2 { caret - 2 } else { from }
+    d.field.anchor = d.field.caret
+    d.touched()
+}
+
+// ---- the pointer
+
+/// The place in the text at a point of the window.
+pub fn Desk.under(mut d: Desk, x: f32, y: f32) -> u64 needs { Desktop } {
+    let down = y.to_i32() - HEAD - 6 + d.scroll
+    let at: u64 = 0
+    for i in 0..d.rows.len() { if d.rows[i].y <= down { at = i } }
+    if d.rows.is_empty() { return 0 }
+    nearest(mut d.painter, d.field.text, d.rows[at], x - SIDE.to_f32(), d.zoom())
+}
+
+pub fn Desk.point(mut d: Desk, x: f32, y: f32) needs { Desktop } {
+    let was = d.button(d.pointer)
+    d.pointer = (x, y)
+    match d.hold {
+        .Window(gx, gy) => {
+            let top = d.window.top + (y - gy).to_i32()
+            let right = d.window.right - (x - gx).to_i32()
+            if top != d.window.top || right != d.window.right { d.window.move_to(if top < 0 { 0 } else { top }, if right < 0 { 0 } else { right }, EDGE) }
+        }
+        .Text => {
+            let to = d.under(x, y)
+            if to != d.field.caret {
+                d.field.caret = to
+                d.follow = true
+                d.dirty = true
+            }
+        }
+        .Nothing => {
+            if d.sheet is .Some(s) {
+                let at = s.row_under(y)
+                if at is .Some(i) {
+                    if i != s.selected {
+                        let changed = s.clone()
+                        changed.selected = i
+                        d.sheet = .Some(changed)
+                        d.dirty = true
+                    }
+                }
+            }
+            if d.button(d.pointer) != was { d.dirty = true }
+        }
+    }
+}
+
+priv const BUTTONS: [(str, str, i32); 4] = [("close", "close", 10), ("sheet-actions", "command", WIDE - 100), ("sheet-browse", "menu", WIDE - 70), ("new", "plus", WIDE - 40)]
+
+/// The button of the header at a point, or empty.
+pub fn Desk.button(d: Desk, at: (f32, f32)) -> str {
+    for (id, _, x) in BUTTONS {
+        if at.1 >= 6.0 && at.1 < 36.0 && at.0 >= x.to_f32() && at.0 < (x + 30).to_f32() { return id.clone() }
+    }
+    ""
+}
+
+pub fn Desk.press(mut d: Desk, x: f32, y: f32) needs { Desktop } {
+    let id = d.button((x, y))
+    if !id.is_empty() {
+        d.carry(id)
+        return
+    }
+    if y < HEAD.to_f32() {
+        d.hold = .Window(x, y)
+        return
+    }
+    if d.sheet is .Some(s) {
+        if s.row_under(y) is .Some(i) { d.choose(s.rows[i].id.clone()) }
+        return
+    }
+    let at = d.under(x, y)
+    // The box of a task.
+    let down = y.to_i32() - HEAD - 6 + d.scroll
+    for r in d.rows {
+        if down < r.y || down >= r.y + r.high { continue }
+        for p in r.pieces {
+            let inside = x - SIDE.to_f32() >= p.x && x - SIDE.to_f32() < p.x + p.wide
+            if (p.kind == .Box || p.kind == .Done) && inside {
+                tick(mut d.field, r.from)
+                d.touched()
+                return
+            }
+            if p.kind == .Link && inside {
+                let from = line_from(d.field.text, at)
+                // On the caret's own line a click is for editing.
+                if d.field.caret < from || d.field.caret > line_to(d.field.text, at) { d.visit(at) }
+            }
+        }
+    }
+    let now = std.sys.Clock.now()
+    d.presses = if now < d.pressed_at + 400_000_000 && at == d.field.caret { d.presses + 1 } else { 1 }
+    d.pressed_at = now
+    d.field.caret = at
+    d.field.anchor = at
+    if d.presses == 2 {
+        let t = d.field.text.clone()
+        while d.field.anchor > 0 && t.byte(d.field.anchor - 1) != ' ' && t.byte(d.field.anchor - 1) != '\n' { d.field.anchor -= 1 }
+        while d.field.caret < t.len() && t.byte(d.field.caret) != ' ' && t.byte(d.field.caret) != '\n' { d.field.caret += 1 }
+    } else if d.presses == 3 {
+        d.field.anchor = line_from(d.field.text, at)
+        d.field.caret = line_to(d.field.text, at)
+    } else {
+        d.hold = .Text
+        d.skip_sign(at, false)
+    }
+    d.touched()
+}
+
+pub fn Desk.visit(mut d: Desk, at: u64) needs { Desktop } {
+    let from = line_from(d.field.text, at)
+    let address = address_at(d.field.text[from..line_to(d.field.text, at)].clone(), at - from)
+    if address.starts_with("http") { bloodcast.launch(["xdg-open", address]) } else { d.say("No link here") }
+}
+
+// ---- the picture
+
+pub fn Desk.paint(mut d: Desk) needs { Desktop } {
+    d.dirty = false
+    let blurs = bloodcast.sys.blurs()
+    let material = if d.material != "solid" && !blurs { "mica" } else { d.material.clone() }
+    let scale = d.window.scale120
+    d.painter.resize(WIDE, d.high)
+    d.painter.wear(d.theme, material, blurs, if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
+    d.painter.prepare(scale)
+    let z = d.zoom()
+    d.rows = lay(mut d.painter, d.field.text, d.field.caret, (WIDE - 2 * SIDE).to_f32(), z)
+    let last = d.rows.len() - 1
+    let whole = d.rows[last].y + d.rows[last].high
+    // As high as the note, within reason.
+    let want = HEAD + 6 + whole + BELOW
+    if d.sheet is .Some(_) && want < 420 { want = 420 }
+    want = if want < LOWEST { LOWEST } else if want > HIGHEST { HIGHEST } else { want }
+    if want != d.high {
+        d.high = want
+        d.window.resize(WIDE + 2 * EDGE, want + 2 * EDGE, EDGE)
+        d.painter.resize(WIDE, want)
+        d.painter.prepare(scale)
+    }
+    let room = d.high - HEAD - 6 - BELOW
+    if d.follow {
+        d.follow = false
+        let r = d.rows[row_at(d.rows, d.field.caret)]
+        if r.y < d.scroll { d.scroll = r.y }
+        if r.y + r.high > d.scroll + room { d.scroll = r.y + r.high - room }
+    }
+    if d.scroll > whole - room { d.scroll = whole - room }
+    if d.scroll < 0 { d.scroll = 0 }
+    d.header()
+    if d.sheet is .Some(s) { d.sheet = .Some(d.draw_sheet(s)) } else { d.body() }
+    if !d.toast.is_empty() {
+        let w = d.painter.width(d.toast, 12.5, 500).to_i32() + 28
+        d.painter.float((WIDE - w) / 2, d.high - 48, w, 32)
+        d.painter.text(d.toast, ((WIDE - w) / 2 + 14).to_f32(), d.high - 32, 12.5, 500, d.painter.look.text, 0.0)
+    }
+    d.window.present(d.painter.canvas.px, d.painter.canvas.w, d.painter.canvas.h)
+}
+
+pub fn Desk.header(mut d: Desk) needs { Desktop } {
+    let over = d.button(d.pointer)
+    let look = d.painter.look
+    for (id, glyph, x) in BUTTONS {
+        if id == over { d.painter.box(x, 6, 30, 30, 8, look.selected) }
+        d.painter.glyph(glyph, x + 7, 13, 16, if id == over { look.text } else { look.muted })
+    }
+    let title = title_of(d.field.text)
+    let most = (WIDE - 230).to_f32()
+    let w = d.painter.width(title, 12.5, 500)
+    let shown = if w > most { most } else { w }
+    d.painter.text(title, (WIDE.to_f32() - shown) / 2.0, HEAD / 2, 12.5, 500, look.muted, most)
+}
+
+pub fn Desk.body(mut d: Desk) needs { Desktop } {
+    let look = d.painter.look
+    let z = d.zoom()
+    let top = HEAD + 6 - d.scroll
+    let side = SIDE.to_f32()
+    d.painter.clip(HEAD, d.high - 6)
+    if d.field.text.is_empty() {
+        let (size, weight) = letters(0, .Plain, z)
+        d.painter.text("Start writing...", side + 3.0, top + d.rows[0].high / 2, size, weight, look.hint, 0.0)
+    }
+    let (a, b) = d.field.selection()
+    let rows = std.mem.take(mut d.rows)
+    for r in rows {
+        let y = top + r.y
+        if y + r.high < HEAD || y > d.high { continue }
+        let cy = y + r.high / 2
+        if r.level == 5 { d.painter.box(SIDE - 2, y, WIDE - 2 * SIDE + 4, r.high, 0, look.field) }
+        if r.level == 4 { d.painter.box(SIDE, y + 1, 3, r.high - 2, 1, look.edge) }
+        if b > a && b > r.from && a <= r.to {
+            let x0 = side + (if a > r.from { across(mut d.painter, d.field.text, r, a, z) } else { 0.0 })
+            // A line break that is chosen shows as a little more.
+            let x1 = side + (if b <= r.to { across(mut d.painter, d.field.text, r, b, z) } else { across(mut d.painter, d.field.text, r, r.to, z) + 5.0 })
+            let (rx, ry, rw, rh) = (d.painter.real(x0), d.painter.down(y), d.painter.real(x1), d.painter.down(y + r.high))
+            d.painter.canvas.fill(rx, ry, rw, rh, 2.0, look.marked)
+        }
+        for p in r.pieces {
+            if p.wide == 0.0 { continue }
+            let x = side + p.x
+            match p.kind {
+                .Box => {
+                    let (rx, ry, rw, rh) = (d.painter.real(x + 1.0), d.painter.down(cy - 7), d.painter.real(x + 15.0), d.painter.down(cy + 7))
+                    d.painter.canvas.outline(rx, ry, rw, rh, 4.0 * d.painter.scale, 1.4 * d.painter.scale, look.focus)
+                    continue
+                }
+                .Done => {
+                    d.painter.box((x + 1.0).to_i32(), cy - 7, 14, 14, 4, look.accent)
+                    d.painter.glyph("check", (x + 3.0).to_i32(), cy - 5, 10, 0xffffffff)
+                    continue
+                }
+                .Dot => {
+                    d.painter.box((x + 6.0).to_i32(), cy - 2, 5, 5, 2, look.soft)
+                    continue
+                }
+                _ => {}
+            }
+            let text = d.field.text[p.from..p.to].clone()
+            let (size, weight) = letters(r.level, p.kind, z)
+            if r.level == 6 && !(d.field.caret >= r.from && d.field.caret <= r.to) {
+                d.painter.box(SIDE, cy, WIDE - 2 * SIDE, 1, 0, look.edge)
+                continue
+            }
+            if p.kind == .Code || p.kind == .Lit { d.painter.box((x - 2.0).to_i32(), y + 2, p.wide.to_i32() + 4, r.high - 4, 4, if p.kind == .Lit { look.marked } else { look.cap }) }
+            let color = if p.kind == .Mark { look.hint } else if p.kind == .Link { look.caret } else if r.done || p.kind == .Struck { look.muted } else if r.level == 4 { look.soft } else { look.text }
+            d.painter.text(text, x, cy, size, weight, color, 0.0)
+            if r.done || p.kind == .Struck || p.kind == .Link {
+                let at = if p.kind == .Link && !r.done { cy + (size * 0.5).to_i32() } else { cy + 1 }
+                let (rx, ry, rw) = (d.painter.real(x), d.painter.down(at), d.painter.real(x + p.wide))
+                let thick = (d.painter.scale + 0.5).to_i32()
+                d.painter.canvas.fill(rx, ry, rw, ry + thick, 0.0, if p.kind == .Link { (color & 0xffffff) | 0x66000000 } else { color })
+            }
+        }
+    }
+    if a == b && d.window.focused {
+        let r = rows[row_at(rows, d.field.caret)]
+        let x = side + across(mut d.painter, d.field.text, r, d.field.caret, z)
+        d.painter.caret(x, top + r.y + r.high / 2, (letters(r.level, .Plain, z).0 * 0.65).to_i32())
+    }
+    d.rows = rows
+    d.painter.clip(0, 0)
+}

@@ -1,0 +1,66 @@
+namespace bloodcast.notes
+
+priv fn with(text: str, from: u64, to: u64) -> bloodcast.edit.Field {
+    let f = bloodcast.edit.Field.new()
+    f.lines = true
+    f.set(text)
+    f.anchor = from
+    f.caret = to
+    f
+}
+
+test "enter goes on with a list, counts up, unticks, and an empty sign ends it" {
+    for (before, after) in [("- a", "- a\n- "), ("9. a", "9. a\n10. "), ("  - [x] a", "  - [x] a\n  - [ ] "), ("- a\n- ", "- a\n"), ("a", "a\n")] {
+        let f = with(before, before.len(), before.len())
+        enter(mut f)
+        assert f.text == after
+    }
+}
+
+test "signs go around the selection and off again, and the words stay selected" {
+    let f = with("say über this", 4, 9)
+    wrap(mut f, "**")
+    assert f.text == "say **über** this"
+    assert f.selected() == "über"
+    wrap(mut f, "**")
+    assert f.text == "say über this"
+    assert f.selected() == "über"
+}
+
+test "a line has one sign at a time, and the same one twice takes it off" {
+    let f = with("one\ntwo", 0, 7)
+    prefix(mut f, "- ")
+    assert f.text == "- one\n- two"
+    prefix(mut f, "1. ")
+    assert f.text == "1. one\n2. two"
+    prefix(mut f, "1. ")
+    assert f.text == "one\ntwo"
+}
+
+test "ticking keeps the caret in its place, also at the very start" {
+    let f = with("- [ ] é", 8, 8)
+    tick(mut f, 8)
+    assert f.text == "- [x] é"
+    assert f.caret == 8
+    let g = with("- [ ] a", 0, 0)
+    tick(mut g, 0)
+    assert g.text == "- [x] a"
+}
+
+test "the parts of a line cover it without gaps, whatever is in it" {
+    for line in ["**a** and *b*", "a * b * c", "snake_case_name", "[x](", "[t](https://a.b) ==é==", "`", "- [ ] **", "****", "see https://a.b/c_d_e now"] {
+        let at: u64 = 0
+        for p in style(line, false).parts {
+            assert p.from == at
+            at = p.to
+        }
+        assert at == line.len()
+    }
+    assert style("snake_case_name", false).parts.len() == 1
+    assert address_at("go [there](https://a.b) now", 5) == "https://a.b"
+}
+
+test "the title is the first line with words, without its signs" {
+    assert title_of("\n\n## **Plan** for `x`\nmore") == "Plan for x"
+    assert title_of("  \n") == "Untitled"
+}

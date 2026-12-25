@@ -1,0 +1,306 @@
+/// The lists that cover a note: all notes, what can be done, and what was deleted.
+namespace bloodcast.notes
+
+pub struct Choice { pub id: str, pub title: str, pub icon: str = "", pub keys: str = "", pub right: str = "", pub words: str = "", pub danger: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum About { Notes, Actions, Deleted }
+
+pub struct Sheet {
+    about: About
+    field: bloodcast.edit.Field = bloodcast.edit.Field.new()
+    all: Vec<Choice>
+    rows: Vec<Choice>
+    selected: u64 = 0
+    scroll: i32 = 0
+    follow: bool = true
+}
+
+priv const TOP: i32 = HEAD + 42
+
+pub fn Sheet.new(move about: About, all: Vec<Choice>) -> Sheet { Sheet { about, rows: all.clone(), all: all.clone() } }
+
+pub fn Sheet.filter(mut s: Sheet) {
+    let want = s.field.text.trim().lower()
+    let found: Vec<(u64, u64)> = []
+    for i in 0..s.all.len() {
+        let c = s.all[i].clone()
+        let fits = bloodcast.launcher.fit(c.title.lower(), want)
+        if fits == 0 && c.words.lower().contains(want) { fits = 1 }
+        if fits > 0 { found.push((u64.MAX - fits, i)) }
+    }
+    if !want.is_empty() { found.sort_by_key(|f| f) }
+    s.rows = []
+    for (_, i) in found { s.rows.push(s.all[i].clone()) }
+    s.selected = 0
+    s.scroll = 0
+}
+
+pub fn Sheet.row_under(s: Sheet, y: f32) -> Option<u64> {
+    let down = y.to_i32() - TOP - 6 + s.scroll
+    if y.to_i32() < TOP || down < 0 { return .None }
+    let at = (down / ROW).to_u64()
+    if at < s.rows.len() { .Some(at) } else { .None }
+}
+
+/// Like the launcher's, with the digits as Shift changes them.
+priv fn hit(keys: str, sym: u32, held: u32) -> bool {
+    if held == bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT {
+        let digit: u32 = match sym { '&' => '7', '*' => '8', '(' => '9', _ => sym }
+        return bloodcast.launcher.pressed(keys, digit, held)
+    }
+    if sym == '+' && held & bloodcast.wayland.CTRL != 0 { return keys == "Ctrl =" }
+    bloodcast.launcher.pressed(keys, sym, held)
+}
+
+pub fn Desk.actions(d: Desk) -> Vec<Choice> {
+    let pinned = d.library.state.pinned.any(|p| p == d.id)
+    [
+        Choice { id: "new", title: "New Note", icon: "plus", keys: "Ctrl N" },
+        Choice { id: "sheet-browse", title: "Browse Notes", icon: "menu", keys: "Ctrl P" },
+        Choice { id: "sheet-actions", title: "Actions", icon: "command", keys: "Ctrl K" },
+        Choice { id: "pin", title: if pinned { "Unpin Note" } else { "Pin Note" }, icon: "pin", keys: "Ctrl Shift P" },
+        Choice { id: "copy", title: "Copy Note", icon: "copy", keys: "Ctrl Shift C" },
+        Choice { id: "duplicate", title: "Duplicate Note", icon: "copy", keys: "Ctrl D" },
+        Choice { id: "tick", title: "Toggle Task", icon: "check", keys: "Ctrl ↵" },
+        Choice { id: "bold", title: "Bold", icon: "text", keys: "Ctrl B" },
+        Choice { id: "italic", title: "Italic", icon: "text", keys: "Ctrl I" },
+        Choice { id: "strike", title: "Strikethrough", icon: "text", keys: "Ctrl Shift S" },
+        Choice { id: "code", title: "Inline Code", icon: "text", keys: "Ctrl E" },
+        Choice { id: "link", title: "Link", icon: "link", keys: "Ctrl L" },
+        Choice { id: "visit", title: "Open Link", icon: "open", keys: "Ctrl O" },
+        Choice { id: "h1", title: "Heading 1", icon: "text", keys: "Ctrl Alt 1" },
+        Choice { id: "h2", title: "Heading 2", icon: "text", keys: "Ctrl Alt 2" },
+        Choice { id: "h3", title: "Heading 3", icon: "text", keys: "Ctrl Alt 3" },
+        Choice { id: "quote", title: "Quote", icon: "text", keys: "Ctrl Shift B" },
+        Choice { id: "block", title: "Code Block", icon: "snippet", keys: "Ctrl Alt C" },
+        Choice { id: "numbers", title: "Ordered List", icon: "menu", keys: "Ctrl Shift 7" },
+        Choice { id: "dots", title: "Bullet List", icon: "menu", keys: "Ctrl Shift 8" },
+        Choice { id: "tasks", title: "Task List", icon: "check", keys: "Ctrl Shift 9" },
+        Choice { id: "back", title: "Previous Note", icon: "back", keys: "Ctrl [" },
+        Choice { id: "forward", title: "Next Note", icon: "arrow", keys: "Ctrl ]" },
+        Choice { id: "larger", title: "Zoom In", icon: "plus", keys: "Ctrl =" },
+        Choice { id: "smaller", title: "Zoom Out", icon: "search", keys: "Ctrl -" },
+        Choice { id: "zoom-reset", title: "Reset Zoom", icon: "reset", keys: "Ctrl 0" },
+        Choice { id: "file", title: "Open Notes Folder", icon: "folder", keys: "Ctrl Shift F" },
+        Choice { id: "sheet-deleted", title: "Recently Deleted", icon: "trash" },
+        Choice { id: "delete", title: "Delete Note", icon: "trash", keys: "Ctrl Shift X", danger: true }
+    ]
+}
+
+priv fn ago(then: u64, now: u64) -> str {
+    let s = if now > then { now - then } else { 0 }
+    if s < 60 { "Now" } else if s < 3600 { "${s / 60} min" } else if s < 86400 { "${s / 3600} h" } else { "${s / 86400} d" }
+}
+
+pub fn Desk.browse(mut d: Desk) needs { Desktop } {
+    d.keep()
+    let now = seconds()
+    let list: Vec<Choice> = []
+    for n in d.library.list {
+        if n.text.trim().is_empty() { continue }
+        list.push(Choice { id: "open:${n.id}", title: title_of(n.text), icon: if n.pinned { "pin" } else { "file" }, right: if n.id == d.id { "Current" } else { ago(n.when, now) }, words: n.text.clone() })
+    }
+    d.sheet = .Some(Sheet.new(.Notes, list))
+}
+
+pub fn Desk.deleted(mut d: Desk) needs { Desktop } {
+    let now = seconds()
+    let list: Vec<(u64, Choice)> = []
+    let files: Vec<std.sys.DirEntry> = std.sys.Fs.list("${dir()}/deleted") ?? []
+    for f in files {
+        if !f.name.ends_with(".md") { continue }
+        let path = "${dir()}/deleted/${f.name}"
+        let text = std.sys.Fs.read_text(path) ?? ""
+        list.push((changed(path), Choice { id: "restore:${f.name[0..f.name.len() - 3]}", title: title_of(text), icon: "reset", right: ago(changed(path), now), words: text }))
+    }
+    list.sort_by_key(|p| (u64.MAX - p.0, p.1.id.clone()))
+    let all: Vec<Choice> = []
+    for (_, c) in list { all.push(c.clone()) }
+    d.sheet = .Some(Sheet.new(.Deleted, all))
+}
+
+/// Do what a row of a list stands for.
+pub fn Desk.choose(mut d: Desk, id: str) needs { Desktop } {
+    d.sheet = .None
+    d.dirty = true
+    if id.starts_with("open:") {
+        d.open(id[5..id.len()].clone())
+    } else if id.starts_with("restore:") {
+        let name = id[8..id.len()].clone()
+        let text = std.sys.Fs.read_text("${dir()}/deleted/$name.md") ?? ""
+        save(name, text)
+        std.sys.Fs.remove("${dir()}/deleted/$name.md") ?? ()
+        d.library.list.push(Note { id: name.clone(), text, when: seconds() })
+        d.open(name)
+    } else {
+        d.carry(id)
+    }
+}
+
+pub fn Desk.carry(mut d: Desk, id: str) needs { Desktop } {
+    d.dirty = true
+    let shown = if d.sheet is .Some(s) { match s.about { .Notes => "sheet-browse", .Actions => "sheet-actions", .Deleted => "sheet-deleted" } } else { "" }
+    d.sheet = .None
+    if id == shown { return }
+    match id {
+        "close" => d.quit = true
+        "new" => d.fresh()
+        "sheet-browse" => d.browse()
+        "sheet-actions" => {
+            let all = d.actions()
+            all.retain(|c| c.id != "sheet-actions")
+            d.sheet = .Some(Sheet.new(.Actions, all))
+        }
+        "sheet-deleted" => d.deleted()
+        "pin" => {
+            d.keep()
+            d.library.toggle_pin(d.id)
+            d.library.save_state()
+            d.say(if d.library.state.pinned.any(|p| p == d.id) { "Pinned" } else { "Unpinned" })
+        }
+        "copy" => {
+            d.window.set_clipboard(d.field.text)
+            d.say("Copied")
+        }
+        "duplicate" => {
+            let text = d.field.text.clone()
+            if text.trim().is_empty() { return }
+            d.fresh()
+            d.field.insert(text)
+        }
+        "tick" => tick(mut d.field, d.field.caret)
+        "bold" => wrap(mut d.field, "**")
+        "italic" => wrap(mut d.field, "*")
+        "strike" => wrap(mut d.field, "~~")
+        "code" => wrap(mut d.field, "`")
+        "link" => {
+            let some = d.field.selected()
+            let copied = d.window.copied_text().trim().clone()
+            let address = if copied.starts_with("http") && !copied.contains("\n") { copied } else { "" }
+            d.field.insert("[$some]($address)")
+            // Where something is still missing.
+            let at = if some.is_empty() { d.field.caret - address.len() - 3 } else { d.field.caret - 1 }
+            d.field.caret = at
+            d.field.anchor = at
+        }
+        "visit" => d.visit(d.field.caret)
+        "h1" => prefix(mut d.field, "# ")
+        "h2" => prefix(mut d.field, "## ")
+        "h3" => prefix(mut d.field, "### ")
+        "quote" => prefix(mut d.field, "> ")
+        "numbers" => prefix(mut d.field, "1. ")
+        "dots" => prefix(mut d.field, "- ")
+        "tasks" => prefix(mut d.field, "- [ ] ")
+        "block" => {
+            let some = d.field.selected()
+            d.field.insert("```\n$some\n```")
+            d.field.caret -= 4
+            d.field.anchor = d.field.caret
+        }
+        "back" => d.step(true)
+        "forward" => d.step(false)
+        "larger" => if d.library.state.zoom < 200 { d.library.state.zoom += 10 }
+        "smaller" => if d.library.state.zoom > 60 { d.library.state.zoom -= 10 }
+        "zoom-reset" => d.library.state.zoom = 100
+        "file" => {
+            d.keep()
+            bloodcast.launch(["xdg-open", dir()])
+        }
+        "delete" => d.delete(d.id.clone())
+        _ => {}
+    }
+    d.touched()
+}
+
+pub fn Desk.sheet_key(mut d: Desk, sym: u32, mods: u32, typed: str) needs { Desktop } {
+    let .Some(now) = d.sheet else { return }
+    let s = now.clone()
+    let held = mods & (bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT | bloodcast.wayland.ALT | bloodcast.wayland.SUPER)
+    d.dirty = true
+    if sym == ESCAPE {
+        d.sheet = .None
+        return
+    }
+    let some = s.selected < s.rows.len()
+    let last = if s.rows.is_empty() { 0 } else { s.rows.len() - 1 }
+    if sym == DOWN || sym == UP {
+        s.selected = if sym == DOWN { if s.selected >= last { 0 } else { s.selected + 1 } } else if s.selected == 0 { last } else { s.selected - 1 }
+        s.follow = true
+        d.sheet = .Some(s)
+        return
+    }
+    if sym == 0xff0d || sym == 0xff8d {
+        if some { d.choose(s.rows[s.selected].id.clone()) }
+        return
+    }
+    if s.about == .Notes && some && hit("Ctrl Shift X", sym, held) {
+        d.delete(s.rows[s.selected].id[5..s.rows[s.selected].id.len()].clone())
+        d.browse()
+        return
+    }
+    for a in d.actions() {
+        // The shortcuts keep working from here.
+        if a.keys != "Ctrl E" && hit(a.keys, sym, held) {
+            d.carry(a.id)
+            return
+        }
+    }
+    match bloodcast.launcher.line_key(mut s.field, sym, held, typed) {
+        .Changed => s.filter()
+        .Copy(text) => {
+            d.window.set_clipboard(text)
+            s.filter()
+        }
+        .Paste => {
+            s.field.insert(d.window.copied_text())
+            s.filter()
+        }
+        _ => {}
+    }
+    d.sheet = .Some(s)
+}
+
+pub fn Desk.draw_sheet(mut d: Desk, now: Sheet) -> Sheet needs { Desktop } {
+    let s = now.clone()
+    let look = d.painter.look
+    let hint = match s.about { .Notes => "Search notes...", .Actions => "Search actions...", .Deleted => "Search deleted notes..." }
+    d.painter.input(s.field, hint, SIDE.to_f32(), HEAD + 20, (WIDE - 2 * SIDE).to_f32(), 15.0, d.window.focused)
+    d.painter.rule(0, TOP, WIDE)
+    if s.rows.is_empty() {
+        let w = d.painter.width("No Results", 13.5, 500)
+        d.painter.text("No Results", (WIDE.to_f32() - w) / 2.0, (TOP + d.high) / 2, 13.5, 500, look.muted, 0.0)
+        return s
+    }
+    let room = d.high - TOP - 12
+    let whole = s.rows.len().to_i32() * ROW
+    if s.follow {
+        s.follow = false
+        let y = s.selected.to_i32() * ROW
+        if y < s.scroll { s.scroll = y }
+        if y + ROW > s.scroll + room { s.scroll = y + ROW - room }
+    }
+    if s.scroll > whole - room { s.scroll = whole - room }
+    if s.scroll < 0 { s.scroll = 0 }
+    d.painter.clip(TOP + 1, d.high - 1)
+    for i in 0..s.rows.len() {
+        let y = TOP + 6 + i.to_i32() * ROW - s.scroll
+        if y + ROW < TOP || y > d.high { continue }
+        let c = s.rows[i].clone()
+        let cy = y + ROW / 2
+        if i == s.selected { d.painter.box(8, y, WIDE - 16, ROW, 8, look.selected) }
+        let color = if c.danger { look.danger } else { look.text }
+        d.painter.glyph(c.icon, 20, cy - 8, 16, if c.danger { look.danger } else { look.muted })
+        let right = (WIDE - 20).to_f32()
+        if !c.keys.is_empty() { right = d.painter.caps(c.keys, right, cy) - 8.0 }
+        if !c.right.is_empty() {
+            let w = d.painter.width(c.right, 12.0, 400)
+            right -= w
+            d.painter.text(c.right, right, cy, 12.0, 400, look.muted, 0.0)
+            right -= 10.0
+        }
+        d.painter.text(c.title, 46.0, cy, 13.5, 500, color, right - 46.0)
+    }
+    d.painter.clip(0, 0)
+    s
+}

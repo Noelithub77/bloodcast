@@ -197,7 +197,7 @@ pub fn Launcher.search_section(mut l: Launcher, section: str, want: str) {
             continue
         }
         let title = l.fits(l.items[i].title.lower(), want) * 4
-        let score = if title > 0 { title } else if l.items[i].subtitle.lower().contains(want) { 1000 } else { 0 }
+        let score = if title > 0 { title } else if l.items[i].subtitle.lower().contains(want) || (section == bloodcast.sources.NOTES && l.items[i].words.lower().contains(want)) { 1000 } else { 0 }
         if score > 0 {
             scores.push((1_000_000 - score, i))
         }
@@ -224,7 +224,7 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
     match l.page {
         .Clips => 'c'
         .Snippets => 'n'
-        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else if s == bloodcast.sources.PORTS { 'o' } else if s == bloodcast.sources.QUICKLINKS { 'l' } else { 'w' }
+        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else if s == bloodcast.sources.PORTS { 'o' } else if s == bloodcast.sources.QUICKLINKS { 'l' } else if s == bloodcast.sources.NOTES { 'b' } else { 'w' }
         .Programs => 'p'
         .TrayMenu => 'y'
         .Settings => 'g'

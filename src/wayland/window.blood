@@ -7,6 +7,8 @@ pub enum Event {
     Key { sym: u32, mods: u32, typed: str }
     Move { x: f32, y: f32 }
     Click { x: f32, y: f32 }
+    /// The button came up again.
+    Release
     Scroll(f32)
     /// A click outside the panel, or the compositor took the panel away.
     Dismiss
@@ -18,6 +20,8 @@ pub enum Event {
     Alarm
     /// The time set with `Window.tick_in` is over.
     Tick
+    /// The time set with `Window.blink_in` is over.
+    Blink
     /// Somebody copied something. An empty form says it is nothing we may or can keep.
     Copied { form: str, data: Vec<u8> }
     /// The clipboard is empty, often because the program that filled it closed.
@@ -51,10 +55,17 @@ priv struct Layer {
 }
 
 priv const POINTER_CURSOR: u32 = 1
+priv const TOP: u32 = 2
 priv const OVERLAY: u32 = 3
+priv const KEYBOARD_ON_CLICK: u32 = 2
 priv const KEYBOARD_EXCLUSIVE: u32 = 1
 
 pub struct Window {
+    /// A small window that stays while the person works elsewhere, at this place from the top and
+    /// the right side of the screen.
+    pub floating: bool = false
+    pub top: i32 = 0
+    pub right: i32 = 0
     priv socket: Socket
     priv control: i32
     /// Somebody connected to `control` who has not said anything yet, or -1.
@@ -71,6 +82,9 @@ pub struct Window {
     /// When to send `.Alarm`, in nanoseconds; 0 for never.
     priv alarm: u64 = 0
     priv tick: u64 = 0
+    priv blink: u64 = 0
+    /// A floating window has the keyboard.
+    pub focused: bool = false
     /// Something is being made beside us, so look again soon.
     pub expecting: bool = false
     priv events: Vec<Event> = []
@@ -361,7 +375,17 @@ priv fn Window.hear_keyboard(mut w: Window, mut m: Message) needs { System } {
             }
             std.sys.Fs.close(move file) ?? ()
         }
-        2 => w.repeat_stop()
+        1 if w.floating => {
+            w.focused = true
+            w.events.push(.Redraw)
+        }
+        2 => {
+            w.repeat_stop()
+            if w.floating {
+                w.focused = false
+                w.events.push(.Redraw)
+            }
+        }
         3 => {
             let _ = m.u()
             let _ = m.u()
@@ -431,7 +455,11 @@ priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
             let _ = m.u()
             let _ = m.u()
             let button = m.u()
-            if m.u() != 1 || w.under == 0 {
+            if m.u() != 1 {
+                if button == 0x110 { w.events.push(.Release) }
+                return
+            }
+            if w.under == 0 {
                 return
             }
             if w.under == w.outside.surface {
@@ -455,7 +483,7 @@ priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
 priv fn Window.layer(mut w: Window, name: str) -> Layer {
     let l = Layer { surface: w.id(), role: w.id(), viewport: w.id() }
     w.socket.request(w.compositor, 0, [.U(l.surface)])
-    w.socket.request(w.layers, 0, [.U(l.role), .U(l.surface), .U(0), .U(OVERLAY), .S(name.clone())])
+    w.socket.request(w.layers, 0, [.U(l.role), .U(l.surface), .U(0), .U(if w.floating { TOP } else { OVERLAY }), .S(name.clone())])
     w.socket.request(w.viewporter, 1, [.U(l.viewport), .U(l.surface)])
     // Ignore the space bars reserve.
     w.socket.request(l.role, 2, [.I(-1)])
@@ -490,19 +518,21 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         w.scale120 = w.panel_x.scale120
         return shown
     }
-    w.outside = w.layer("bloodcast-outside")
-    w.socket.request(w.outside.role, 1, [.U(15)])
-    w.socket.request(w.outside.surface, 6, [])
-
-    w.panel = w.layer("bloodcast")
+    if !w.floating {
+        w.outside = w.layer("bloodcast-outside")
+        w.socket.request(w.outside.role, 1, [.U(15)])
+        w.socket.request(w.outside.surface, 6, [])
+    }
+    w.panel = w.layer(if w.floating { "bloodcast-notes" } else { "bloodcast" })
     w.socket.request(w.panel.role, 0, [.U(wide.to_u32()), .U(high.to_u32())])
-    w.socket.request(w.panel.role, 4, [.U(KEYBOARD_EXCLUSIVE)])
-    w.socket.request(w.panel.viewport, 2, [.I(wide), .I(high)])
-    let solid = w.id()
-    w.socket.request(w.compositor, 1, [.U(solid)])
-    w.socket.request(solid, 1, [.I(margin), .I(margin), .I(wide - 2 * margin), .I(high - 2 * margin)])
-    w.socket.request(w.panel.surface, 5, [.U(solid)])
-    w.socket.request(solid, 0, [])
+    // A floating window gets the keyboard as it appears, and gives it up to a click elsewhere.
+    w.socket.request(w.panel.role, 4, [.U(if w.floating { KEYBOARD_ON_CLICK } else { KEYBOARD_EXCLUSIVE })])
+    if w.floating {
+        // The top right corner.
+        w.socket.request(w.panel.role, 1, [.U(9)])
+        w.put(margin)
+    }
+    w.cut(wide, high, margin)
     if w.scaler != 0 {
         w.panel_scale = w.id()
         w.socket.request(w.scaler, 1, [.U(w.panel_scale), .U(w.panel.surface)])
@@ -520,6 +550,41 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         w.commit(w.outside, w.clear, 0, 1, 1)
     }
     true
+}
+
+/// How large the panel is, and where it can be clicked.
+priv fn Window.cut(mut w: Window, wide: i32, high: i32, margin: i32) {
+    w.socket.request(w.panel.viewport, 2, [.I(wide), .I(high)])
+    let solid = w.id()
+    w.socket.request(w.compositor, 1, [.U(solid)])
+    w.socket.request(solid, 1, [.I(margin), .I(margin), .I(wide - 2 * margin), .I(high - 2 * margin)])
+    w.socket.request(w.panel.surface, 5, [.U(solid)])
+    w.socket.request(solid, 0, [])
+}
+
+priv fn Window.put(mut w: Window, margin: i32) { w.socket.request(w.panel.role, 3, [.I(w.top - margin), .I(w.right - margin), .I(0), .I(0)]) }
+
+/// Move a floating window to `top` and `right`; seen at once.
+pub fn Window.move_to(mut w: Window, top: i32, right: i32, margin: i32) needs { System } {
+    if w.panel.surface == 0 {
+        return
+    }
+    w.top = top
+    w.right = right
+    w.put(margin)
+    w.socket.request(w.panel.surface, 6, [])
+    // Places are told from the corner of the window. Those from before it moved mean nothing now.
+    let _ = w.settle()
+    while !w.events.is_empty() && w.events[w.events.len() - 1] is .Move { x: _, y: _ } { let _ = try w.events.pop() }
+}
+
+/// Another size from the next picture on.
+pub fn Window.resize(mut w: Window, wide: i32, high: i32, margin: i32) {
+    if w.panel.surface == 0 {
+        return
+    }
+    w.socket.request(w.panel.role, 0, [.U(wide.to_u32()), .U(high.to_u32())])
+    w.cut(wide, high, margin)
 }
 
 pub fn Window.hide(mut w: Window) needs { System } {
@@ -555,6 +620,7 @@ pub fn Window.hide(mut w: Window) needs { System } {
     w.last = []
     w.panel_scale = 0
     w.under = 0
+    w.focused = false
     w.starved = false
     w.shown = 0
     let _ = w.socket.flush()
@@ -673,7 +739,7 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
             return .None
         }
         let now = std.sys.Clock.now()
-        let timers = sooner(sooner(w.alarm, w.repeat_at), w.tick)
+        let timers = sooner(sooner(sooner(w.alarm, w.repeat_at), w.tick), w.blink)
         let next = sooner(sooner(timers, if w.expecting { now + 3_000_000 } else { 0 }), if w.panel_x.reading { 0 } else { w.frame })
         let limit: Option<u64> = if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) }
         let ready: Vec<std.sys.PollEvent> = []
@@ -729,6 +795,10 @@ priv fn Window.ring(mut w: Window) needs { std.sys.Clock } {
         w.tick = 0
         w.events.push(.Tick)
     }
+    if w.blink != 0 && std.sys.Clock.now() >= w.blink {
+        w.blink = 0
+        w.events.push(.Blink)
+    }
     if w.frame != 0 && !w.panel_x.reading && std.sys.Clock.now() >= w.frame {
         w.frame = 0
         w.events.push(.Frame)
@@ -743,7 +813,7 @@ priv fn Window.wait_windows(mut w: Window) needs { System } {
     }
     w.pace = false
     let now = std.sys.Clock.now()
-    let next = sooner(if w.expecting { now + 3_000_000 } else { 0 }, sooner(w.alarm, w.tick))
+    let next = sooner(if w.expecting { now + 3_000_000 } else { 0 }, sooner(sooner(w.alarm, w.tick), w.blink))
     w.panel_win.wait(if paced { 0 } else if next == 0 { 0xffffffff } else if next <= now { 0 } else { ((next - now) / 1_000_000 + 1).to_u32() })
     for n in std.mem.take(mut w.panel_win.news) {
         w.events.push(match n {
@@ -768,6 +838,9 @@ priv fn sooner(a: u64, b: u64) -> u64 { if a == 0 || (b != 0 && b < a) { b } els
 
 /// Ask for a `.Tick`, which nothing else uses up.
 pub fn Window.tick_in(mut w: Window, ms: u64) needs { std.sys.Clock } { w.tick = std.sys.Clock.now() + ms * 1_000_000 }
+
+/// Ask for a `.Blink`; 0 calls it off.
+pub fn Window.blink_in(mut w: Window, ms: u64) needs { std.sys.Clock } { w.blink = if ms == 0 { 0 } else { std.sys.Clock.now() + ms * 1_000_000 } }
 
 /// Ask for an `.Alarm`. A later call replaces an earlier one; 0 calls it off.
 pub fn Window.wake_in(mut w: Window, ms: u64) needs { std.sys.Clock } {

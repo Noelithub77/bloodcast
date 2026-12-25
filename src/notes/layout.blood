@@ -1,0 +1,164 @@
+/// Where every letter of a note stands. The signs of Markdown hide on all lines but the caret's.
+namespace bloodcast.notes
+
+pub struct Piece {
+    /// Bytes of the whole text.
+    pub from: u64
+    pub to: u64
+    pub kind: Kind
+    pub x: f32
+    pub wide: f32 = 0.0
+}
+
+/// One line on the screen. A long line of the note takes several.
+pub struct Row {
+    pub from: u64
+    pub to: u64
+    pub y: i32
+    pub high: i32
+    pub level: u64
+    pub done: bool = false
+    pub pieces: Vec<Piece> = []
+}
+
+/// Room for a box or a dot in front of a line.
+priv const SIGN: f32 = 24.0
+
+/// The size and weight letters of `kind` have on a line of this level.
+pub fn letters(level: u64, kind: Kind, zoom: f32) -> (f32, i32) {
+    let size: f32 = match level { 1 => 23.0, 2 => 19.0, 3 => 16.5, 5 => 13.0, _ => 14.5 }
+    if level == 5 { return (size * zoom, bloodcast.draw.MONO) }
+    let weight: i32 = if level >= 1 && level <= 3 { 600 } else { 400 }
+    match kind {
+        .Code => (size * 0.92 * zoom, bloodcast.draw.MONO)
+        .Bold => (size * zoom, 600)
+        .Italic => (size * zoom, bloodcast.draw.ITALIC)
+        _ => (size * zoom, weight)
+    }
+}
+
+priv fn height(level: u64, zoom: f32) -> i32 {
+    let h: f32 = match level { 1 => 33.0, 2 => 28.0, 3 => 25.0, 5 => 20.0, _ => 23.0 }
+    (h * zoom + 0.5).to_i32()
+}
+
+/// Lines `room` wide. `caret` decides which line shows its signs.
+pub fn lay(mut p: bloodcast.draw.Painter, text: str, caret: u64, room: f32, zoom: f32) -> Vec<Row> needs { bloodcast.draw.Disk } {
+    let rows: Vec<Row> = []
+    let (at, y): (u64, i32) = (0, 0)
+    let code = false
+    for line in text.split("\n") {
+        let fence = line.starts_with("```") || line.starts_with("~~~")
+        let s = style(line, code && !fence)
+        if fence { code = !code }
+        let here = caret >= at && caret <= at + line.len()
+        if s.level >= 1 && s.level <= 3 && y > 0 { y += (8.0 * zoom).to_i32() }
+        let high = height(s.level, zoom)
+        let row = Row { from: at, to: at, y, high, level: s.level }
+        let start: f32 = if s.level == 4 { 14.0 } else if s.level == 5 { 10.0 } else { 0.0 }
+        let x = start
+        for part in s.parts {
+            if part.kind == .Box || part.kind == .Done || part.kind == .Dot {
+                let deep = spaces(line).to_f32() * 9.0
+                row.done = part.kind == .Done
+                row.pieces.push(Piece { from: at, to: at + part.to, kind: part.kind, x: deep, wide: SIGN })
+                start = deep + SIGN
+                x = start
+                row.to = at + part.to
+                continue
+            }
+            if part.kind == .Mark && !here && s.level < 5 {
+                row.pieces.push(Piece { from: at + part.from, to: at + part.to, kind: .Mark, x })
+                row.to = at + part.to
+                continue
+            }
+            let (size, weight) = letters(s.level, part.kind, zoom)
+            let i = part.from
+            while i < part.to {
+                let word = i
+                while word < part.to && line.byte(word) != ' ' { word += 1 }
+                let next = word
+                while next < part.to && line.byte(next) == ' ' { next += 1 }
+                let wide = p.width(line[i..word].clone(), size, weight)
+                if x + wide > room && x > start {
+                    let done = row.done
+                    rows.push(move row)
+                    y += high
+                    row = Row { from: at + i, to: at + i, y, high, level: s.level, done }
+                    x = start
+                }
+                if wide > room - start {
+                    // One word longer than the line, such as an address.
+                    word = i
+                    while word < next {
+                        let more = word + std.text.decode_char(line, word).len
+                        if word > i && x + p.width(line[i..more].clone(), size, weight) > room { break }
+                        word = more
+                    }
+                    next = word
+                }
+                let all = p.width(line[i..next].clone(), size, weight)
+                let last = row.pieces.len()
+                if last > 0 && row.pieces[last - 1].kind == part.kind && row.pieces[last - 1].to == at + i {
+                    row.pieces[last - 1].to = at + next
+                    row.pieces[last - 1].wide += all
+                } else {
+                    row.pieces.push(Piece { from: at + i, to: at + next, kind: part.kind, x, wide: all })
+                }
+                x += all
+                i = next
+                row.to = at + next
+            }
+        }
+        rows.push(move row)
+        y += high
+        at += line.len() + 1
+    }
+    rows
+}
+
+/// The row a place in the text is on.
+pub fn row_at(rows: Vec<Row>, at: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..rows.len() { if rows[i].from <= at { found = i } }
+    found
+}
+
+/// How far from the left a place on a row is.
+pub fn across(mut p: bloodcast.draw.Painter, text: str, r: Row, at: u64, zoom: f32) -> f32 needs { bloodcast.draw.Disk } {
+    let x: f32 = if r.level == 4 { 14.0 } else if r.level == 5 { 10.0 } else { 0.0 }
+    for i in r.pieces {
+        if at < i.from { return x }
+        if at >= i.to || i.wide == 0.0 {
+            x = i.x + i.wide
+            continue
+        }
+        if i.kind == .Box || i.kind == .Done || i.kind == .Dot { return i.x }
+        let (size, weight) = letters(r.level, i.kind, zoom)
+        return i.x + p.width(text[i.from..at].clone(), size, weight)
+    }
+    x
+}
+
+/// The place in the text nearest to `x` on a row.
+pub fn nearest(mut p: bloodcast.draw.Painter, text: str, r: Row, x: f32, zoom: f32) -> u64 needs { bloodcast.draw.Disk } {
+    let best = r.from
+    for i in r.pieces {
+        best = i.to
+        if i.wide == 0.0 || x > i.x + i.wide { continue }
+        if i.kind == .Box || i.kind == .Done || i.kind == .Dot { return i.to }
+        let (size, weight) = letters(r.level, i.kind, zoom)
+        let at = i.from
+        let left = i.x
+        while at < i.to {
+            let next = at + std.text.decode_char(text, at).len
+            let right = i.x + p.width(text[i.from..next].clone(), size, weight)
+            if x < (left + right) / 2.0 { return at }
+            left = right
+            at = next
+        }
+        return at
+    }
+    // The space a line was broken at belongs to the end of it.
+    if best > r.from && best < text.len() && text.byte(best - 1) == ' ' && text.byte(best) != '\n' { best - 1 } else { best }
+}

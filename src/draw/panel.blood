@@ -6,6 +6,11 @@ priv const RADIUS: i32 = 12
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
     pub scale: f32 = 0.0
+    /// The panel without its shadow.
+    priv wide: i32 = WIDTH
+    priv high: i32 = HEIGHT
+    /// The caret is in the dark half of its blinking.
+    pub caret_off: bool = false
     /// Everything is drawn this many real pixels further down.
     pub lift: i32 = 0
     pub moves: Moves = Moves {}
@@ -151,9 +156,10 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
 }
 
 pub fn Painter.caret(mut p: Painter, x: f32, cy: i32, high: i32) {
+    if p.caret_off { return }
     let (x0, y0, y1) = (p.real(x), p.down(cy - high), p.down(cy + high))
-    let wide = (1.5 * p.scale + 0.5).to_i32()
-    p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, p.look.text)
+    let wide = (2.0 * p.scale + 0.5).to_i32()
+    p.canvas.fill(x0, y0, x0 + wide, y1, p.scale, p.look.caret)
 }
 
 /// Where each line of `text` starts and ends when it may be `room` wide; at most `most` lines.
@@ -161,17 +167,25 @@ pub fn Painter.wrap(mut p: Painter, text: str, size: f32, room: f32, most: u64) 
     p.fonts.wrap(text, size * p.scale, room * p.scale, most)
 }
 
-priv fn Painter.real(p: Painter, x: f32) -> i32 { ((x + MARGIN.to_f32()) * p.scale).to_i32() }
+pub fn Painter.real(p: Painter, x: f32) -> i32 { ((x + MARGIN.to_f32()) * p.scale).to_i32() }
 
-priv fn Painter.prepare(mut p: Painter, scale120: u32) {
+/// Draw a panel of another size from now on.
+pub fn Painter.resize(mut p: Painter, wide: i32, high: i32) {
+    if p.wide != wide || p.high != high { p.scale = 0.0 }
+    p.wide = wide
+    p.high = high
+}
+
+/// Start a picture with nothing but the panel.
+pub fn Painter.prepare(mut p: Painter, scale120: u32) {
     let scale = scale120.to_f32() / 120.0
     if p.scale != scale {
         p.scale = scale
         // The compositor divides by the scale and rounds half up, so the buffer has to agree.
-        let w = ((WIDTH + 2 * MARGIN).to_f32() * scale + 0.5).to_i32()
-        let h = ((HEIGHT + 2 * MARGIN).to_f32() * scale + 0.5).to_i32()
+        let w = ((p.wide + 2 * MARGIN).to_f32() * scale + 0.5).to_i32()
+        let h = ((p.high + 2 * MARGIN).to_f32() * scale + 0.5).to_i32()
         let c = Canvas.new(w, h)
-        let (x0, y0, x1, y1) = (p.at(0), p.at(0), p.at(WIDTH), p.at(HEIGHT))
+        let (x0, y0, x1, y1) = (p.at(0), p.at(0), p.at(p.wide), p.at(p.high))
         let r = RADIUS.to_f32() * scale
         let down = (10.0 * scale).to_i32()
         c.shadow(x0, y0 + down, x1, y1 + down, r, 38.0 * scale, 0.42)

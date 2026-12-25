@@ -1,0 +1,148 @@
+/// Notes are Markdown files in one folder, so that other programs and agents can read and write them.
+/// The first line of a note is its title.
+namespace bloodcast.notes
+
+pub struct Note {
+    /// The file's name without ".md".
+    pub id: str
+    pub text: str
+    /// When it was changed, in seconds.
+    pub when: u64
+    pub pinned: bool = false
+}
+
+pub struct Library {
+    pub list: Vec<Note> = []
+    /// Where the window was and what it showed.
+    pub state: State = State {}
+}
+
+@derive(std.Json)
+pub struct State {
+    pub open: str = ""
+    pub pinned: Vec<str> = []
+    /// From the top and the right side of the screen.
+    pub top: i32 = 60
+    pub right: i32 = 60
+    pub zoom: u64 = 100
+}
+
+/// Deleted notes stay in "deleted" for this many seconds.
+priv const KEPT: u64 = 60 * 86400
+
+pub fn dir() -> str needs { std.sys.Env } { "${bloodcast.sys.data_dir()}/bloodcast/notes" }
+
+pub fn Library.load(now: u64) -> Library needs { std.sys.Fs, std.sys.Env } {
+    let l = Library {}
+    let at = dir()
+    l.state = (try std.json.decode<State>(std.sys.Fs.read_text("$at/.state.json") ?? "{}")).ok() ?? State {}
+    let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(at) ?? []
+    for f in found {
+        if f.name.starts_with(".") || !f.name.ends_with(".md") || f.kind == .Dir { continue }
+        let id = f.name[0..f.name.len() - 3].clone()
+        l.list.push(Note { id: id.clone(), text: std.sys.Fs.read_text("$at/${f.name}") ?? "", when: changed("$at/${f.name}"), pinned: l.state.pinned.any(|p| p == id) })
+    }
+    l.sort()
+    let gone: Vec<std.sys.DirEntry> = std.sys.Fs.list("$at/deleted") ?? []
+    for f in gone {
+        if f.name.ends_with(".md") && changed("$at/deleted/${f.name}") + KEPT < now { std.sys.Fs.remove("$at/deleted/${f.name}") ?? () }
+    }
+    l
+}
+
+priv fn changed(path: str) -> u64 needs { std.sys.Fs } {
+    try { (std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000).to_u64() } catch { _ => 0 }
+}
+
+/// Pinned ones first, in the order they were pinned; then what changed last.
+pub fn Library.sort(mut l: Library) {
+    let pins = l.state.pinned.clone()
+    l.list.sort_by_key(|n| (place_in(pins, n.id), u64.MAX - n.when, n.id.clone()))
+}
+
+priv fn place_in(pins: Vec<str>, id: str) -> u64 {
+    for i in 0..pins.len() { if pins[i] == id { return i } }
+    u64.MAX
+}
+
+pub fn Library.place(l: Library, id: str) -> Option<u64> {
+    for i in 0..l.list.len() { if l.list[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Library.toggle_pin(mut l: Library, id: str) {
+    let had = l.state.pinned.any(|p| p == id)
+    if had { l.state.pinned.retain(|p| p != id) } else { l.state.pinned.push(id.clone()) }
+    if l.place(id) is .Some(i) { l.list[i].pinned = !had }
+    l.sort()
+}
+
+pub fn Library.save_state(l: Library) needs { std.sys.Fs, std.sys.Env } {
+    bloodcast.launcher.replace_file(dir(), ".state.json", "${std.json.encode_pretty(l.state)}\n")
+}
+
+/// Nobody else may read them. An empty note is not kept.
+pub fn save(id: str, text: str) needs { std.sys.Fs, std.sys.Env } {
+    let at = dir()
+    std.sys.Fs.make_dir_all("${bloodcast.sys.data_dir()}/bloodcast") ?? ()
+    std.sys.Fs.create_dir_mode(at, 0o700) ?? ()
+    if text.trim().is_empty() {
+        std.sys.Fs.remove("$at/$id.md") ?? ()
+    } else {
+        bloodcast.launcher.replace_file(at, "$id.md", text)
+    }
+}
+
+pub fn Library.delete(mut l: Library, id: str) needs { std.sys.Fs, std.sys.Env } {
+    let at = dir()
+    std.sys.Fs.make_dir_all("$at/deleted") ?? ()
+    // Written anew, so that its time is when it was deleted.
+    if l.place(id) is .Some(i) {
+        if !l.list[i].text.trim().is_empty() { bloodcast.launcher.replace_file("$at/deleted", "$id.md", l.list[i].text) }
+    }
+    std.sys.Fs.remove("$at/$id.md") ?? ()
+    l.list.retain(|n| n.id != id)
+    l.state.pinned.retain(|p| p != id)
+}
+
+/// The first line with something in it, without its Markdown.
+pub fn title_of(text: str) -> str {
+    for line in text.split("\n") {
+        let t = bare(line)
+        if !t.is_empty() { return t }
+    }
+    "Untitled"
+}
+
+/// What comes after the title, for one line below it.
+pub fn beginning_of(text: str) -> str {
+    let seen = false
+    for line in text.split("\n") {
+        let t = bare(line)
+        if t.is_empty() { continue }
+        if seen { return t }
+        seen = true
+    }
+    ""
+}
+
+priv fn bare(line: str) -> str {
+    let t = line.trim().clone()
+    for mark in ["### ", "## ", "# ", "- [ ] ", "- [x] ", "- ", "* ", "> "] {
+        if t.starts_with(mark) {
+            t = t[mark.len()..t.len()].trim().clone()
+            break
+        }
+    }
+    t.replace("**", "").replace("~~", "").replace("`", "").replace("==", "").trim().clone()
+}
+
+/// Notes as items for the launcher.
+pub fn items() -> Vec<bloodcast.sources.Item> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<bloodcast.sources.Item> = []
+    // Reading only: nothing old enough to be thrown away at time 0.
+    for n in Library.load(0).list {
+        out.push(bloodcast.sources.Item { id: "note:${n.id}", title: title_of(n.text), subtitle: beginning_of(n.text), kind: if n.pinned { "Pinned" } else { "Note" }, section: bloodcast.sources.NOTES, verb: "Open Note", icon: "quiet:pencil", words: n.text.clone(), path: "${dir()}/${n.id}.md", quiet: true })
+    }
+    out
+}
