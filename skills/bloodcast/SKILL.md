@@ -13,6 +13,7 @@ Blood 0.0.23 is required, plus Clang.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang
+blood pkg fetch   # once
 blood check src && blood test
 blood build bloodcast.main --release -o out/bloodcast
 out/bloodcast quit; out/bloodcast show

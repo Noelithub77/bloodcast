@@ -13,6 +13,7 @@ It is early: clipboard history, settings, and expanding snippets while you type 
 You need Blood 0.0.23 and Clang.
 
 ```sh
+blood pkg fetch
 BLOOD_CC=clang blood build bloodcast.main --release -o out/bloodcast
 out/bloodcast toggle
 ```
