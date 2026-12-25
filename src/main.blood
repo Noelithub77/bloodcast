@@ -135,6 +135,7 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
         favorites: bloodcast.launcher.Favorites.load()
         painter: bloodcast.draw.Painter.new()
     }
+    a.launcher.picks = bloodcast.launcher.Picks.load()
     a.painter.icons.use_theme(icon_theme())
     let _ = a.read_settings()
     a.launcher.history = bloodcast.clips.History.load(a.launcher.settings.clipboard, seconds())
@@ -714,6 +715,7 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
 /// Carry out one of the actions in `launcher/actions.blood`.
 priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
     let .Some(item) = a.launcher.item(id) else { return }
+    if action == "run" && a.launcher.at_root() && a.launcher.picks.learn(a.launcher.view.field.text, id) { a.launcher.picks.save() }
     match action {
         "run" => a.run(item)
         "tray-menu" => a.open_tray(item.tray)
@@ -739,6 +741,8 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
         }
         "forget" => {
             a.usage.forget(id)
+            a.launcher.picks.forget(id)
+            a.launcher.picks.save()
             a.tell("Ranking Reset")
         }
         _ => {}

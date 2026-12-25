@@ -80,7 +80,7 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
         if by == "Ports" && p.ports.is_empty() {
             continue
         }
-        let hit = want.is_empty() || fit(p.title.lower(), want) > 0 || fit(p.name.lower(), want) > 0 || fit(p.script.lower(), want) > 0
+        let hit = want.is_empty() || l.fits(p.title.lower(), want) > 0 || l.fits(p.name.lower(), want) > 0 || l.fits(p.script.lower(), want) > 0
         for v in p.ports { hit = hit || v == port || (number > 0 && v == number) }
         for v in p.all { hit = hit || (number > 0 && v == number) }
         if hit {
@@ -148,7 +148,7 @@ pub fn Launcher.search_tray(mut l: Launcher, want: str) {
     let last = ""
     for i in 0..a.entries.len() {
         let e = a.entries[i].clone()
-        if !want.is_empty() && fit("${e.under} ${e.title}".lower(), want) == 0 {
+        if !want.is_empty() && l.fits("${e.under} ${e.title}".lower(), want) == 0 {
             continue
         }
         let heading = if e.under.is_empty() { a.name.clone() } else { e.under.clone() }

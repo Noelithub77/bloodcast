@@ -9,11 +9,129 @@ priv fn starts_word(s: str, at: u64) -> bool {
     c == ' ' || c == '-' || c == '_' || c == '.' || c == '/'
 }
 
-/// 0 when it does not fit. `text` and `want` are in small letters.
+/// 0 when it does not fit, 600 and more when it clearly does. `text` and `want` are in small letters.
 pub fn fit(text: str, want: str) -> u64 {
     if want.is_empty() {
         return 1
     }
+    let whole = if plain(text) && plain(want) { fit_whole(text, want) } else { fit_whole(unaccented(text), unaccented(want)) }
+    if whole >= CLEAR || !want.contains(" ") {
+        return whole
+    }
+    // "code visual": every word somewhere, in any order.
+    let least: u64 = 1000
+    for w in want.split(" ") {
+        if !w.is_empty() {
+            let f = fit_whole(unaccented(text), unaccented(w))
+            if f < least { least = f }
+        }
+    }
+    if least >= 800 { 650 } else if least >= CLEAR && whole < 500 { 500 } else { whole }
+}
+
+/// From here on what was typed is really there.
+pub const CLEAR: u64 = 600
+
+/// For when nothing fits: wrong, missing, doubled and swapped letters are forgiven, one in a word of
+/// four and two in a word of eight. 0 when even that does not help.
+pub fn near(text: str, want: str) -> u64 {
+    let words = letters_only(text)
+    let wrong: u64 = 0
+    for w in letters_only(want) {
+        let allowed: u64 = if w.len() < 4 { 0 } else if w.len() < 8 { 1 } else { 2 }
+        let best = allowed + 1
+        for t in words {
+            let d = slips(w, t, allowed)
+            if d < best { best = d }
+        }
+        if best > allowed {
+            return 0
+        }
+        wrong += best
+    }
+    if wrong == 0 || wrong > 4 { 0 } else { 340 - wrong * 60 }
+}
+
+priv fn letters_only(s: str) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let word: Vec<u8> = []
+    for b in std.bytes.of_str(unaccented(s)) {
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b >= 128 {
+            word.push(b)
+        } else if !word.is_empty() {
+            out.push(word.clone())
+            word = []
+        }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// How many slips lie between `want` and the start of `word`; more than `most` is not counted out.
+priv fn slips(want: Vec<u8>, word: Vec<u8>, most: u64) -> u64 {
+    if word.len() + most < want.len() {
+        return most + 1
+    }
+    // Letters far behind the end of what was typed cannot matter.
+    let n = if word.len() > want.len() + most { want.len() + most } else { word.len() }
+    let older: Vec<u64> = Vec.filled(n + 1, 0u64)
+    let last: Vec<u64> = []
+    for j in 0..n + 1 { last.push(j) }
+    for i in 1..want.len() + 1 {
+        let row: Vec<u64> = [i]
+        let least = i
+        for j in 1..n + 1 {
+            let same = want[i - 1] == word[j - 1]
+            let d = last[j - 1] + (if same { 0 } else { 1 })
+            if last[j] + 1 < d { d = last[j] + 1 }
+            if row[j - 1] + 1 < d { d = row[j - 1] + 1 }
+            if i > 1 && j > 1 && want[i - 1] == word[j - 2] && want[i - 2] == word[j - 1] && older[j - 2] + 1 < d { d = older[j - 2] + 1 }
+            row.push(d)
+            if d < least { least = d }
+        }
+        if least > most {
+            return most + 1
+        }
+        older = last
+        last = row
+    }
+    let best = last[0]
+    for d in last { if d < best { best = d } }
+    best
+}
+
+priv fn plain(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b >= 128 { return false } }
+    true
+}
+
+/// Small Latin letters by the letter they are written for without accents.
+priv const ACCENTS: str = "aàáâãäåāăą cçćĉċč dďđ eèéêëēĕėęě gĝğġģ hĥħ iìíîïĩīĭįı jĵ kķ lĺļľŀł nñńņňŉ oòóôõöøōŏő rŕŗř sśŝşšș tţťŧț uùúûüũūŭůűų wŵ yýÿŷ zźżž"
+
+/// "café" as "cafe".
+pub fn unaccented(s: str) -> str {
+    if plain(s) {
+        return s.clone()
+    }
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s[at..at + std.text.decode_char(s, at).len].clone()
+        at += c.len()
+        if c.len() == 1 || c.len() > 2 {
+            out.push(c)
+            continue
+        }
+        let instead = c.clone()
+        for family in ACCENTS.split(" ") {
+            if family.contains(c) { instead = family[0..1].clone() }
+        }
+        out.push(instead)
+    }
+    out
+}
+
+priv fn fit_whole(text: str, want: str) -> u64 {
     if text == want {
         return 1000
     }

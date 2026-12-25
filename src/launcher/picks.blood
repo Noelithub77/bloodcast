@@ -1,0 +1,59 @@
+/// What was chosen for which letters, so that the same letters find it first the next time. It is
+/// also the list of recent searches.
+namespace bloodcast.launcher
+
+pub struct Picks {
+    /// What was typed and the id that was chosen, the newest last.
+    priv list: Vec<(str, str)> = []
+}
+
+priv const MOST_PICKS: u64 = 400
+/// Longer texts are not names of things.
+priv const LONGEST: u64 = 40
+
+/// One line for each: what was typed, a tab, and the id.
+pub fn Picks.load() -> Picks needs { std.sys.Fs, std.sys.Env } {
+    let p = Picks {}
+    for line in (std.sys.Fs.read_text("${usage_dir()}/picks") ?? "").split("\n") {
+        let parts: Vec<str> = line.split("\t")
+        if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() { p.list.push((parts[0].clone(), parts[1].clone())) }
+    }
+    p
+}
+
+/// `false` when it is not worth remembering, such as a program that has another number next time.
+pub fn Picks.learn(mut p: Picks, typed: str, id: str) -> bool {
+    let want = typed.trim().lower()
+    if want.is_empty() || want.len() > LONGEST || want.contains("\t") || want.contains("\n") || id.contains("\n") || id.contains("\t") {
+        return false
+    }
+    for passing in [FALLBACK, "program:", "window:", "port:", bloodcast.sources.CALCULATOR] {
+        if id.starts_with(passing) { return false }
+    }
+    p.list.retain(|k| k.0 != want)
+    p.list.push((want, id.clone()))
+    if p.list.len() > MOST_PICKS { let _ = try p.list.remove(0) }
+    true
+}
+
+pub fn Picks.forget(mut p: Picks, id: str) { p.list.retain(|k| k.1 != id) }
+
+pub fn Picks.save(p: Picks) needs { std.sys.Fs, std.sys.Env } {
+    let text = ""
+    for (typed, id) in p.list { text.push("$typed\t$id\n") }
+    replace_file(usage_dir(), "picks", text)
+}
+
+/// The id chosen for exactly this, and the one chosen last for something that starts with it.
+pub fn Picks.of(p: Picks, want: str) -> (str, str) {
+    let (exact, longer) = ("", "")
+    for (typed, id) in p.list {
+        if typed == want { exact = id.clone() } else if typed.starts_with(want) { longer = id.clone() }
+    }
+    (exact, longer)
+}
+
+/// The search before the last `back` ones, or nothing.
+pub fn Picks.recent(p: Picks, back: u64) -> str {
+    if back < p.list.len() { p.list[p.list.len() - 1 - back].0.clone() } else { "" }
+}

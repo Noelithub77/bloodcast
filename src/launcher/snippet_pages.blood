@@ -111,7 +111,7 @@ pub fn Launcher.search_snippets(mut l: Launcher, want: str) {
             for t in s.tags {
                 tags = tags || t.lower().starts_with(want)
             }
-            let name = fit(s.name.lower(), want) * 4
+            let name = l.fits(s.name.lower(), want) * 4
             if s.keyword.lower() == want { 5000 } else if name > 0 { name } else if tags || (!s.keyword.is_empty() && s.keyword.lower().starts_with(want)) { 1000 } else if s.text.lower().contains(want) { 100 } else { 0 }
         }
         if score > 0 {

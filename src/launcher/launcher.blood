@@ -11,6 +11,11 @@ pub struct Launcher {
     /// Filled while their page is open.
     pub emoji: Vec<bloodcast.emoji.Emoji> = []
     pub links: bloodcast.quicklinks.Links = bloodcast.quicklinks.Links {}
+    pub picks: Picks = Picks {}
+    /// How many searches back the one in the field was brought from; 0 when it was typed.
+    priv recalled: u64 = 0
+    /// Nothing fitted, so slips of the finger are forgiven.
+    priv loose: bool = false
     /// The index of files while their page is open, what was there first, and what is shown.
     pub files: bloodcast.sources.Files = bloodcast.sources.Files.new("")
     pub newest: Vec<bloodcast.sources.FileHit> = []
@@ -104,6 +109,7 @@ pub fn Launcher.new() -> Launcher {
 
 /// Start the next search empty.
 pub fn Launcher.clear(mut l: Launcher) {
+    l.recalled = 0
     l.view.field.set("")
     l.show_root()
 }
@@ -139,6 +145,32 @@ pub fn Launcher.refresh(mut l: Launcher, move weights: Vec<u64>, favorites: Vec<
 
 pub fn Launcher.search(mut l: Launcher) {
     let want = l.view.field.text.trim().lower()
+    l.loose = false
+    l.look_for(want)
+    if l.found.is_empty() && want.len() > 3 && !(l.page is .Files) {
+        l.loose = true
+        l.look_for(want)
+        l.loose = false
+    }
+    if l.found.is_empty() && l.page is .Root && !want.is_empty() {
+        for i in 0..l.items.len() {
+            if l.items[i].id.starts_with(FALLBACK) {
+                l.add(i, "Use \"${l.view.field.text.trim()}\" with...")
+            }
+        }
+    }
+    l.view.scroll = 0
+    l.pick(0)
+}
+
+/// How well a name fits, more kindly when nothing did.
+pub fn Launcher.fits(l: Launcher, text: str, want: str) -> u64 {
+    let f = fit(text, want)
+    if f == 0 && l.loose { near(text, want) } else { f }
+}
+
+priv fn Launcher.look_for(mut l: Launcher, words: str) {
+    let want = words.clone()
     l.found = []
     l.view.rows = []
     if l.page is .Snippets {
@@ -168,13 +200,18 @@ pub fn Launcher.search(mut l: Launcher) {
         let typed = want.clone()
         if ending { want = want[5..want.len()].trim().clone() }
         let scores: Vec<(u64, u64)> = []
+        let (chosen, likely) = l.picks.of(typed)
+        let clear = false
         for i in 0..l.items.len() {
             if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only || l.off(l.items[i].id) || (ending && !l.items[i].id.starts_with("program:")) {
                 continue
             }
             let title = l.items[i].title.lower()
             let running = l.items[i].id.starts_with("program:")
-            let score = fit(if running { title[5..title.len()].clone() } else { title }, want) * (if l.items[i].quiet && !ending { 2 } else { 4 })
+            let name = if running { title[5..title.len()].clone() } else { title }
+            let fitted = l.fits(name, want)
+            clear = clear || fitted >= CLEAR
+            let score = fitted * (if l.items[i].quiet && !ending { 2 } else { 4 })
             let alias = l.settings.aliases.get(l.items[i].id) ?? ""
             if !alias.is_empty() {
                 if alias == typed || (l.items[i].id.starts_with("quicklink:") && typed.starts_with("$alias ")) { score = 9000 } else if alias.starts_with(typed) && score < 3700 { score = 3700 }
@@ -183,12 +220,25 @@ pub fn Launcher.search(mut l: Launcher) {
             if l.items[i].section == bloodcast.sources.PORTS && fit(l.items[i].words.lower(), want) == 0 { score = 0 }
             if score == 0 && fit(l.items[i].words.lower(), want) >= 800 {
                 score = if l.items[i].quiet { 1000 } else { 1200 }
+                clear = true
+            }
+            // "bloodcast code": the words are spread over the name and what is beside it.
+            if score == 0 && want.contains(" ") && fit("$name ${l.items[i].subtitle} ${l.items[i].words}".lower(), want) >= 500 {
+                score = 1000
+                clear = true
             }
             if score > 0 {
+                if l.items[i].id == chosen && score < 3900 { score = 3900 } else if l.items[i].id == likely { score += 300 }
                 // Habit decides between similar fits, but never beats a clearly better one.
                 let habit = l.weights[i] / 50
                 scores.push((score + (if habit > 500 { 500 } else { habit }), i))
             }
+        }
+        // Letters scattered over a long name are often a coincidence, and a slip the better guess.
+        if !clear && !l.loose && want.len() > 3 {
+            l.loose = true
+            l.look_for(typed)
+            return
         }
         scores.sort_by_key(|s| (1_000_000 - s.0, s.1))
         for (_, i) in scores {
@@ -196,16 +246,7 @@ pub fn Launcher.search(mut l: Launcher) {
                 l.add(i, if l.items[i].quiet { l.items[i].section.clone() } else { "Results" })
             }
         }
-        if l.found.is_empty() {
-            for i in 0..l.items.len() {
-                if l.items[i].id.starts_with(FALLBACK) {
-                    l.add(i, "Use \"${l.view.field.text.trim()}\" with...")
-                }
-            }
-        }
     }
-    l.view.scroll = 0
-    l.pick(0)
 }
 
 priv fn Launcher.is_favorite(l: Launcher, id: str) -> bool {
@@ -703,6 +744,15 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
             l.pick(to)
             return .Redraw
         }
+        UP if held == 0 && l.page is .Root && l.view.selected == 0 && (l.view.field.text.is_empty() || l.recalled > 0) => {
+            // Above the first row are the searches from before.
+            let before = l.picks.recent(l.recalled)
+            if before.is_empty() { return .None }
+            l.recalled += 1
+            l.view.field.set(before)
+            l.search()
+            return .Redraw
+        }
         UP | DOWN if held == 0 => return l.step(sym == DOWN, 1)
         UP | DOWN if ctrl => return l.section(sym == DOWN)
         UP | DOWN if alt => return l.step(sym == DOWN, PAGE)
@@ -720,7 +770,9 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     if sym == RETURN || sym == KEYPAD_ENTER {
         return .None
     }
+    let was = l.view.field.text.clone()
     let done = line_key(mut l.view.field, sym, mods, typed)
+    if l.view.field.text != was { l.recalled = 0 }
     if !typed.is_empty() { l.to_sidebar(false) }
     l.edited(done)
 }

@@ -30,7 +30,7 @@ pub fn Launcher.search_clips(mut l: Launcher, want: str) {
             if c.pinned != (group == 0) || l.found.len() >= MOST_CLIPS || (!kind.is_empty() && c.kind() != kind) {
                 continue
             }
-            if !want.is_empty() && !c.text.lower().contains(want) && !c.app.lower().contains(want) && !c.title().lower().contains(want) {
+            if !want.is_empty() && !has_words("${c.text} ${c.app} ${c.title()}".lower(), want) && (!l.loose || near(c.title().lower(), want) == 0) {
                 continue
             }
             let days = today - (c.when.to_i64() + l.ahead) / 86400
@@ -40,6 +40,14 @@ pub fn Launcher.search_clips(mut l: Launcher, want: str) {
             last = heading
         }
     }
+}
+
+/// Whether every word typed is somewhere in there.
+priv fn has_words(text: str, want: str) -> bool {
+    for w in want.split(" ") {
+        if !text.contains(w) { return false }
+    }
+    true
 }
 
 priv fn clip_icon(c: bloodcast.clips.Clip) -> str {
@@ -179,7 +187,7 @@ pub fn Launcher.search_section(mut l: Launcher, section: str, want: str) {
         if l.items[i].section != section {
             continue
         }
-        let title = fit(l.items[i].title.lower(), want) * 4
+        let title = l.fits(l.items[i].title.lower(), want) * 4
         let score = if title > 0 { title } else if l.items[i].subtitle.lower().contains(want) { 1000 } else { 0 }
         if score > 0 {
             scores.push((1_000_000 - score, i))

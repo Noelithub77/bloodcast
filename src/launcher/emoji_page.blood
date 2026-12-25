@@ -35,7 +35,7 @@ pub fn Launcher.search_emoji(mut l: Launcher, want: str) {
         }
         // Every word has to fit somewhere; the name counts more than the other words.
         let score = if want.is_empty() { 1u64 } else if l.emoji[i].text == want { 9000 } else {
-            let name = fit(l.emoji[i].name.lower(), want)
+            let name = l.fits(l.emoji[i].name.lower(), want)
             if name >= 700 { name * 4 } else if whole_words(l.emoji[i], want) { 2000 } else { 0 }
         }
         if score > 0 { order.push((10000 - score, i)) }

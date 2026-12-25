@@ -17,7 +17,7 @@ pub fn Launcher.search_themes(mut l: Launcher, want: str) {
     let worn = l.name_or_usual(l.worn)
     for i in 0..l.themes.len() {
         let t = l.themes[i].clone()
-        if (l.choice > 0 && t.appearance != l.choices[l.choice].lower()) || (fit(t.name.lower(), want) == 0 && fit(t.author.lower(), want) == 0) {
+        if (l.choice > 0 && t.appearance != l.choices[l.choice].lower()) || (l.fits(t.name.lower(), want) == 0 && l.fits(t.author.lower(), want) == 0) {
             continue
         }
         // Themes of one maker follow each other; the many single ones share a heading.

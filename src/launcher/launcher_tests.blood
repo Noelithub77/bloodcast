@@ -136,3 +136,47 @@ test "the page of processes opens on the tab it was left on" {
     l.show_programs()
     assert l.view.tab == 1
 }
+
+test "slips of the finger still find it, but never push aside what fits" {
+    let l = with(["Google Chrome", "Spotify", "Core Settings", "Visual Studio Code"])
+    for (typed, title) in [("chorme", "Google Chrome"), ("spotfiy", "Spotify"), ("spottify", "Spotify"), ("vizual", "Visual Studio Code"), ("stduio code", "Visual Studio Code")] {
+        l.view.field.set(typed)
+        l.search()
+        assert l.view.rows[0].title == title
+    }
+    l.view.field.set("code")
+    l.search()
+    assert l.view.rows.len() == 1
+    // Three letters fit nearly everything with one slip.
+    assert near("chrome", "cgr") == 0
+}
+
+test "words fit in any order and accents do not matter" {
+    assert fit("visual studio code", "code visual") >= CLEAR
+    assert fit("visual studio code", "code visuals") < CLEAR
+    assert fit("café münchen", "cafe munchen") == 1000
+    assert fit("cafe", "café") == 1000
+}
+
+test "what was chosen for some letters comes first for them, and only for them" {
+    let l = with(["Files", "Profile Editor"])
+    assert l.picks.learn("fil", "Profile Editor")
+    l.view.field.set("fil")
+    l.search()
+    assert l.view.rows[0].title == "Profile Editor"
+    l.view.field.set("file")
+    l.search()
+    assert l.view.rows[0].title == "Files"
+    assert !l.picks.learn("anything", "fallback:web")
+}
+
+test "up from the first row brings back searches, the newest first" {
+    let l = with(["Files", "Mail"])
+    let _ = l.picks.learn("mai", "Mail")
+    let _ = l.picks.learn("fil", "Files")
+    for typed in ["fil", "mai"] {
+        assert l.key(UP, 0, "") == .Redraw
+        assert l.view.field.text == typed
+    }
+    assert l.key(UP, 0, "") == .None
+}

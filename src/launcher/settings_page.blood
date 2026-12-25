@@ -194,7 +194,7 @@ pub fn Launcher.search_settings(mut l: Launcher, want: str) {
         let p: Vec<str> = line.split("|")
         if !p[2].is_empty() { heading = p[2].clone() }
         let here = (std.num.parse_u64(p[0]) ?? 0) == f.tab
-        if if want.is_empty() { !here } else { fit("${p[3]} ${p[4]}".lower(), want) == 0 } {
+        if if want.is_empty() { !here } else { l.fits("${p[3]} ${p[4]}".lower(), want) == 0 } {
             continue
         }
         let now = l.setting(p[1])
@@ -214,7 +214,7 @@ pub fn Launcher.search_settings(mut l: Launcher, want: str) {
             if want.is_empty() && (i.section == bloodcast.sources.APPS) != (f.tab == APPS_TAB) {
                 continue
             }
-            if !known || (!want.is_empty() && fit("${i.title}".lower(), want) == 0 && (l.settings.aliases.get(i.id) ?? "") != want) {
+            if !known || (!want.is_empty() && l.fits("${i.title}".lower(), want) == 0 && (l.settings.aliases.get(i.id) ?? "") != want) {
                 continue
             }
             f.rows.push(bloodcast.draw.Setting {
