@@ -1,7 +1,7 @@
 /// The `bloodcast` launcher: all Blood, no C libraries beyond libc.
 Package {
     name: "bloodcast"
-    version: "0.2.0"
+    version: "0.3.0"
     toolchain: "0.0.23"
     entry: "bloodcast.main"
     // `src/sys/descriptors.blood` uses the first six, then come those of

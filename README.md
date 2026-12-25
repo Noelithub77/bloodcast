@@ -16,21 +16,21 @@ Set up Bloodcast from https://github.com/Noelithub77/bloodcast and read its skil
 
 <p align="center"><b><a href="https://bloodcast.allpyq.in/">Web page and downloads</a></b></p>
 
-<p align="center"><img src="assets/readme/numbers.svg" alt="38 times less memory than Raycast, 130 times smaller than Raycast, 14 times less memory than Vicinae, no processor time while hidden" width="900"></p>
+<p align="center"><img src="assets/readme/numbers.svg" alt="45 times less memory than Raycast, 125 times smaller than Raycast, 17 times less memory than Vicinae, no processor time while hidden" width="900"></p>
 
 <p align="center"><img src="assets/readme/root.webp" alt="The main screen with favourites and applications" width="900"></p>
 
 ## The numbers
 
-<p align="center"><img src="assets/readme/memory.svg" alt="Memory while waiting: Bloodcast 12 MB, Ulauncher 60 MB, Vicinae 173 MB, Raycast 462 MB" width="900"></p>
+<p align="center"><img src="assets/readme/memory.svg" alt="Memory while waiting: Bloodcast 10 MB, Ulauncher 60 MB, Vicinae 173 MB, Raycast 462 MB" width="900"></p>
 
-<p align="center"><img src="assets/readme/disk.svg" alt="Size on disk: Bloodcast 4.3 MB, Vicinae 303 MB, Raycast 562 MB" width="900"></p>
+<p align="center"><img src="assets/readme/disk.svg" alt="Size on disk: Bloodcast 4.5 MB, Vicinae 303 MB, Raycast 562 MB" width="900"></p>
 
 | | Bloodcast | Ulauncher | Vicinae | Raycast |
 | --- | --- | --- | --- | --- |
-| Memory while hidden | **12 MB** | 60 MB | 173 MB | 462 MB |
-| Compared | **1×** | 5× | 14× | 38× |
-| Size on disk | **4.3 MB** | needs GTK and WebKit | 303 MB | 562 MB |
+| Memory while hidden | **10 MB** | 60 MB | 173 MB | 462 MB |
+| Compared | **1×** | 6× | 17× | 45× |
+| Size on disk | **4.5 MB** | needs GTK and WebKit | 303 MB | 562 MB |
 | Processes | **1** | 4 | 4 | 10 |
 | Clean build on GitHub | **25 s** | nothing to build | 47 to 155 s | closed source |
 | Made with | Blood | Python, GTK | C++, Qt | WebView2, Node |
@@ -42,7 +42,7 @@ On one Windows laptop, Bloodcast took 34 MB of private memory and Raycast 852 MB
 <details>
 <summary>How this was measured, and who is just as light</summary>
 
-On 25 December 2026. Bloodcast, Ulauncher 5.16.3 and Vicinae ran in the same empty Wayland session on Linux; memory is the proportional share (PSS) of all their processes. Bloodcast and Vicinae had been opened and closed once; Bloodcast was measured again on 26 December, and takes about 27 MB while open. After copying a picture and searching a home of 60,000 files it hides at 13 MB, and after opening every page with a large Omarchy menu at 15. Ulauncher was measured after starting only, on its first-run screen. Raycast 2.18 has no Linux version, so it was measured on a Windows 11 ARM laptop as private memory, which leaves shared memory out and so flatters it.
+On 25 December 2026. Bloodcast, Ulauncher 5.16.3 and Vicinae ran in the same empty Wayland session on Linux; memory is the proportional share (PSS) of all their processes. Bloodcast and Vicinae had been opened and closed once; Bloodcast was measured again on 26 December, and takes about 27 MB while open. After opening every page, with a large Omarchy menu, it hides at 14 MB. On a Mac it takes 27 to 45 MB hidden. Ulauncher was measured after starting only, on its first-run screen. Raycast 2.18 has no Linux version, so it was measured on a Windows 11 ARM laptop as private memory, which leaves shared memory out and so flatters it.
 
 Build times are from each project's own GitHub runs. Vicinae's are on a 16-core machine with a compiler cache, Bloodcast's on the standard one without. The Windows laptop is a Snapdragon X Plus, where Bloodcast ran through Windows' translation from x86-64. It opened there in 83 ms.
 
