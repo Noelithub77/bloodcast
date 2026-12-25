@@ -1,0 +1,151 @@
+/// Pictures from files, read and made small beside the drawing, so that opening a large photo
+/// never holds up a key. Painting asks for what it misses and draws it when it is there.
+namespace bloodcast.draw
+
+pub struct Job {
+    pub path: str
+    pub wide: u32
+    pub high: u32
+    /// It is for the list: keep a small copy at `path` with ".small" behind it.
+    pub tile: bool
+}
+
+pub struct Made { pub job: Job, pub picture: Canvas }
+
+pub struct Pictures {
+    /// Those in the list, by file and size.
+    priv tiles: Vec<(str, Canvas)> = []
+    /// Those shown large. Both have the newest last.
+    priv large: Vec<(str, Canvas)> = []
+    /// What the last painting missed.
+    priv asked: Vec<Job> = []
+    /// How many are being made.
+    priv open: u64 = 0
+}
+
+/// Going back and forth between a few should not read them again.
+priv const MOST_LARGE: u64 = 3
+priv const MOST_TILES: u64 = 40
+/// What a small copy fits into: a picture in the list at 200%.
+priv const SMALL_WIDE: f32 = 560.0
+priv const SMALL_HIGH: f32 = 220.0
+
+priv fn Job.key(j: Job) -> str { "${j.wide} ${j.high} ${j.path}" }
+
+/// Nothing while it is being made; an empty one when it cannot be shown.
+pub fn Pictures.get(mut p: Pictures, path: str, wide: u32, high: u32, tile: bool) -> Option<Canvas> {
+    let job = Job { path: path.clone(), wide, high, tile }
+    let key = job.key()
+    for (k, picture) in if tile { p.tiles } else { p.large } {
+        if k == key { return .Some(picture.clone()) }
+    }
+    p.asked.push(job)
+    .None
+}
+
+/// Forget what an earlier painting missed; those rows may be out of sight.
+pub fn Pictures.start(mut p: Pictures) { p.asked = [] }
+
+/// What to make now. The large one comes first, and nothing more while some are being made.
+pub fn Pictures.next(mut p: Pictures) -> Vec<Job> {
+    if p.open > 0 {
+        return []
+    }
+    let all: Vec<Job> = []
+    for j in p.asked { if !j.tile { all.push(j.clone()) } }
+    for j in p.asked { if j.tile { all.push(j.clone()) } }
+    p.asked = []
+    p.open = all.len()
+    all
+}
+
+pub fn Pictures.waiting(p: Pictures) -> bool { p.open > 0 }
+
+pub fn Pictures.take(mut p: Pictures, m: Made) {
+    if p.open > 0 { p.open -= 1 }
+    let key = m.job.key()
+    if m.job.tile {
+        p.tiles.push((key, m.picture.clone()))
+        if p.tiles.len() > MOST_TILES { let _ = try p.tiles.remove(0) }
+        return
+    }
+    p.large.push((key, m.picture.clone()))
+    if p.large.len() > MOST_LARGE { let _ = try p.large.remove(0) }
+}
+
+/// Let go of all of them; the small copies are read again in no time.
+pub fn Pictures.rest(mut p: Pictures) {
+    p.tiles = []
+    p.large = []
+    p.asked = []
+}
+
+pub fn make(j: Job) -> Made needs { std.sys.Fs } {
+    Made { job: j.clone(), picture: if j.tile { tile_of(j) } else { fitted(j) } }
+}
+
+/// As large as fits, never enlarged.
+priv fn fitted(j: Job) -> Canvas needs { std.sys.Fs } {
+    try {
+        let whole = image.decode(std.sys.Fs.read(j.path) ?? [], image.Caps.default())?
+        let (w, h, wide, high) = (whole.w.to_u64(), whole.h.to_u64(), j.wide.to_u64(), j.high.to_u64())
+        let (rw, rh) = if w <= wide && h <= high { (w, h) } else if w * high > h * wide { (wide, h * wide / w) } else { (w * high / h, high) }
+        let small = image.resize(whole, (if rw == 0 { 1 } else { rw }).to_u32(), (if rh == 0 { 1 } else { rh }).to_u32())?
+        canvas_of(small.pixels.clone(), small.w.to_u64(), small.h.to_u64())
+    } catch { _ => Canvas {} }
+}
+
+/// A small copy that cannot be read is made again.
+priv fn tile_of(j: Job) -> Canvas needs { std.sys.Fs } {
+    let kept = shrunk(std.sys.Fs.read("${j.path}.small") ?? [])
+    if kept.w == 0 {
+        kept = shrunk(std.sys.Fs.read(j.path) ?? [])
+        if kept.w == 0 {
+            return Canvas {}
+        }
+        let clear = false
+        for i in 0..kept.pixels.len() / 4 { clear = clear || kept.pixels[i * 4 + 3] < 255 }
+        let file: Vec<u8> = try { if clear { image.png_encode(kept)? } else { image.jpeg_encode(kept, 85)? } } catch { _ => [] }
+        if !file.is_empty() { std.sys.Fs.write("${j.path}.small", file) ?? () }
+    }
+    try {
+        let small = image.resize(kept, j.wide, j.high)?
+        let c = canvas_of(small.pixels.clone(), j.wide.to_u64(), j.high.to_u64())
+        c.round(j.high.to_f32() / 20.0 + 3.0)
+        c
+    } catch { _ => Canvas {} }
+}
+
+priv fn shrunk(data: Vec<u8>) -> image.Image {
+    try {
+        let whole = image.decode(data, image.Caps.default())?
+        let (w, h) = (whole.w.to_f32(), whole.h.to_f32())
+        let part: f32 = 1.0
+        if SMALL_WIDE / w < part { part = SMALL_WIDE / w }
+        if SMALL_HIGH / h < part { part = SMALL_HIGH / h }
+        let (sw, sh) = ((w * part + 0.5).to_u32(), (h * part + 0.5).to_u32())
+        image.resize(whole, if sw == 0 { 1 } else { sw }, if sh == 0 { 1 } else { sh })?
+    } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+}
+
+/// Take the corners off.
+priv fn Canvas.round(mut c: Canvas, r: f32) {
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let dx = beyond(x, c.w, r)
+            let dy = beyond(y, c.h, r)
+            if dx > 0.0 && dy > 0.0 {
+                let out = (dx * dx + dy * dy).sqrt() - r
+                let left: f32 = if out <= -0.5 { 1.0 } else if out >= 0.5 { 0.0 } else { 0.5 - out }
+                let i = (y * c.w + x).to_u64()
+                c.px[i] = (((c.px[i] >> 24).to_f32() * left).to_u32() << 24) | (c.px[i] & 0xffffff)
+            }
+        }
+    }
+}
+
+/// How far the middle of a pixel is into the corner's part of a side.
+priv fn beyond(at: i32, size: i32, r: f32) -> f32 {
+    let m = at.to_f32() + 0.5
+    if m < r { r - m } else if m > size.to_f32() - r { m - (size.to_f32() - r) } else { 0.0 }
+}

@@ -84,6 +84,12 @@ priv fn Clip.has_file(c: Clip) -> bool { c.size > HEAD || c.mime.starts_with("im
 
 pub fn History.path(h: History, id: str) -> str { "${h.dir}/$id" }
 
+/// A picture has a small copy beside it.
+priv fn History.drop_files(h: History, id: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(h.path(id)) ?? ()
+    std.sys.Fs.remove(h.path("$id.small")) ?? ()
+}
+
 pub fn History.load(rules: bloodcast.settings.Clipboard, now: u64) -> History needs { Files } {
     let base = "${bloodcast.sys.data_dir()}/bloodcast"
     std.sys.Fs.make_dir_all(base) ?? ()
@@ -113,7 +119,7 @@ pub fn History.read(dir: str, rules: bloodcast.settings.Clipboard, now: u64) -> 
             continue
         }
         if !c.pinned && (rules.erase_on_start || (rules.keep_days > 0 && c.when + rules.keep_days * 86400 < now)) {
-            std.sys.Fs.remove(h.path(c.id)) ?? ()
+            h.drop_files(c.id)
         } else {
             h.list.push(c.clone())
         }
@@ -141,7 +147,7 @@ pub fn History.make_room(mut h: History, rules: bloodcast.settings.Clipboard) ne
         // The newest stays whatever its size.
         if total > most && !c.pinned && i + 1 < h.list.len() {
             total -= c.size
-            std.sys.Fs.remove(h.path(c.id)) ?? ()
+            h.drop_files(c.id)
         } else {
             keep.push(c)
         }
@@ -233,7 +239,7 @@ pub fn History.remove(mut h: History, id: str) needs { std.sys.Fs } {
     let c = h.list[at].clone()
     c.gone = true
     h.note(c)
-    std.sys.Fs.remove(h.path(id)) ?? ()
+    h.drop_files(id)
     let _ = try h.list.remove(at)
 }
 
@@ -244,7 +250,7 @@ pub fn History.clear(mut h: History) needs { std.sys.Fs } {
         if c.pinned {
             keep.push(c.clone())
         } else {
-            std.sys.Fs.remove(h.path(c.id)) ?? ()
+            h.drop_files(c.id)
         }
     }
     h.list = keep

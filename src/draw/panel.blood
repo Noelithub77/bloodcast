@@ -18,6 +18,7 @@ pub struct Painter {
     priv empty: Canvas = Canvas {}
     pub fonts: Fonts = Fonts {}
     pub icons: Icons = Icons {}
+    pub pictures: Pictures = Pictures {}
     pub canvas: Canvas = Canvas {}
     /// The colours of tiles looked up so far.
     pub tints: Map<str, (u32, u32)> = Map.new()
@@ -196,13 +197,14 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
 pub fn Painter.rest(mut p: Painter) {
     p.canvas = Canvas {}
     p.moves.before = Canvas {}
-    p.icons.rest()
+    p.pictures.rest()
     p.fonts.emoji.rest()
 }
 
 /// Returns where the footer's buttons ended up.
 pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { Disk } {
     p.prepare(scale120)
+    p.pictures.start()
     let live = v.menu.is_none() && v.confirm.is_none()
     if v.page.is_empty() {
         p.glyph("mark", 18, HEADER / 2 - 12, 24, p.look.muted)
@@ -310,7 +312,7 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
         if v.rows[i].card is .Some(c) {
             p.heading(v.rows[i], top, v.list_width())
             p.card(c, top, i == v.selected)
-        } else if top - scroll + ROW > HEADER {
+        } else if top - scroll + v.rows[i].high() > HEADER {
             p.row(v.rows[i], top, v.list_width())
         }
     }
@@ -321,6 +323,10 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
 priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
     let cy = top + ROW / 2
     p.heading(r, top, wide)
+    if !r.picture.is_empty() {
+        p.whole_picture(r, top)
+        return
+    }
     p.icon(r, 18, cy - 12)
     if r.live {
         p.box(28, cy + 14, 4, 4, 2, p.look.muted)
@@ -340,6 +346,26 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, room - title - 10.0)
     }
     p.text(r.kind, right, cy, 14.0, 400, p.look.muted, 0.0)
+}
+
+/// Until the picture is there a faint field holds its place, so that nothing jumps.
+priv fn Painter.whole_picture(mut p: Painter, r: Row, top: i32) needs { Disk } {
+    let (wide, high) = r.shown()
+    let y = top + (r.high() - high) / 2
+    let (x0, y0, x1, y1) = (p.at(18), p.down(y), p.at(18 + wide), p.down(y + high))
+    let small = p.pictures.get(r.picture, (x1 - x0).to_u32(), (y1 - y0).to_u32(), true)
+    let round = 5.0 * p.scale
+    if small is .Some(c) {
+        if c.w > 0 {
+            p.canvas.picture(x0, y0, c)
+            p.canvas.outline(x0, y0, x1, y1, round, 1.0, p.look.edge)
+            return
+        }
+        // It cannot be read.
+        p.glyph("image", 18, top + r.high() / 2 - 9, 18, p.look.muted)
+        return
+    }
+    p.canvas.fill(x0, y0, x1, y1, round, p.look.field)
 }
 
 priv fn Painter.heading(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
@@ -382,7 +408,7 @@ pub fn hex_color(digits: str) -> u32 {
 /// A picture file, as large as fits and never enlarged.
 pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high: i32) needs { Disk } {
     let (w, h) = ((wide.to_f32() * p.scale).to_u32(), (high.to_f32() * p.scale).to_u32())
-    let picture = p.icons.photo(path, w, h)
+    let .Some(picture) = p.pictures.get(path, w, h, false) else { return }
     if picture.w == 0 {
         p.text("This picture cannot be shown", x.to_f32(), y + 10, 14.0, 400, p.look.muted, 0.0)
         return
@@ -411,6 +437,10 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     }
     if r.icon.starts_with("glyph:") {
         p.tile(r.icon, x, y)
+        return
+    }
+    if r.icon.starts_with("quiet:") {
+        p.quiet_tile(r.icon[6..r.icon.len()].clone(), x, y)
         return
     }
     let picture = p.icons.get(r.icon, size.to_u64())

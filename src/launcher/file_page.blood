@@ -13,7 +13,7 @@ pub fn Launcher.search_files(mut l: Launcher, want: str) {
         l.found.push(i)
         l.view.rows.push(bloodcast.draw.Row {
             heading: if i > 0 { "" } else if want.is_empty() { "Recent" } else { "Results" }
-            icon: if h.folder { "glyph:folder" } else if kind_of(h.name) == "Picture" { "glyph:image" } else { "glyph:file" }
+            icon: if h.folder { "quiet:folder" } else if kind_of(h.name) == "Picture" { "quiet:image" } else { "quiet:file" }
             title: h.name
             kind: ""
         })

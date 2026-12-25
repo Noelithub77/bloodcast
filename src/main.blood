@@ -17,7 +17,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
 "
 
 pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win } {
+    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win, std.tasks.PoolTasks } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
             "start" => serve(0, "")
@@ -68,7 +68,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
     }
 }
 
-priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio }
+priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 
 priv struct App {
     window: bloodcast.wayland.Window
@@ -145,26 +145,60 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     } else if !id.is_empty() {
         a.run_id(id)
     }
+    let jobs: std.sync.Channel<bloodcast.draw.Job> = std.sync.Channel.unbounded()
+    let made: std.sync.Channel<bloodcast.draw.Made> = std.sync.Channel.unbounded()
+    let ended = scope {
+        let hand = fork { make_pictures(jobs, made) }
+        let well = a.stay(jobs, made)
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move hand)
+        well
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move made)
+    if !ended {
+        std.sys.Stdio.eprintln("bloodcast: the compositor went away")
+        return 1
+    }
+    a.hide()
+    0
+}
+
+/// Works beside the window until `jobs` is closed.
+priv fn make_pictures(jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>) needs { std.sys.Fs, std.tasks.Tasks } {
+    while true {
+        let next = (try std.sync.Channel.recv(jobs)).ok()
+        let .Some(job) = next else { return }
+        let _ = std.sync.Channel.send(made, bloodcast.draw.make(job))
+    }
+}
+
+/// `false` when the window is gone.
+priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>) -> bool needs { Host } {
     while !a.quit {
+        while std.sync.Channel.try_recv(made).ok() is .Some(m) {
+            a.painter.pictures.take(m)
+            a.dirty = true
+        }
         if a.open && a.dirty {
             a.paint()
         }
+        if a.open {
+            for j in a.painter.pictures.next() { let _ = std.sync.Channel.send(jobs, j.clone()) }
+        }
+        a.window.expecting = a.painter.pictures.waiting()
         if a.unsaved && a.moved == 0 {
             a.save_settings()
         }
         if a.open && a.look && a.moved == 0 {
             a.read_tray()
         }
-        let .Some(events) = a.window.wait() else {
-            std.sys.Stdio.eprintln("bloodcast: the compositor went away")
-            return 1
-        }
+        let .Some(events) = a.window.wait() else { return false }
         for e in events {
             a.take(e)
         }
     }
-    a.hide()
-    0
+    true
 }
 
 /// `false` when the file has a mistake in it; the settings from before stay.

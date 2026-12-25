@@ -52,3 +52,10 @@ pub fn Painter.tile(mut p: Painter, icon: str, x: i32, y: i32) {
     p.canvas.outline(x0, y0, x0 + size, y0 + size, r, p.scale, 0x24ffffff)
     p.glyph(c[1], x + 4, y + 4, 16, 0xffffffff)
 }
+
+/// "quiet:globe": for lists of the person's own things, where a filled tile on every row would be
+/// louder than the words.
+pub fn Painter.quiet_tile(mut p: Painter, name: str, x: i32, y: i32) {
+    p.box(x, y, 24, 24, 6, p.look.edge)
+    p.glyph(name, x + 4, y + 4, 16, p.look.soft)
+}

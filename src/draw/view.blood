@@ -32,11 +32,43 @@ pub struct Row {
     pub alias: str = ""
     /// Drawn as the calculator's answer instead of a line.
     pub card: Option<Card> = .None
+    /// A picture file shown whole in place of the line, and its size in pixels.
+    pub picture: str = ""
+    pub wide: u64 = 0
+    pub tall: u64 = 0
 }
 
 pub struct Card { pub question: str, pub answer: str, pub left: str, pub right: str }
 
-pub fn Row.high(r: Row) -> i32 { if r.card.is_some() { CARD } else { ROW } }
+pub fn Row.high(r: Row) -> i32 {
+    if r.card.is_some() {
+        return CARD
+    }
+    if r.picture.is_empty() {
+        return ROW
+    }
+    let high = r.shown().1 + 2 * AROUND
+    if high > ROW { high } else { ROW }
+}
+
+/// Room around a picture in the list.
+priv const AROUND: i32 = 8
+/// The most a picture in the list takes.
+priv const PICTURE_WIDE: i32 = LIST_SPLIT - 36
+priv const PICTURE_HIGH: i32 = 110
+
+/// How large the row's picture is drawn: whole, as large as there is room, never enlarged.
+pub fn Row.shown(r: Row) -> (i32, i32) {
+    if r.wide == 0 || r.tall == 0 {
+        return (PICTURE_WIDE, PICTURE_HIGH)
+    }
+    let (w, h) = (r.wide.to_f32(), r.tall.to_f32())
+    let part: f32 = 1.0
+    if PICTURE_WIDE.to_f32() / w < part { part = PICTURE_WIDE.to_f32() / w }
+    if PICTURE_HIGH.to_f32() / h < part { part = PICTURE_HIGH.to_f32() / h }
+    let (sw, sh) = ((w * part + 0.5).to_i32(), (h * part + 0.5).to_i32())
+    (if sw < 1 { 1 } else { sw }, if sh < 1 { 1 } else { sh })
+}
 
 pub struct View {
     pub field: bloodcast.edit.Field = bloodcast.edit.Field.new()

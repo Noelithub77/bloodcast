@@ -125,7 +125,7 @@ pub fn Launcher.search_snippets(mut l: Launcher, want: str) {
         let heading = if group == 0 { "Pinned" } else { "Snippets" }
         let same = !l.view.rows.is_empty() && l.last_heading() == heading
         l.found.push(i)
-        l.view.rows.push(bloodcast.draw.Row { heading: if same { "" } else { heading }, icon: "glyph:snippet", title: s.name, kind: s.keyword })
+        l.view.rows.push(bloodcast.draw.Row { heading: if same { "" } else { heading }, icon: "quiet:snippet", title: s.name, kind: s.keyword })
     }
 }
 

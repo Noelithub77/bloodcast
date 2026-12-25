@@ -155,7 +155,7 @@ pub fn Launcher.search_tray(mut l: Launcher, want: str) {
         l.found.push(i)
         l.view.rows.push(bloodcast.draw.Row {
             heading: if heading == last { "" } else { heading.clone() }
-            icon: if e.checked { "glyph:check" } else if e.id == -1 { "glyph:open" } else { "glyph:menu" }
+            icon: if e.checked { "quiet:check" } else if e.id == -1 { "quiet:open" } else { "quiet:menu" }
             title: e.title
             kind: if e.enabled { "" } else { "Not Available" }
         })

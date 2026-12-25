@@ -6,11 +6,8 @@ pub struct Icons {
     /// Show the icons apps bring themselves, whatever the theme has.
     priv plain: bool = false
     priv drawn: Map<str, Canvas> = Map.new()
-    /// The last photo and what it was asked for as.
     /// Pictures that programs in the tray bring themselves: wide, high, alpha first.
     priv own: Map<str, (u64, u64, Vec<u8>)> = Map.new()
-    priv last_photo: str = ""
-    priv last: Canvas = Canvas {}
 }
 
 /// Where themes keep app icons, best first. Themes disagree on the order of the two parts.
@@ -170,29 +167,6 @@ priv fn Icons.brought(i: Icons, name: str, size: u64) -> Canvas {
         let small = image.resize(whole, size.to_u32(), size.to_u32())?
         canvas_of(small.pixels.clone(), size, size)
     } catch { _ => Canvas {} }
-}
-
-/// A picture file made to fit into `wide` by `high` pixels. The last one is remembered.
-pub fn Icons.photo(mut i: Icons, path: str, wide: u32, high: u32) -> Canvas needs { std.sys.Fs } {
-    let key = "$wide $high $path"
-    if i.last_photo != key {
-        i.last_photo = key
-        i.last = try {
-            let data: Vec<u8> = std.sys.Fs.read(path) ?? []
-            let whole = image.decode(data, image.Caps.default())?
-            let (w, h) = (whole.w.to_u64(), whole.h.to_u64())
-            let (rw, rh) = if w <= wide.to_u64() && h <= high.to_u64() { (w, h) } else if w * high.to_u64() > h * wide.to_u64() { (wide.to_u64(), h * wide.to_u64() / w) } else { (w * high.to_u64() / h, high.to_u64()) }
-            let small = image.resize(whole, (if rw == 0 { 1 } else { rw }).to_u32(), (if rh == 0 { 1 } else { rh }).to_u32())?
-            canvas_of(small.pixels.clone(), small.w.to_u64(), small.h.to_u64())
-        } catch { _ => Canvas {} }
-    }
-    i.last.clone()
-}
-
-/// Let go of the last photo, which can be large.
-pub fn Icons.rest(mut i: Icons) {
-    i.last_photo = ""
-    i.last = Canvas {}
 }
 
 /// Four bytes a pixel, red first.

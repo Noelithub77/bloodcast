@@ -36,7 +36,16 @@ pub fn Launcher.search_clips(mut l: Launcher, want: str) {
             let days = today - (c.when.to_i64() + l.ahead) / 86400
             let heading = if c.pinned { "Pinned" } else if days <= 0 { "Today" } else if days == 1 { "Yesterday" } else if days < 7 { "This Week" } else { "Earlier" }
             l.found.push(i)
-            l.view.rows.push(bloodcast.draw.Row { heading: if heading == last { "" } else { heading.clone() }, icon: clip_icon(c), title: c.title(), kind: "" })
+            let shown = c.mime.starts_with("image/")
+            l.view.rows.push(bloodcast.draw.Row {
+                heading: if heading == last { "" } else { heading.clone() }
+                icon: clip_icon(c)
+                title: c.title()
+                kind: ""
+                picture: if shown { l.history.path(c.id) } else { "" }
+                wide: c.wide
+                tall: c.high
+            })
             last = heading
         }
     }
@@ -52,11 +61,11 @@ priv fn has_words(text: str, want: str) -> bool {
 
 priv fn clip_icon(c: bloodcast.clips.Clip) -> str {
     match c.kind() {
-        "Image" => "glyph:image"
-        "File" => "glyph:file"
-        "Link" => "glyph:globe"
+        "Image" => "quiet:image"
+        "File" => "quiet:file"
+        "Link" => "quiet:globe"
         "Color" => "color:${c.text.trim()}"
-        _ => "glyph:text"
+        _ => "quiet:text"
     }
 }
 
