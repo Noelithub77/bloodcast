@@ -42,9 +42,10 @@ jobs:
           mkdir -p ~/blood && tar -xzf "$file" -C ~/blood
           dirname "$(find ~/blood -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
       - run: blood pkg fetch
+      # First, so that its time is that of a build with nothing cached.
+      - run: blood build bloodcast.main --release -o out/bloodcast
       - run: blood check src
       - run: blood test
-      - run: blood build bloodcast.main --release -o out/bloodcast
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloodcast-linux-x86_64
