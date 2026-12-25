@@ -11,6 +11,7 @@ priv const SETTINGS: str = "0|theme|Appearance|Theme|Colours for everything, als
 0|search_seconds|Search|Keep the Search|How long what you typed stays after closing|Right Away:0,30 Seconds:30,90 Seconds:90,3 Minutes:180
 0|web||Search the Web With||Google:0,DuckDuckGo:1,Bing:2,Brave:3,Kagi:4
 0|skin_tone|Emoji|Skin Tone||Yellow:0,Light:1,Medium Light:2,Medium:3,Medium Dark:4,Dark:5
+1|show_omarchy||Omarchy Menu|Every entry of the Omarchy menu is found by its name|on-off
 1|show_ports|Show in the Main Search|Open Ports|Servers you started are listed before you type|on-off
 1|show_running||Running Programs|Type a name to quit it|on-off
 1|show_snippets||Snippets||on-off
@@ -62,6 +63,7 @@ priv fn Launcher.setting(l: Launcher, id: str) -> str {
         }
         "skin_tone" => "${s.skin_tone}"
         "show_ports" => flag(s.show_ports)
+        "show_omarchy" => flag(s.show_omarchy)
         "show_running" => flag(s.show_running)
         "show_snippets" => flag(s.show_snippets)
         "show_projects" => flag(s.show_projects)
@@ -92,6 +94,7 @@ pub fn Launcher.set(mut l: Launcher, id: str, value: str) {
         }
         "skin_tone" => l.settings.skin_tone = number
         "show_ports" => l.settings.show_ports = on
+        "show_omarchy" => l.settings.show_omarchy = on
         "show_running" => l.settings.show_running = on
         "show_snippets" => l.settings.show_snippets = on
         "show_projects" => l.settings.show_projects = on

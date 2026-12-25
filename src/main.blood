@@ -8,7 +8,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
   bloodcast toggle clipboard|projects|snippets|windows|killer|ports|tray|files|
-                   emoji|quicklinks|themes|settings
+                   emoji|quicklinks|themes|omarchy|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast show     open it, starting it if needed
@@ -39,6 +39,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "themes" => 'k'
                     "emoji" => 'e'
                     "files" => 'f'
+                    "omarchy" => 'm'
                     "quicklinks" => 'l'
                     "settings" => 'g'
                     _ => 0
@@ -98,6 +99,10 @@ priv struct App {
     dirty: bool = false
     /// When things on the panel last moved, in nanoseconds; 0 while nothing does.
     moved: u64 = 0
+    /// The classes of the windows used last.
+    front: Vec<str> = []
+    /// Scripts that have not answered yet.
+    asking: u64 = 0
     /// The settings changed. Writing them down can take a tenth of a second, so it waits until
     /// nothing moves.
     unsaved: bool = false
@@ -147,13 +152,20 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     }
     let jobs: std.sync.Channel<bloodcast.draw.Job> = std.sync.Channel.unbounded()
     let made: std.sync.Channel<bloodcast.draw.Made> = std.sync.Channel.unbounded()
+    let asks: std.sync.Channel<(str, str)> = std.sync.Channel.unbounded()
+    let answers: std.sync.Channel<(str, str)> = std.sync.Channel.unbounded()
     let ended = scope {
         let hand = fork { make_pictures(jobs, made) }
-        let well = a.stay(jobs, made)
+        let other = fork { run_scripts(asks, answers) }
+        let well = a.stay(jobs, made, asks, answers)
         std.sync.Channel.close(jobs)
+        std.sync.Channel.close(asks)
         std.tasks.Task.join_ok(move hand)
+        std.tasks.Task.join_ok(move other)
         well
     }
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move answers)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move made)
     if !ended {
@@ -173,12 +185,37 @@ priv fn make_pictures(jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync
     }
 }
 
+/// The same for scripts of the shell: what each is for, and what it is or said.
+priv fn run_scripts(asks: std.sync.Channel<(str, str)>, answers: std.sync.Channel<(str, str)>) needs { std.sys.Process, std.tasks.Tasks } {
+    while true {
+        let next = (try std.sync.Channel.recv(asks)).ok()
+        let .Some((what, script)) = next else { return }
+        let c = std.sys.command("bash")
+        c.args = ["-lc", script]
+        c.stderr = .Null
+        let said = match (try std.sys.Process.run_status(c)).ok() {
+            .Some(out) => out.stdout
+            .None => ""
+        }
+        let _ = std.sync.Channel.send(answers, (what, said))
+    }
+}
+
 /// `false` when the window is gone.
-priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>) -> bool needs { Host } {
+priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>, asks: std.sync.Channel<(str, str)>, answers: std.sync.Channel<(str, str)>) -> bool needs { Host } {
     while !a.quit {
         while std.sync.Channel.try_recv(made).ok() is .Some(m) {
             a.painter.pictures.take(m)
             a.dirty = true
+        }
+        while std.sync.Channel.try_recv(answers).ok() is .Some((what, said)) {
+            a.asking -= 1
+            a.launcher.answer_omarchy(what, said)
+            a.dirty = true
+        }
+        for q in std.mem.take(mut a.launcher.questions) {
+            a.asking += 1
+            let _ = std.sync.Channel.send(asks, q.clone())
         }
         if a.open && a.dirty {
             a.paint()
@@ -186,7 +223,7 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
         if a.open {
             for j in a.painter.pictures.next() { let _ = std.sync.Channel.send(jobs, j.clone()) }
         }
-        a.window.expecting = a.painter.pictures.waiting()
+        a.window.expecting = a.painter.pictures.waiting() || a.asking > 0
         if a.unsaved && a.moved == 0 {
             a.save_settings()
         }
@@ -254,7 +291,7 @@ priv fn App.run_id(mut a: App, id: str) needs { Host } {
         std.sys.Stdio.eprintln("bloodcast: there is no item $id")
         return
     }
-    let shows = page_of(id) != 0 || id == "settings" || !item.ask.is_empty() || id.starts_with("snippet") || id.starts_with("tray:") || id.starts_with("snip:") || id.starts_with("quicklink")
+    let shows = page_of(id) != 0 || id == "settings" || !item.ask.is_empty() || id.starts_with("snippet") || id.starts_with("tray:") || id.starts_with("snip:") || id.starts_with("quicklink") || a.launcher.is_omarchy_menu(id)
     if shows {
         a.show()
         a.launcher.clear()
@@ -269,7 +306,11 @@ priv fn App.prepare(mut a: App) -> bool needs { Host } {
     let readable = a.read_settings()
     a.launcher.links = bloodcast.quicklinks.Links.load()
     a.launcher.library = bloodcast.snippets.Library.load()
+    a.launcher.omarchy.refresh()
     let items = a.gather()
+    // The two last used windows, the newest first.
+    a.front = []
+    for w in bloodcast.sys.windows() { if a.front.len() < 2 { a.front.push(w.class.lower()) } }
     a.launcher.target = match bloodcast.sys.active_window() {
         .Some(w) => w.app()
         .None => ""
@@ -282,6 +323,7 @@ priv fn App.prepare(mut a: App) -> bool needs { Host } {
     a.favorites = bloodcast.launcher.Favorites.load()
     let weights = a.weigh(items)
     a.launcher.themes = bloodcast.themes.load()
+    a.launcher.in_front = bloodcast.sources.in_front(items, a.front)
     a.launcher.open(move items, move weights, a.favorites.ids)
     readable
 }
@@ -291,6 +333,11 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     let items = bloodcast.sources.all(s.commands, s.web)
     // Other desktops do not tell which windows there are.
     if !bloodcast.sys.blurs() && !(std.os.target() is .Windows) { items.retain(|i| i.id != "windows") }
+    if a.launcher.omarchy.list.is_empty() {
+        items.retain(|i| i.id != "omarchy")
+    } else if s.show_omarchy {
+        for i in a.launcher.omarchy_items() { items.push(i.clone()) }
+    }
     let open = bloodcast.sys.windows()
     bloodcast.sources.with_windows(mut items, open)
     for w in bloodcast.sources.window_items(open) { items.push(w.clone()) }
@@ -506,10 +553,10 @@ priv fn App.open_tray(mut a: App, key: str) needs { Host } {
 }
 
 priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs { std.sys.Clock } {
-    let now = seconds()
+    let (now, at) = (seconds(), hour())
     let weights: Vec<u64> = []
     for i in items {
-        weights.push(bloodcast.launcher.weight(a.usage.of(i.id), now))
+        weights.push(bloodcast.launcher.weight(a.usage.of(i.id), now, at))
     }
     weights
 }
@@ -534,6 +581,7 @@ priv fn App.hide(mut a: App) needs { Host } {
     a.painter.rest()
     a.open = false
     a.closed = std.sys.Clock.now()
+    a.usage.seen(a.launcher.in_front.clone(), seconds(), hour())
     a.running_known = false
     // The index can be large, and is out of date by the next time.
     if a.launcher.letter() == 'f' { a.launcher.clear() }
@@ -623,8 +671,9 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
             a.window.tick_in(1)
         }
         'k' => a.launcher.show_themes()
+        'm' => a.launcher.show_omarchy("")
         'e' => {
-            a.launcher.often = a.usage.best("emoji:", seconds(), 16)
+            a.launcher.often = a.usage.best("emoji:", seconds(), hour(), 16)
             a.launcher.show_emoji()
         }
         'p' => {
@@ -718,12 +767,17 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.look = true
         }
         .OpenLink { link, with, answers } => a.open_link(link, with, answers)
+        .Shell(command) => {
+            a.launcher.clear()
+            a.hide()
+            launch(["bash", "-lc", command.clone()])
+        }
         .CopyFile(path) => {
             a.window.set_clipboard_data("text/uri-list", std.bytes.of_str("file://${bloodcast.snippets.percent(path).replace("%2F", "/")}\r\n"))
             a.tell("File Copied")
         }
         .UseEmoji { text, paste } => {
-            a.usage.add("emoji:$text", seconds())
+            a.usage.add("emoji:$text", seconds(), hour())
             a.use_snippet(text, [], paste)
         }
         .Wear => a.dirty = true
@@ -829,6 +883,7 @@ priv fn page_of(id: str) -> u8 {
         "themes" => 'k'
         "emoji" => 'e'
         "files" => 'f'
+        "omarchy" => 'm'
         "quicklinks" => 'l'
         _ => 0
     }
@@ -837,12 +892,12 @@ priv fn page_of(id: str) -> u8 {
 priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     let page = page_of(item.id)
     if item.id.starts_with("tray:") {
-        a.usage.add(item.id, seconds())
+        a.usage.add(item.id, seconds(), hour())
         a.open_tray(item.tray)
         return
     }
     if page != 0 {
-        a.usage.add(item.id, seconds())
+        a.usage.add(item.id, seconds(), hour())
         a.turn_to(page)
         return
     }
@@ -851,8 +906,13 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         return
     }
     if item.id.starts_with("snip:") {
-        a.usage.add(item.id, seconds())
+        a.usage.add(item.id, seconds(), hour())
         a.act(a.launcher.use_named(item.title))
+        return
+    }
+    if item.id.starts_with("omarchy:") {
+        a.usage.add(item.id, seconds(), hour())
+        a.act(a.launcher.use_omarchy(item.id[8..item.id.len()].clone()))
         return
     }
     if item.id.starts_with("window:") {
@@ -860,7 +920,7 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         return
     }
     if item.id.starts_with("snippet") {
-        a.usage.add(item.id, seconds())
+        a.usage.add(item.id, seconds(), hour())
         a.launcher.now = seconds()
         match item.id {
             "snippets" => a.launcher.show_snippets()
@@ -876,7 +936,7 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         return
     }
     if item.id.starts_with("quicklink:") {
-        a.usage.add(item.id, seconds())
+        a.usage.add(item.id, seconds(), hour())
         a.act(a.launcher.use_link(item.title))
         return
     }
@@ -889,7 +949,7 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     let query = bloodcast.snippets.percent(a.launcher.view.field.text.trim())
     a.launcher.clear()
     a.hide()
-    a.usage.add(item.id, seconds())
+    a.usage.add(item.id, seconds(), hour())
     if item.id == "quit" {
         a.quit = true
     } else if !item.run.is_empty() {
@@ -1136,6 +1196,12 @@ priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win
     c.stdout = .Null
     c.stderr = .Null
     let _ = (try std.sys.Process.run_status(c)).ok()
+}
+
+/// The hour of the day here.
+priv fn hour() -> u64 needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: now_ns() }
+    (std.time.local(t) ?? std.time.utc(t)).time.hour.to_u64()
 }
 
 priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }

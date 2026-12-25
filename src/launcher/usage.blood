@@ -2,19 +2,29 @@
 namespace bloodcast.launcher
 
 @derive(Copy)
-pub struct Used { pub times: u64, pub last: u64 }
+pub struct Used {
+    pub times: u64
+    pub last: u64
+    /// The same by time of day: night, morning, afternoon and evening.
+    pub parts: [u64; 4] = [0; 4]
+}
 
 pub struct Usage { priv used: Map<str, Used> = Map.new() }
 
 priv fn usage_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.state_dir()}/bloodcast" }
 
-/// One line for each item: times, seconds since 1970, and its id.
+/// One line for each item: times, seconds since 1970, its id, and the times by time of day.
 pub fn Usage.load() -> Usage needs { std.sys.Fs, std.sys.Env } {
     let u = Usage {}
     for line in (std.sys.Fs.read_text("${usage_dir()}/usage") ?? "").split("\n") {
         let parts: Vec<str> = line.split("\t")
-        if parts.len() == 3 {
-            u.used.insert(parts[2].clone(), Used { times: count(parts[0]), last: count(parts[1]) })
+        if parts.len() == 3 || parts.len() == 4 {
+            let used = Used { times: count(parts[0]), last: count(parts[1]) }
+            if parts.len() == 4 {
+                let by: Vec<str> = parts[3].split(",")
+                for i in 0..4u64 { if i < by.len() { used.parts[i] = count(by[i]) } }
+            }
+            u.used.insert(parts[2].clone(), used)
         }
     }
     u
@@ -32,16 +42,41 @@ priv fn count(s: str) -> u64 {
     v
 }
 
-pub fn Usage.add(mut u: Usage, id: str, now: u64) needs { std.sys.Fs, std.sys.Env } {
-    u.used.insert(id.clone(), Used { times: u.of(id).times + 1, last: now })
+/// `hour` is the local one.
+pub fn Usage.add(mut u: Usage, id: str, now: u64, hour: u64) needs { std.sys.Fs, std.sys.Env } {
+    u.count(id, now, hour)
     u.save()
+}
+
+/// These were in front of the person when the launcher opened, however they were started. Long work
+/// in one program counts once in a while, not every time.
+pub fn Usage.seen(mut u: Usage, ids: Vec<str>, now: u64, hour: u64) needs { std.sys.Fs, std.sys.Env } {
+    let news = false
+    for id in ids {
+        if u.of(id).last + 1800 < now {
+            u.count(id, now, hour)
+            news = true
+        }
+    }
+    if news { u.save() }
+}
+
+pub fn Usage.count(mut u: Usage, id: str, now: u64, hour: u64) {
+    let used = u.of(id)
+    // What was a habit months ago must not come back whole with one use.
+    let age = halvings(used, now)
+    used.times = (used.times >> age) + 1
+    for i in 0..4u64 { used.parts[i] = used.parts[i] >> age }
+    used.parts[(hour / 6) % 4] += 1
+    used.last = now
+    u.used.insert(id.clone(), used)
 }
 
 priv fn Usage.save(u: Usage) needs { std.sys.Fs, std.sys.Env } {
     let text = ""
     for key in u.used.keys() {
         let used = u.of(key)
-        text = "$text${used.times}\t${used.last}\t$key\n"
+        text.push("${used.times}\t${used.last}\t$key\t${used.parts[0]},${used.parts[1]},${used.parts[2]},${used.parts[3]}\n")
     }
     replace_file(usage_dir(), "usage", text)
 }
@@ -54,10 +89,10 @@ pub fn Usage.forget(mut u: Usage, id: str) needs { std.sys.Fs, std.sys.Env } {
 pub fn Usage.of(u: Usage, id: str) -> Used { u.used.get(id) ?? Used { times: 0, last: 0 } }
 
 /// The ids that start with `kind`, without it, the most used first.
-pub fn Usage.best(u: Usage, kind: str, now: u64, most: u64) -> Vec<str> {
+pub fn Usage.best(u: Usage, kind: str, now: u64, hour: u64, most: u64) -> Vec<str> {
     let order: Vec<(u64, str)> = []
     for id in u.used.keys() {
-        if id.starts_with(kind) { order.push((u64.MAX - weight(u.of(id), now), id[kind.len()..id.len()].clone())) }
+        if id.starts_with(kind) { order.push((u64.MAX - weight(u.of(id), now, hour), id[kind.len()..id.len()].clone())) }
     }
     order.sort_by_key(|o| (o.0, o.1.clone()))
     let out: Vec<str> = []
@@ -67,8 +102,22 @@ pub fn Usage.best(u: Usage, kind: str, now: u64, most: u64) -> Vec<str> {
     out
 }
 
-/// Often and lately beats often long ago: the weight halves every ten days.
-pub fn weight(used: Used, now: u64) -> u64 {
+priv fn halvings(used: Used, now: u64) -> u64 {
     let age = if now > used.last { (now - used.last) / 864000 } else { 0 }
-    (if used.times > 1000 { 1000 } else { used.times }) * 1000 >> (if age > 40 { 40 } else { age })
+    if age > 40 { 40 } else { age }
+}
+
+/// Often and lately beats often long ago: the weight halves every ten days. What was used within the
+/// hour, the day or three days counts as a few uses more, and what belongs to this time of day up to
+/// half as much again.
+pub fn weight(used: Used, now: u64, hour: u64) -> u64 {
+    if used.times == 0 {
+        return 0
+    }
+    let since = if now > used.last { now - used.last } else { 0 }
+    let fresh: u64 = if since < 3600 { 3000 } else if since < 86400 { 1500 } else if since < 259200 { 700 } else { 0 }
+    let base = ((if used.times > 1000 { 1000 } else { used.times }) * 1000 >> halvings(used, now)) + fresh
+    let all = used.parts[0] + used.parts[1] + used.parts[2] + used.parts[3]
+    // One or two uses say nothing about a time of day.
+    if all < 4 { base } else { base + base * used.parts[(hour / 6) % 4] / all / 2 }
 }

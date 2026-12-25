@@ -1,0 +1,29 @@
+namespace bloodcast.launcher
+
+priv const DAY: u64 = 86400
+
+test "today beats an old habit, and a habit beats one try last week" {
+    let now = 1000 * DAY
+    let habit = Used { times: 40, last: now - 60 * DAY }
+    let tried = Used { times: 1, last: now - 7 * DAY }
+    let often = Used { times: 9, last: now - 5 * DAY }
+    let today = Used { times: 1, last: now - 600 }
+    assert weight(today, now, 9) > weight(habit, now, 9)
+    assert weight(often, now, 9) > weight(tried, now, 9)
+}
+
+test "between equals the time of day decides" {
+    let now = 1000 * DAY
+    let morning = Used { times: 8, last: now - DAY, parts: [0, 8, 0, 0] }
+    let evening = Used { times: 8, last: now - DAY, parts: [0, 0, 0, 8] }
+    assert weight(morning, now, 9) > weight(evening, now, 9)
+    assert weight(morning, now, 21) < weight(evening, now, 21)
+}
+
+test "an old habit does not come back whole with one use" {
+    let now = 1000 * DAY
+    let u = Usage {}
+    for _ in 0..64 { u.count("a", now - 60 * DAY, 9) }
+    u.count("a", now, 9)
+    assert u.of("a").times == 2
+}

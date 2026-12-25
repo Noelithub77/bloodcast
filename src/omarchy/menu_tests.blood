@@ -1,0 +1,38 @@
+namespace bloodcast.omarchy
+
+test "comments and spare commas go, and texts that look like them stay" {
+    let m = Menu {}
+    m.read("{
+  // \"a\": {\"label\":\"No\"},
+  \"learn\": {\"icon\":\"x\",\"label\":\"Learn\",}, /* \"b\": {} */
+  \"learn.hyprland\": {\"label\":\"Say \\\"hi\\\" // there\",\"action\":\"open 'https://wiki.hypr.land/' {}\"},
+}")
+    assert m.list.len() == 2
+    assert m.list[1].label == "Say \"hi\" // there"
+    assert m.list[1].action == "open 'https://wiki.hypr.land/' {}"
+}
+
+test "the person's file changes only what it names, and a broken entry harms no other" {
+    let m = Menu {}
+    m.read("{\"system\":{\"label\":\"System\"},\"system.suspend\":{\"label\":\"Suspend\",\"when\":\"true\",\"action\":\"systemctl suspend\"}}")
+    m.read("{\"system.suspend\":{\"action\":\"mine\"},\"bad\":{\"label\":5},\"own\":{\"label\":\"Own\",\"action\":\"x\"}}")
+    assert m.list[1].action == "mine"
+    assert m.list[1].when == "true"
+    assert m.list[2].id == "own"
+}
+
+test "a submenu goes when everything in it is hidden" {
+    let m = Menu {}
+    m.read("{\"a\":{\"label\":\"A\"},\"a.b\":{\"label\":\"B\",\"when\":\"x\",\"action\":\"y\"}}")
+    assert m.shown(0, 0)
+    m.answer("a.b w 0\nnonsense\n")
+    assert !m.shown(0, 0)
+}
+
+test "a name from a list cannot run anything" {
+    let m = Menu {}
+    m.read("{\"font\":{\"label\":\"Font\",\"provider\":\"fonts\"}}")
+    m.fill("font", "Mono\nMono\nIt's; rm -rf ~\n")
+    assert m.list[1].ticked
+    assert m.list[2].action == "omarchy-font-set 'It'\\''s; rm -rf ~'"
+}

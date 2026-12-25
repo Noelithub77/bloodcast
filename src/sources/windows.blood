@@ -17,6 +17,15 @@ pub fn with_windows(mut items: Vec<Item>, all: Vec<bloodcast.sys.HyprWindow>) {
     }
 }
 
+/// The apps with these window classes, in their order.
+pub fn in_front(items: Vec<Item>, classes: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in classes {
+        for i in items { if i.section == APPS && !c.is_empty() && i.class == c { out.push(i.id.clone()) } }
+    }
+    out
+}
+
 pub fn window_items(all: Vec<bloodcast.sys.HyprWindow>) -> Vec<Item> {
     let out: Vec<Item> = []
     for k in 0..all.len() {

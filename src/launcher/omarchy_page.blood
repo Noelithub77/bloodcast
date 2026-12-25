@@ -1,0 +1,142 @@
+/// Omarchy's menu as pages of the launcher, and its entries in the main search.
+namespace bloodcast.launcher
+
+/// The menu itself is this place.
+pub const OMARCHY: str = "omarchy"
+
+/// Answers older than this are asked for again, in seconds.
+priv const FRESH: u64 = 60
+
+/// Bloodcast has these itself, with a question before the ones that end something.
+priv const OURS: str = " system.lock system.suspend system.logout system.reboot system.shutdown apps "
+
+pub fn Launcher.show_omarchy(mut l: Launcher, id: str) {
+    let title = if l.omarchy.place(id) is .Some(i) { l.omarchy.list[i].label.clone() } else { "Omarchy" }
+    if l.omarchy.place(id) is .Some(i) {
+        let e = l.omarchy.list[i].clone()
+        if e.provider == "apps" {
+            l.show_section("Applications", "Search applications...")
+            return
+        }
+        let script = bloodcast.omarchy.provider_script(e.provider)
+        if !script.is_empty() { l.questions.push((id.clone(), script)) }
+    }
+    l.enter_page(.Omarchy(id.clone()), title, if id.is_empty() { "Search the Omarchy menu..." } else { "Search ${title.lower()}..." })
+    l.search()
+    l.ask_omarchy()
+}
+
+/// Ask the conditions if nobody did for a while. The answers come later.
+pub fn Launcher.ask_omarchy(mut l: Launcher) {
+    if l.omarchy.list.is_empty() || (l.omarchy.asked > 0 && l.now < l.omarchy.asked + FRESH) {
+        return
+    }
+    l.omarchy.asked = if l.now > 0 { l.now } else { 1 }
+    l.questions.push(("", l.omarchy.questions()))
+}
+
+/// What a script said: the rows of the submenu `id`, or the conditions.
+pub fn Launcher.answer_omarchy(mut l: Launcher, id: str, said: str) {
+    if id.is_empty() { l.omarchy.answer(said) } else { l.omarchy.fill(id, said) }
+    if l.page is .Omarchy(_) && l.view.menu.is_none() && l.view.confirm.is_none() {
+        let was = if l.view.selected < l.found.len() { l.omarchy.list[l.found[l.view.selected]].id.clone() } else { "" }
+        let scroll = l.view.scroll
+        l.search()
+        for i in 0..l.found.len() {
+            if l.omarchy.list[l.found[i]].id == was {
+                l.pick(i)
+                l.view.scroll = scroll
+            }
+        }
+    }
+}
+
+pub fn Launcher.search_omarchy(mut l: Launcher, inside: str, want: str) {
+    let m = l.omarchy.clone()
+    let order: Vec<(u64, u64)> = []
+    for i in 0..m.list.len() {
+        let e = m.list[i].clone()
+        let here = bloodcast.omarchy.parent_of(e.id) == inside
+        if want.is_empty() {
+            if here && m.shown(i, 0) { order.push((0, i)) }
+            continue
+        }
+        if (!inside.is_empty() && !e.id.starts_with("$inside.")) || !m.shown(i, 0) { continue }
+        let name = l.fits(e.label.lower(), want) * 4
+        let score = if name > 0 { name } else if fit("${e.label} ${e.words} ${e.description} ${m.path(e.id)}".lower(), want) >= 500 { 1000 } else { 0 }
+        if score > 0 { order.push((1_000_000 - score - (if here { 200 } else { 0 }), i)) }
+    }
+    order.sort_by_key(|o| (o.0, o.1))
+    for (_, i) in order {
+        if l.found.len() >= 200 { break }
+        let e = m.list[i].clone()
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row {
+            heading: if l.found.len() > 1 { "" } else if want.is_empty() { l.view.page.clone() } else { "Results" }
+            icon: sign_of(e)
+            title: e.label
+            subtitle: if want.is_empty() { e.description.clone() } else { m.path(e.id) }
+            kind: if e.off { "Installed" } else if e.ticked { "✓" } else if e.is_menu() { "›" } else { "" }
+        })
+    }
+}
+
+priv fn sign_of(e: bloodcast.omarchy.Entry) -> str { if e.icon.is_empty() { "quiet:menu" } else { "sign:${e.font}:${e.icon}" } }
+
+pub fn Launcher.omarchy_actions(l: Launcher) -> Vec<Action> {
+    let e = l.omarchy.list[l.found[l.view.selected]].clone()
+    if e.is_menu() {
+        return [Action { id: "omarchy-open", title: "Open Menu", icon: "open", keys: "↵" }]
+    }
+    if e.off {
+        return [Action { id: "omarchy-copy", title: "Copy Command", icon: "copy", keys: "↵" }]
+    }
+    [
+        Action { id: "omarchy-run", title: "Run", icon: "play", keys: "↵" },
+        Action { id: "omarchy-copy", title: "Copy Command", icon: "copy", keys: "Ctrl Shift C" }
+    ]
+}
+
+pub fn Launcher.omarchy_act(mut l: Launcher, action: str) -> Act {
+    let e = l.omarchy.list[l.found[l.view.selected]].clone()
+    match action {
+        "omarchy-copy" => .Say(e.action)
+        "omarchy-run" if ends_session(e.id) => {
+            l.confirm("omarchy-sure", e.label, "Programs that are open will be closed.", e.label)
+            .Redraw
+        }
+        _ => l.use_omarchy(e.id)
+    }
+}
+
+pub fn ends_session(id: str) -> bool { " system.logout system.reboot system.firmware system.shutdown ".contains(" $id ") }
+
+/// Open the submenu, or run the entry.
+pub fn Launcher.use_omarchy(mut l: Launcher, id: str) -> Act {
+    let .Some(i) = l.omarchy.place(id) else { return .None }
+    let e = l.omarchy.list[i].clone()
+    if e.is_menu() {
+        l.show_omarchy(e.leads_to())
+        return .Redraw
+    }
+    // It may change what the conditions say.
+    l.omarchy.asked = 0
+    .Shell(e.action)
+}
+
+/// Everything in it for the main search, only once something is typed.
+pub fn Launcher.omarchy_items(l: Launcher) -> Vec<bloodcast.sources.Item> {
+    let out: Vec<bloodcast.sources.Item> = []
+    for e in l.omarchy.list {
+        if e.hidden || e.off || e.label.is_empty() || OURS.contains(" ${e.id} ") { continue }
+        let path = l.omarchy.path(e.id)
+        out.push(bloodcast.sources.Item { id: "omarchy:${e.id}", title: e.label.clone(), subtitle: if path.is_empty() { "Omarchy" } else { "Omarchy › $path" }, kind: if e.is_menu() { "Menu" } else { "Omarchy" }, section: "Omarchy", verb: if e.is_menu() { "Open Menu" } else { "Run" }, icon: sign_of(e), words: "${e.words} ${e.description}", quiet: true, ask: if ends_session(e.id) { "Programs that are open will be closed." } else { "" } })
+    }
+    out
+}
+
+/// Whether an item opens a menu, which needs the panel.
+pub fn Launcher.is_omarchy_menu(l: Launcher, id: str) -> bool {
+    if !id.starts_with("omarchy:") { return false }
+    if l.omarchy.place(id[8..id.len()].clone()) is .Some(i) { l.omarchy.list[i].is_menu() } else { false }
+}

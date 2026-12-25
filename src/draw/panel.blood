@@ -439,6 +439,14 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         p.tile(r.icon, x, y)
         return
     }
+    if r.icon.starts_with("sign:") {
+        let part: Vec<str> = r.icon.split(":")
+        if part.len() == 3 {
+            p.box(x, y, 24, 24, 6, p.look.edge)
+            p.fonts.sign(mut p.canvas, part[2], part[1], x0.to_f32() + size.to_f32() / 2.0, y0.to_f32() + size.to_f32() / 2.0, 14.5 * p.scale, p.look.soft)
+        }
+        return
+    }
     if r.icon.starts_with("quiet:") {
         p.quiet_tile(r.icon[6..r.icon.len()].clone(), x, y)
         return

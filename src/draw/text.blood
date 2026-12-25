@@ -306,3 +306,29 @@ pub fn Fonts.draw(mut f: Fonts, mut c: Canvas, text: str, x: f32, y: f32, size: 
         }
     }
 }
+
+/// A letter that is a picture, from the font called `name` or else a Nerd Font, with its middle at a
+/// point. Other fonts use the same places for signs of their own, so it matters which one it is.
+pub fn Fonts.sign(mut f: Fonts, mut c: Canvas, text: str, name: str, x: f32, y: f32, size: f32, color: u32) needs { Disk } {
+    if text.is_empty() {
+        return
+    }
+    let .Some(face) = f.sign_face(name) else { return }
+    let glyph = f.faces[face].font.glyph(std.text.scalar_at(text, 0))
+    if glyph == 0 {
+        return
+    }
+    let key = f.render(face, glyph, size, 0)
+    if f.shapes.get_view(key) is .Some(s) {
+        c.stamp((x - s.w.to_f32() / 2.0 + 0.5).to_i32(), (y - s.h.to_f32() / 2.0 + 0.5).to_i32(), s.w, s.h, s.cover, color)
+    }
+}
+
+priv fn Fonts.sign_face(mut f: Fonts, name: str) -> Option<u64> needs { Disk } {
+    let wanted = if name.is_empty() { "NerdFont-Regular.ttf" } else { "/$name.ttf" }
+    for i in 0..f.faces.len() { if f.faces[i].path.ends_with(wanted) { return .Some(i) } }
+    for path in f.files.all() {
+        if path.ends_with(wanted) { return f.load(path, 400, false) }
+    }
+    .None
+}

@@ -28,6 +28,8 @@ pub enum Page {
     Themes
     Emoji
     Files
+    /// A menu of Omarchy by its id; empty for the first one.
+    Omarchy(str)
     Form { purpose: Purpose, from: u8 }
 }
 
@@ -84,6 +86,10 @@ pub fn Launcher.back(mut l: Launcher) -> Act {
             l.pick_setting(id)
         }
         .Themes => return l.leave_themes()
+        .Omarchy(id) if !id.is_empty() => {
+            l.show_omarchy(bloodcast.omarchy.parent_of(id))
+            for i in 0..l.found.len() { if l.omarchy.list[l.found[i]].id == id { l.pick(i) } }
+        }
         _ => {
             l.view.field.set("")
             l.show_root()
@@ -225,6 +231,9 @@ pub fn Launcher.confirmed(mut l: Launcher) -> Act {
     }
     if what.starts_with("link:") {
         return l.delete_link(what[5..what.len()].clone())
+    }
+    if what == "omarchy-sure" {
+        return if l.view.selected < l.found.len() { l.use_omarchy(l.omarchy.list[l.found[l.view.selected]].id) } else { .Redraw }
     }
     if what == "clips-delete" {
         return .DeleteClips

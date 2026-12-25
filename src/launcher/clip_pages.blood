@@ -213,6 +213,7 @@ pub fn Launcher.place(l: Launcher) -> (i32, str) {
     let depth: i32 = match l.page {
         .Root => 0
         .Form { .. } | .TrayMenu => 2
+        .Omarchy(id) => if id.is_empty() { 1 } else { 1 + id.split(".").len().to_i32() }
         _ => 1
     }
     (depth, "$depth ${l.letter()} ${l.view.page}")
@@ -230,6 +231,7 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
         .Themes => 'k'
         .Emoji => 'e'
         .Files => 'f'
+        .Omarchy(_) => 'm'
         _ => 't'
     }
 }

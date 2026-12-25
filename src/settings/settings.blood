@@ -29,6 +29,7 @@ pub struct Settings {
     pub search_seconds: u64 = 90
     /// What the main search shows besides apps and commands.
     pub show_ports: bool = true
+    pub show_omarchy: bool = true
     pub show_running: bool = true
     pub show_snippets: bool = true
     pub show_projects: bool = true
