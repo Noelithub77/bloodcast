@@ -1,0 +1,103 @@
+@font-face { font-family: Kinky; src: url(fonts/openmono-kinky-400.woff2) format("woff2"); font-weight: 400; font-display: swap }
+@font-face { font-family: Kinky; src: url(fonts/openmono-brand-700.woff2) format("woff2"); font-weight: 700; font-display: swap }
+@font-face { font-family: Cond; src: url(fonts/openmono-cond-500.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Anton; src: url(fonts/anton.woff2) format("woff2"); font-display: swap }
+
+:root {
+  --red: #dc1f3a; --bright: #ff4258; --ground: #0a0a0a; --plate: #171310; --quiet: #9a9a9a; --line: #4a4a4a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html { background: var(--ground); scroll-behavior: smooth; -webkit-text-size-adjust: 100% }
+body { margin: 0; color: #fff; font: 15px/1.7 Kinky, ui-monospace, Menlo, Consolas, monospace; -webkit-font-smoothing: antialiased }
+/* Paper grain over everything, as if printed. */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 9; pointer-events: none; mix-blend-mode: multiply; opacity: .22;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='4'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncR type='linear' slope='4' intercept='-1.1'/><feFuncG type='linear' slope='4' intercept='-1.1'/><feFuncB type='linear' slope='4' intercept='-1.1'/></feComponentTransfer></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+}
+.defs { position: absolute }
+main { max-width: 1240px; margin: 0 auto; padding: clamp(56px, 9vw, 120px) clamp(20px, 4vw, 32px) 56px }
+a { color: var(--bright); text-decoration: none }
+a:hover { color: #fff }
+::selection { background: var(--red) }
+:is(a, button):focus-visible { outline: 1px solid var(--bright); outline-offset: 5px }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left }
+p, h1, h2, figure, ol { margin: 0 }
+
+/* Hero */
+.mark { display: flex; align-items: center; gap: 12px; color: var(--red); font: 400 60px/1 Anton, Impact, sans-serif; filter: url(#ink) }
+.mark svg { height: 62px; fill: currentColor; animation: thrown .6s cubic-bezier(.16, 1, .3, 1) both }
+.mark span { animation: follow .5s .22s cubic-bezier(.16, 1, .3, 1) both }
+@keyframes thrown { from { transform: translate(-70px, 70px) scale(.7); opacity: 0 } }
+@keyframes follow { from { clip-path: inset(-10% 100% -10% 0); transform: translateX(-14px) } to { clip-path: inset(-10% -5% -10% 0) } }
+.lead { margin-top: 38px; max-width: 68ch }
+.stamp { position: relative; z-index: 0; padding: 0 .5ch; white-space: nowrap; font-weight: 700; color: #0a0a0a !important }
+.stamp::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 2px; background: var(--red); filter: url(#stamp-a) }
+.stamp:nth-of-type(odd)::before { filter: url(#stamp-b) }
+.stamp:hover::before { background: #f23652 }
+
+/* Tabs: a red brush stroke under the chosen one */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 24px }
+.tabs button { position: relative; padding: 4px 0 7px; color: var(--quiet) }
+.tabs button::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--line) }
+.tabs button:hover, .tabs [aria-selected=true] { color: #fff }
+.tabs [aria-selected=true]::after { height: 3px; background: var(--red); filter: url(#stamp-a) }
+
+.start { margin-top: 36px }
+.start [role=tabpanel] { margin-top: 18px }
+.prompt { display: flex; justify-content: space-between; align-items: baseline; gap: 4ch; width: fit-content; max-width: 100%; padding: 16px 20px; background: var(--plate); transition: background .16s }
+.prompt:hover { background: #211a17 }
+.prompt b { font-weight: 400; color: var(--bright); overflow-wrap: anywhere }
+.copy { flex: none; width: 6ch; text-align: right; color: var(--quiet) }
+.prompt:hover .copy { color: #fff }
+.prompt[data-copied] .copy { color: var(--bright) }
+.hint { margin-top: 14px; color: var(--quiet) }
+.files { margin-top: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 2.5ch; color: var(--quiet) }
+.get { position: relative; z-index: 0; padding: 6px 16px; color: #fff }
+.get::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 3px; background: #2c2422; filter: url(#stamp-b) }
+.get:hover::before { background: #3d312e }
+.start:has(#t-linux[aria-selected=true]) .linux, .start:has(#t-windows[aria-selected=true]) .windows { font-weight: 700; color: #0a0a0a }
+.start:has(#t-linux[aria-selected=true]) .linux::before, .start:has(#t-windows[aria-selected=true]) .windows::before { background: var(--red) }
+.links { margin-top: 34px; display: flex; gap: 3ch }
+
+/* Bands */
+.band { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 32px; margin-top: clamp(96px, 12vw, 160px); scroll-margin-top: 40px }
+.rail h2 { font: 400 20px/1.3 Cond, Kinky, monospace }
+.rail p { margin: 10px 0 18px; color: var(--quiet); max-width: 30ch }
+figcaption, .bars p { margin: 18px 0 20px; color: var(--quiet) }
+figure img { display: block; width: 100%; height: auto }
+.stage [role=tabpanel]:not([hidden]) { animation: arrive .22s ease-out }
+@keyframes arrive { from { opacity: 0; transform: translateY(5px) } }
+
+.bar { display: grid; grid-template-columns: 12ch minmax(0, 1fr) 6ch 6ch; align-items: center; padding: 8px 0; font-variant-numeric: tabular-nums }
+.bar i { height: 16px; background: repeating-linear-gradient(135deg, #2a2a2a 0 1px, transparent 1px 5px) }
+.bar i::before { content: ""; display: block; height: 100%; width: max(var(--w), 3px); background: #6d6761; filter: url(#ink) }
+.bar b { font-weight: 400; text-align: right }
+.bar em { font-style: normal; text-align: right; color: var(--quiet) }
+.us span, .us b { color: var(--bright) }
+.us i::before { background: var(--red) }
+
+.asks { display: grid; gap: 10px; justify-items: start }
+.asks .prompt { width: 100% }
+.loop { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; padding: 0; margin-top: 34px; list-style: none; color: var(--quiet) }
+.loop li { position: relative; padding-top: 22px }
+.loop b { display: block; font-weight: 400; color: #fff }
+.loop li::before { content: ""; position: absolute; top: 4px; left: 0; right: 0; height: 2px; background: var(--red) }
+.loop li:last-child::before { right: auto; width: 0 }
+.loop li::after { content: ""; position: absolute; top: 0; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--red) }
+
+footer { margin-top: clamp(96px, 12vw, 160px); color: #7d7d7d }
+
+@media (max-width: 820px) {
+  .band { grid-template-columns: minmax(0, 1fr); gap: 20px }
+  .rail p { max-width: none }
+  .mark { font-size: 46px }
+  .mark svg { height: 48px }
+}
+@media (max-width: 520px) {
+  body { font-size: 14px }
+  .prompt { gap: 2ch; padding: 14px 16px }
+  .bar { grid-template-columns: 10ch minmax(0, 1fr) 5ch 5ch }
+}
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important } html { scroll-behavior: auto } }

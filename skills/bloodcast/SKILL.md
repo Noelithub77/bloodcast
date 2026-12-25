@@ -1,11 +1,15 @@
 ---
 name: bloodcast
-description: Extend, customise, build or fork the Bloodcast launcher from its own source. Use when someone wants a new kind of result, a new command, a changed look or shortcut, or a personal version of Bloodcast.
+description: Set up, extend, customise, build or fork the Bloodcast launcher from its own source. Use when someone wants Bloodcast installed, suggestions for it, a new kind of result, a new command, a changed look or shortcut, or a personal version of Bloodcast.
 ---
 
 # Bloodcast
 
 Bloodcast has no extension store and no plug-in runtime. To change it, change its source and build it again. A full build takes seconds.
+
+- **Asked to set it up:** follow [`setup.md`](setup.md).
+- **Asked what it could do for someone:** pick from [`ideas.md`](ideas.md).
+- **Asked to change it:** read on.
 
 ## Build and run
 
@@ -32,7 +36,12 @@ out/bloodcast quit; out/bloodcast show
 | `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
 | `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
+| `src/draw/moves.blood`, `pixels.blood`, `tints.blood` | Animation, fast pixel work and the colours of the tiles |
+| `src/themes/`, `src/emoji/`, `src/quicklinks/` | The themes, the emoji and the quicklink file |
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
+| `src/x11/` | The same through X11, for GNOME and others without Wayland's layer shell |
+| `src/win32/` | The same for Windows, and its programs, windows and ports |
+| `site/` | The web page |
 | `src/sys/` | The control socket, Hyprland, D-Bus, and the only file that calls C |
 | `src/main.blood` | The command line and the event loop |
 
@@ -49,6 +58,8 @@ out/bloodcast quit; out/bloodcast show
 2. Carry it out in `App.carry` in `src/main.blood`, and call `tell` if the person should see that it worked.
 
 ## The person's own data
+
+On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 
 | File | Holds |
 |---|---|
@@ -71,10 +82,16 @@ out/bloodcast quit; out/bloodcast show
 - `clipboard`: `record`, `keep_days` (0 keeps all), `most_megabytes`, `pictures`, `skip_passwords`, `skip_apps`, `paste` (Enter pastes instead of copying), `erase_on_start`, `keep_after_close`.
 - `commands` replaces what `lock`, `suspend`, `logout`, `reboot` and `shutdown` run.
 - `search_seconds`: how long a closed search is kept.
+- `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Raycast's look, or the desktop's own on Omarchy.
+- `aliases` and `hotkeys` by item id, such as `{"processes": "ps"}` and `{"processes": "Super Shift K"}`; `hidden` is a list of ids.
+- `web` is the address of the web search, with `{query}`. `animations` turns movement off.
+- `show_ports`, `show_running`, `show_snippets`, `show_projects`: what the main search holds besides apps and commands.
+
+Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "link": "https://github.com/search?q={argument name=\"query\"}" }]`, with an optional `openWith`.
 
 ## Bind keys
 
-`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `processes` or `tray` for one page. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes` or `settings` for one page. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 

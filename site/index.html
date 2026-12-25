@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodcast: Raycast in pure Blood</title>
+<meta name="description" content="A launcher for Linux and Windows with Raycast's look and keys. One 3 MB program, 11 MB of memory. Your agent sets it up and changes it.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="canonical" href="https://bloodcast.allpyq.in/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Bloodcast: Raycast in pure Blood">
+<meta property="og:description" content="One 3 MB program, 11 MB of memory. Your agent sets it up and changes it.">
+<meta property="og:url" content="https://bloodcast.allpyq.in/">
+<meta property="og:image" content="https://bloodcast.allpyq.in/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="alternate" type="text/plain" href="llms.txt">
+<link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Look after https://blood-lang.org (MIT, Copyright (c) 2026 Anomaly). See NOTICE in the repository. -->
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <filter id="ink" x="-6%" y="-6%" width="112%" height="112%"><feTurbulence type="fractalNoise" baseFrequency=".025 .0325" numOctaves="2" seed="3" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.9" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="stamp-a" x="-12%" y="-25%" width="124%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".055 .085" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="stamp-b" x="-12%" y="-25%" width="124%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".055 .085" numOctaves="2" seed="31" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+</svg>
+
+<main>
+  <header>
+    <h1 class="mark"><svg viewBox="10 8 82 82" aria-hidden="true"><path transform="rotate(45 50 50)" d="M50 2A24 24 0 0 1 74 26C74 44 63 60 60.5 78A3 3 0 0 1 54.5 78V46A4.5 4.5 0 0 0 45.5 46V96A3 3 0 0 1 39.5 96C39.5 72 26 46 26 26A24 24 0 0 1 50 2Z"/></svg><span>Bloodcast</span></h1>
+
+    <p class="lead">Raycast in pure <a href="https://blood-lang.org/">Blood</a>, for Linux and Windows.<br>
+    One <a class="stamp" href="#numbers">3 MB</a> program with <a class="stamp" href="#numbers">42× less memory</a> than Raycast,<br>and it is all <a class="stamp" href="#yours">yours to change</a>.</p>
+
+    <section class="start" aria-label="Install">
+      <div class="tabs" role="tablist" aria-label="Your system" data-tabs="system">
+        <button role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">linux</button>
+        <button role="tab" id="t-windows" aria-controls="p-windows" aria-selected="false" tabindex="-1">windows</button>
+        <button role="tab" id="t-mac" aria-controls="p-mac" aria-selected="false" tabindex="-1">macos</button>
+      </div>
+
+      <div role="tabpanel" id="p-linux" aria-labelledby="t-linux">
+        <button class="prompt" aria-label="Copy the prompt for your coding agent"><span class="words">Set up Bloodcast on my Linux PC from <b>https://github.com/Noelithub77/bloodcast</b> and read its skill.</span><span class="copy" aria-live="polite">copy</span></button>
+        <p class="hint">Paste it to your coding agent. It installs Bloodcast, asks for your key, and suggests what to add for you.</p>
+      </div>
+
+      <div role="tabpanel" id="p-windows" aria-labelledby="t-windows" hidden>
+        <button class="prompt" aria-label="Copy the prompt for your coding agent"><span class="words">Set up Bloodcast on my Windows PC from <b>https://github.com/Noelithub77/bloodcast</b> and read its skill.</span><span class="copy" aria-live="polite">copy</span></button>
+        <p class="hint">Paste it to your coding agent. It installs Bloodcast, asks for your key, and suggests what to add for you.</p>
+      </div>
+
+      <div role="tabpanel" id="p-mac" aria-labelledby="t-mac" hidden>
+        <button class="prompt" aria-label="Copy the prompt for your coding agent"><span class="words">Help me bring Bloodcast to macOS from <b>https://github.com/Noelithub77/bloodcast</b> and read its skill.</span><span class="copy" aria-live="polite">copy</span></button>
+        <p class="hint">There is no Mac version yet. This asks your agent to help build one.</p>
+      </div>
+
+      <p class="files"><span>or download</span>
+        <a class="get linux" href="https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-linux-x86_64.tar.gz">Linux</a>
+        <a class="get windows" href="https://github.com/Noelithub77/bloodcast/releases/latest/download/bloodcast-windows-x86_64.zip">Windows</a>
+        <span>64-bit. Windows on ARM works too.</span></p>
+    </section>
+
+    <p class="links"><a href="https://github.com/Noelithub77/bloodcast">GitHub ↗</a><a href="https://github.com/Noelithub77/bloodcast/releases">Releases ↗</a></p>
+  </header>
+
+  <section class="band" id="inside">
+    <div class="rail"><h2>One search bar</h2><p>Raycast's layout and keys, without the account.</p></div>
+    <div class="stage">
+      <div class="tabs" role="tablist" aria-label="Pages" data-tabs="page">
+        <button role="tab" id="t-root" aria-controls="p-root" aria-selected="true">search</button>
+        <button role="tab" id="t-clips" aria-controls="p-clips" aria-selected="false" tabindex="-1">clipboard</button>
+        <button role="tab" id="t-snippets" aria-controls="p-snippets" aria-selected="false" tabindex="-1">snippets</button>
+        <button role="tab" id="t-procs" aria-controls="p-procs" aria-selected="false" tabindex="-1">killer</button>
+        <button role="tab" id="t-tray" aria-controls="p-tray" aria-selected="false" tabindex="-1">tray</button>
+        <button role="tab" id="t-emoji" aria-controls="p-emoji" aria-selected="false" tabindex="-1">emoji</button>
+        <button role="tab" id="t-themes" aria-controls="p-themes" aria-selected="false" tabindex="-1">themes</button>
+      </div>
+      <figure role="tabpanel" id="p-root" aria-labelledby="t-root"><figcaption>Apps, commands, projects, files and sums.</figcaption><img src="pictures/root.webp" width="1400" height="955" alt="The main screen with favourites and applications"></figure>
+      <figure role="tabpanel" id="p-clips" aria-labelledby="t-clips" hidden><figcaption>Text, links, colours, files and pictures you copied.</figcaption><img loading="lazy" src="pictures/clips.webp" width="1400" height="955" alt="Clipboard history with a picture preview"></figure>
+      <figure role="tabpanel" id="p-snippets" aria-labelledby="t-snippets" hidden><figcaption>With dates, arguments and the cursor's place. Raycast exports work as they are.</figcaption><img loading="lazy" src="pictures/snippets.webp" width="1400" height="955" alt="Snippets with placeholders"></figure>
+      <figure role="tabpanel" id="p-procs" aria-labelledby="t-procs" hidden><figcaption>End what eats your processor, memory or disk, or holds a port.</figcaption><img loading="lazy" src="pictures/procs.webp" width="1400" height="955" alt="Running programs with processor and memory use"></figure>
+      <figure role="tabpanel" id="p-tray" aria-labelledby="t-tray" hidden><figcaption>Every tray menu on Linux, searchable.</figcaption><img loading="lazy" src="pictures/tray.webp" width="1400" height="955" alt="The tray menu of a music player"></figure>
+      <figure role="tabpanel" id="p-emoji" aria-labelledby="t-emoji" hidden><figcaption>Found by name or meaning.</figcaption><img loading="lazy" src="pictures/emoji.webp" width="1400" height="955" alt="The emoji grid"></figure>
+      <figure role="tabpanel" id="p-themes" aria-labelledby="t-themes" hidden><figcaption>Raycast's and our own, in solid, glass, acrylic or mica.</figcaption><img loading="lazy" src="pictures/themes.webp" width="1400" height="955" alt="The list of themes"></figure>
+    </div>
+  </section>
+
+  <section class="band" id="numbers">
+    <div class="rail"><h2>Really light</h2><p>It waits in the background all day, so it should cost nothing.</p><a href="https://github.com/Noelithub77/bloodcast#the-numbers">how it was measured ↗</a></div>
+    <div class="stage">
+      <div class="tabs" role="tablist" aria-label="What to compare" data-tabs="number">
+        <button role="tab" id="t-memory" aria-controls="p-memory" aria-selected="true">memory</button>
+        <button role="tab" id="t-disk" aria-controls="p-disk" aria-selected="false" tabindex="-1">disk</button>
+        <button role="tab" id="t-build" aria-controls="p-build" aria-selected="false" tabindex="-1">build</button>
+      </div>
+      <div role="tabpanel" id="p-memory" aria-labelledby="t-memory" class="bars">
+        <p>Megabytes while hidden.</p>
+        <div class="bar us" style="--w:2.4%"><span>Bloodcast</span><i></i><b>11</b><em></em></div>
+        <div class="bar" style="--w:13%"><span>Ulauncher</span><i></i><b>60</b><em>5×</em></div>
+        <div class="bar" style="--w:37.4%"><span>Vicinae</span><i></i><b>173</b><em>16×</em></div>
+        <div class="bar" style="--w:100%"><span>Raycast</span><i></i><b>462</b><em>42×</em></div>
+      </div>
+      <div role="tabpanel" id="p-disk" aria-labelledby="t-disk" class="bars" hidden>
+        <p>Megabytes installed.</p>
+        <div class="bar us" style="--w:.6%"><span>Bloodcast</span><i></i><b>3.4</b><em></em></div>
+        <div class="bar" style="--w:53.9%"><span>Vicinae</span><i></i><b>303</b><em>89×</em></div>
+        <div class="bar" style="--w:100%"><span>Raycast</span><i></i><b>562</b><em>165×</em></div>
+      </div>
+      <div role="tabpanel" id="p-build" aria-labelledby="t-build" class="bars" hidden>
+        <p>Seconds to build on GitHub. Vicinae's best run, on a bigger machine and with a cache.</p>
+        <div class="bar us" style="--w:48.9%"><span>Bloodcast</span><i></i><b>23</b><em></em></div>
+        <div class="bar" style="--w:100%"><span>Vicinae</span><i></i><b>47</b><em>2×</em></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="yours">
+    <div class="rail"><h2>Yours to change</h2><p>No extension store. Your agent edits the source, and the new launcher runs a second later.</p><a href="https://github.com/Noelithub77/bloodcast/blob/master/skills/bloodcast/SKILL.md">the skill ↗</a></div>
+    <div class="stage asks">
+      <button class="prompt" aria-label="Copy this prompt"><span class="words">Suggest what Bloodcast could do for me, from what you know about me.</span><span class="copy" aria-live="polite">copy</span></button>
+      <button class="prompt" aria-label="Copy this prompt"><span class="words">Add my open pull requests to Bloodcast's search.</span><span class="copy" aria-live="polite">copy</span></button>
+      <button class="prompt" aria-label="Copy this prompt"><span class="words">Make a Bloodcast theme that matches my wallpaper.</span><span class="copy" aria-live="polite">copy</span></button>
+      <ol class="loop" aria-label="How a change goes">
+        <li><b>ask</b></li><li><b>edit</b>one file</li><li><b>build</b>about 1 s</li><li><b>use it</b></li>
+      </ol>
+    </div>
+  </section>
+
+  <footer><span>Free software under GPL-3.0. Not affiliated with Raycast or Blood.</span></footer>
+</main>
+<script src="page.js"></script>
+</body>
+</html>

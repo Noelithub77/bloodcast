@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
+  <defs>
+    <linearGradient id="blood" gradientUnits="userSpaceOnUse" x1="50" y1="0" x2="50" y2="100"><stop offset="0" stop-color="#ff5a52"/><stop offset="1" stop-color="#c4122f"/></linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a2d"/><stop offset="1" stop-color="#161618"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="152" height="152" rx="36" fill="url(#tile)" stroke="#fff" stroke-opacity=".12"/>
+  <g transform="translate(34 34) scale(.92) rotate(45 50 50)"><path fill="url(#blood)" d="M50 2A24 24 0 0 1 74 26C74 44 63 60 60.5 78A3 3 0 0 1 54.5 78V46A4.5 4.5 0 0 0 45.5 46V96A3 3 0 0 1 39.5 96C39.5 72 26 46 26 26A24 24 0 0 1 50 2Z"/></g>
+</svg>

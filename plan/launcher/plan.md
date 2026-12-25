@@ -1,6 +1,6 @@
 # Launcher plan
 
-A keyboard launcher for Hyprland, written in Blood, with Raycast's layout and behaviour.
+A keyboard launcher for Linux and Windows, written in Blood, with Raycast's layout and behaviour.
 
 ## Decided
 
@@ -14,33 +14,25 @@ A keyboard launcher for Hyprland, written in Blood, with Raycast's layout and be
 - **VS Code recent projects** are a source in the main search. Each source is one file under `src/sources/`, so adding one is a small, separate change.
 - **Packages** may come from Blood's repository or other people, if they are pure Blood and not from a rival launcher. `svg` and `image` draw app icons.
 
-## The one trusted file
+## The trusted files
 
-Wayland hands over keyboard layouts and pictures as open files beside the bytes of a socket. `std` has no call for that, so `src/sys/descriptors.blood` declares four libc functions: `malloc`, `memcpy`, `sendmsg` and `recvmsg`. The compiler cannot check those four signatures. Everything else goes through `std.sys` services. Replace the file if `std` gains such a call.
+Wayland hands over keyboard layouts and pictures as open files beside the bytes of a socket. `std` has no call for that, so `src/sys/descriptors.blood` declares five libc functions: `malloc`, `malloc_trim`, `memcpy`, `sendmsg` and `recvmsg`. The compiler cannot check those five signatures. Everything else goes through `std.sys` services. Replace the file if `std` gains such a call. `src/win32/api.blood` declares the Windows calls in the same way.
 
 ## Limits of our own text drawing
 
 - Arabic, Malayalam and other scripts that join or reorder letters come out unjoined. HarfBuzz solves this, at the cost of a C library.
-- Fonts with PostScript outlines are skipped, which includes Noto CJK. Colour emoji are skipped too.
+- Fonts with PostScript outlines are skipped, which includes Noto CJK.
 - SVG icons that use masks or filters draw without them. Those that clip or hold a picture are replaced by a PNG from another theme where there is one.
-
-## Proposed, not confirmed
-
-- Draw on the CPU into shared memory. Blood's `ui` package brings its own C host and needs a GPU library to start.
-- Open the launcher with a Hyprland bind that runs `bloodcast toggle`. Blood's hotkey call does nothing on Linux.
 
 ## Order
 
-1. Window, text, keyboard and `toggle`, sharp at 1.25x (done)
-2. App search and launch, icons, VS Code recent projects (done)
-3. Actions panel, favourites, fallback search, copy and paste (done)
-4. Snippets: list, form, placeholders, pasting, import and export (done)
-5. Clipboard history with pictures, files, links and colours (done)
-6. Window switching, system commands, calculator, processes and tray menus (done)
-7. Settings (first page done), aliases and hotkeys
-8. Emoji, quicklinks and file search
-9. Snippet expansion while typing, media
-10. Windows, see below
+Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, themes, animation, GNOME through X11, and Windows.
+
+Next, none of it settled:
+
+1. Snippet expansion while typing. It has to read the keyboard everywhere, so it would be off unless chosen.
+2. macOS: a fourth layer for the window, keys, clipboard, applications and pasting, about as large as the Windows one.
+3. Joined scripts, window layouts, media.
 
 ## Clipboard history
 
@@ -52,9 +44,19 @@ Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipbo
 - A tray program that is an installed application is one entry with that application.
 - Applications are ended together, but every script of an interpreter is an entry of its own. Quitting one Python server by its port must not end the others.
 
-## Windows
+## Systems
 
-Blood builds for Windows, but calls it experimental, and linking needs Microsoft's C++ libraries and SDK. Bloodcast would need its own layer for the window, keys, clipboard, hotkeys and application list; search, ranking, snippets, history, text and drawing are shared as they are.
+- **Wayland with layer shell** (`src/wayland`): paced by the compositor's frame callback.
+- **X11** (`src/x11`): used when the layer shell is missing, as on GNOME. Pictures go through shared memory, because sending each one through the socket was too slow.
+- **Windows** (`src/win32`): paced by `DwmFlush`. The icon Explorer gives is bigger than 32 pixels on a scaled screen.
+
+## Animation
+
+`motion`, Blood's own package, holds the springs. A page fades out fully before the next one comes, because two pages on top of each other cannot be read. Settings are saved when nothing moves, since writing them to disk can take 100 ms.
+
+## Web page and releases
+
+`site/` follows the look of blood-lang.org, with our own small stylesheet. The prompt on it stays one line; everything an agent has to know is in `skills/bloodcast/setup.md`, so that it can improve without changing the prompt.
 
 ## Snippets, still different from Raycast
 
