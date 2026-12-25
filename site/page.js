@@ -42,3 +42,11 @@ for (const prompt of document.querySelectorAll(".prompt")) {
     timer = setTimeout(() => { said.textContent = "copy"; delete prompt.dataset.copied }, 1600)
   })
 }
+
+// Bands come up as they are reached. Without this they are simply there.
+if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const eye = new IntersectionObserver(seen => {
+    for (const s of seen) if (s.isIntersecting) { s.target.classList.add("seen"); eye.unobserve(s.target) }
+  }, { rootMargin: "0px 0px -12% 0px" })
+  for (const band of document.querySelectorAll(".band")) { band.classList.add("wait"); eye.observe(band) }
+}

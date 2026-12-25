@@ -26,7 +26,7 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 
 ## Order
 
-Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, themes, animation, GNOME through X11, and Windows.
+Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, notes, the Omarchy menu, themes, animation, GNOME through X11, and Windows.
 
 Next, none of it settled:
 
@@ -37,6 +37,21 @@ Next, none of it settled:
 ## Clipboard history
 
 Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipboard/index` has one line of JSON for each copy; pictures and texts over 600 bytes are files of their own, named by their content, so copying something twice stores it once. Only the index is in memory. Copies marked as passwords are skipped.
+
+## Search
+
+- What fits word for word comes first. Typos are forgiven only when nothing does: one in a word of four letters, two in a word of eight.
+- What was chosen for the same words before moves up, and Up in an empty search brings back recent ones. Suggestions weigh how often, how lately and at which time of day something was used.
+
+## Notes
+
+- Raycast's floating notes, with Markdown shown as it is typed. The signs hide on every line but the caret's.
+- The window is a program of its own that ends when closed, so notes cost nothing until wanted. A second `bloodcast notes` talks to the first through its own socket.
+- It needs layers, so it is missing on Windows and GNOME. Pictures in notes and AI chat are left out.
+
+## Memory
+
+All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the ones libc makes for other threads. The caret stops blinking after half a minute, so a forgotten panel does no work.
 
 ## File search
 
@@ -64,7 +79,7 @@ Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipbo
 
 ## Web page and releases
 
-`site/` follows the look of blood-lang.org, with our own small stylesheet. The prompt on it stays one line; everything an agent has to know is in `skills/bloodcast/setup.md`, so that it can improve without changing the prompt.
+`site/` follows the look of blood-lang.org, with our own small stylesheet, set in Nunito. `play.js` makes its sounds and moving blood; the page works without it, and is still for those who ask for less motion. The prompt on it stays one line; everything an agent has to know is in `skills/bloodcast/setup.md`, so that it can improve without changing the prompt.
 
 ## Snippets, still different from Raycast
 

@@ -34,9 +34,12 @@ out/bloodcast quit; out/bloodcast show
 | `src/snippets/` | The snippet file and its placeholders |
 | `src/clips/` | The clipboard history |
 | `src/files/` | File search: which folders (`folders.blood`), reading them beside the drawing (`reader.blood`), the packed names (`index.blood`) and finding among them (`search.blood`) |
+| `src/notes/` | The notes window, a program of its own: files (`library.blood`), Markdown (`markdown.blood`), where letters stand (`layout.blood`), the window and its lists |
+| `src/omarchy/` | The Omarchy menu, read from its own file |
 | `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
 | `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
+| `src/draw/pictures.blood` | Pictures, made small beside the drawing |
 | `src/draw/moves.blood`, `pixels.blood`, `tints.blood` | Animation, fast pixel work and the colours of the tiles |
 | `src/themes/`, `src/emoji/`, `src/quicklinks/` | The themes, the emoji and the quicklink file |
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
@@ -68,6 +71,8 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 | `~/.config/bloodcast/settings.json` | Settings, see below |
 | `~/.config/bloodcast/favorites` | Item ids, one a line, in order |
 | `~/.local/state/bloodcast/usage` | Times opened, last time, id |
+| `~/.local/state/bloodcast/picks` | What was chosen for which words |
+| `~/.local/share/bloodcast/notes/` | One Markdown file for each note. Write one here and it is a note; an open window shows a change by itself. Private like the clipboard |
 | `~/.local/share/bloodcast/clipboard/` | The clipboard history. It is private: do not read or print it unless asked |
 
 `plan/launcher/raycast.md` has the sizes, colours and keys to follow.
@@ -87,13 +92,13 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 - `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Raycast's look, or the desktop's own on Omarchy.
 - `aliases` and `hotkeys` by item id, such as `{"processes": "ps"}` and `{"processes": "Super Shift K"}`; `hidden` is a list of ids.
 - `web` is the address of the web search, with `{query}`. `animations` turns movement off.
-- `show_ports`, `show_running`, `show_snippets`, `show_projects`: what the main search holds besides apps and commands.
+- `show_ports`, `show_running`, `show_snippets`, `show_projects`, `show_omarchy`: what the main search holds besides apps and commands.
 
 Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "link": "https://github.com/search?q={argument name=\"query\"}" }]`, with an optional `openWith`.
 
 ## Bind keys
 
-`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes` or `settings` for one page. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 

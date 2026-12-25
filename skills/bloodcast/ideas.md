@@ -20,6 +20,7 @@ Everything about Bloodcast can change, because the person has its whole source a
 | Sign-offs, addresses, replies, meeting notes, invoices, release notes | File: `snippets.json` |
 | The prompts they give to agents, with `{argument}` and `{clipboard}` filled in | File: `snippets.json` |
 | Templates for commits, bug reports, reviews and tests in their own style | File: `snippets.json` |
+| A daily note, a meeting note or a plan, written for them and opened | File: a `.md` file in the notes folder, then `bloodcast notes ID` |
 | Answers in each language they write | File: `snippets.json`, one tag for each |
 | Snippets from Raycast, Espanso or another program | File: convert them |
 | A new placeholder, such as the current Git branch | Source: `src/snippets/placeholders.blood` |

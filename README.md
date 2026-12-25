@@ -6,7 +6,7 @@
   <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-f5f2f2?style=flat&amp;labelColor=0b0b0c"></a>
 </p>
 
-**Raycast in pure [Blood](https://github.com/anomalyco/blood)**, for Linux and Windows, in one 3 MB program. Think Piercing Blood: compress, aim, release.
+**Raycast in pure [Blood](https://github.com/anomalyco/blood)**, for Linux and Windows, in one 4 MB program. Think Piercing Blood: compress, aim, release.
 
 Paste this to your coding agent, or [get it yourself](#install):
 
@@ -16,40 +16,21 @@ Set up Bloodcast from https://github.com/Noelithub77/bloodcast and read its skil
 
 <p align="center"><b><a href="https://bloodcast.allpyq.in/">Web page and downloads</a></b></p>
 
-<p align="center"><img src="assets/readme/numbers.svg" alt="42 times less memory than Raycast, 165 times smaller than Raycast, 16 times less memory than Vicinae, no processor time while hidden" width="900"></p>
+<p align="center"><img src="assets/readme/numbers.svg" alt="38 times less memory than Raycast, 130 times smaller than Raycast, 14 times less memory than Vicinae, no processor time while hidden" width="900"></p>
 
 <p align="center"><img src="assets/readme/root.webp" alt="The main screen with favourites and applications" width="900"></p>
 
-## What it does
-
-| Clipboard history | Snippets |
-| --- | --- |
-| <img src="assets/readme/clips.webp" alt="Clipboard history with a picture preview"> | <img src="assets/readme/snippets.webp" alt="Snippets with placeholders"> |
-| Text, links, colours, files and pictures. Nothing copied from a password manager that says so. | Dates, arguments, the cursor's place and more. A Raycast export imports as it is. |
-
-| Killer | Tray menus |
-| --- | --- |
-| <img src="assets/readme/procs.webp" alt="Running programs with processor and memory use"> | <img src="assets/readme/tray.webp" alt="The tray menu of a music player"> |
-| See what takes processor, memory or disk, or holds a port, and end it. | Every tray menu, searchable, grouped under its app. |
-
-| Emoji | Themes |
-| --- | --- |
-| <img src="assets/readme/emoji.webp" alt="The emoji grid"> | <img src="assets/readme/themes.webp" alt="The list of themes"> |
-| Found by name or meaning, in your skin tone. | Raycast's and our own, in solid, glass, acrylic or mica. On Omarchy it follows your theme. |
-
-Also quicklinks, file search, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, [settings](assets/readme/settings.webp) you can work by keyboard, and an Actions panel on `Ctrl K`. Everything moves at your screen's own rate.
-
 ## The numbers
 
-<p align="center"><img src="assets/readme/memory.svg" alt="Memory while waiting: Bloodcast 11 MB, Ulauncher 60 MB, Vicinae 173 MB, Raycast 462 MB" width="900"></p>
+<p align="center"><img src="assets/readme/memory.svg" alt="Memory while waiting: Bloodcast 12 MB, Ulauncher 60 MB, Vicinae 173 MB, Raycast 462 MB" width="900"></p>
 
-<p align="center"><img src="assets/readme/disk.svg" alt="Size on disk: Bloodcast 3.4 MB, Vicinae 303 MB, Raycast 562 MB" width="900"></p>
+<p align="center"><img src="assets/readme/disk.svg" alt="Size on disk: Bloodcast 4.3 MB, Vicinae 303 MB, Raycast 562 MB" width="900"></p>
 
 | | Bloodcast | Ulauncher | Vicinae | Raycast |
 | --- | --- | --- | --- | --- |
-| Memory while hidden | **11 MB** | 60 MB | 173 MB | 462 MB |
-| Compared | **1×** | 5× | 16× | 42× |
-| Size on disk | **3.4 MB** | needs GTK and WebKit | 303 MB | 562 MB |
+| Memory while hidden | **12 MB** | 60 MB | 173 MB | 462 MB |
+| Compared | **1×** | 5× | 14× | 38× |
+| Size on disk | **4.3 MB** | needs GTK and WebKit | 303 MB | 562 MB |
 | Processes | **1** | 4 | 4 | 10 |
 | Clean build on GitHub | **23 s** | nothing to build | 47 to 155 s | closed source |
 | Made with | Blood | Python, GTK | C++, Qt | WebView2, Node |
@@ -61,13 +42,37 @@ On one Windows laptop, Bloodcast took 34 MB of private memory and Raycast 852 MB
 <details>
 <summary>How this was measured, and who is just as light</summary>
 
-On 25 December 2026. Bloodcast, Ulauncher 5.16.3 and Vicinae ran in the same empty Wayland session on Linux; memory is the proportional share (PSS) of all their processes. Bloodcast and Vicinae had been opened and closed once; Bloodcast was measured again on 26 December, and takes about 27 MB while open. Ulauncher was measured after starting only, on its first-run screen. Raycast 2.18 has no Linux version, so it was measured on a Windows 11 ARM laptop as private memory, which leaves shared memory out and so flatters it.
+On 25 December 2026. Bloodcast, Ulauncher 5.16.3 and Vicinae ran in the same empty Wayland session on Linux; memory is the proportional share (PSS) of all their processes. Bloodcast and Vicinae had been opened and closed once; Bloodcast was measured again on 26 December, and takes about 27 MB while open. After copying a picture and searching a home of 60,000 files it hides at 13 MB, and after opening every page with a large Omarchy menu at 15. Ulauncher was measured after starting only, on its first-run screen. Raycast 2.18 has no Linux version, so it was measured on a Windows 11 ARM laptop as private memory, which leaves shared memory out and so flatters it.
 
 Build times are from each project's own GitHub runs. Vicinae's are on a 16-core machine with a compiler cache, Bloodcast's on the standard one without. The Windows laptop is a Snapdragon X Plus, where Bloodcast ran through Windows' translation from x86-64. It opened there in 83 ms.
 
 rofi (18 MB), fuzzel (14 MB) and wofi (34 MB) are about as light. They run only while open, so they keep no clipboard history, and those numbers are taken while open.
 
 </details>
+
+## What it does
+
+| Clipboard history | Snippets |
+| --- | --- |
+| <img src="assets/readme/clips.webp" alt="Clipboard history with a picture preview"> | <img src="assets/readme/snippets.webp" alt="Snippets with placeholders"> |
+| Text, links, colours, files and whole pictures. Nothing copied from a password manager that says so. | Dates, arguments, the cursor's place and more. A Raycast export imports as it is. |
+
+| Notes | Emoji |
+| --- | --- |
+| <img src="assets/readme/notes.webp" alt="A floating note with tasks"> | <img src="assets/readme/emoji.webp" alt="The emoji grid"> |
+| A small window that stays while you work. Each note is a Markdown file your agent can write too. | Found by name or meaning, in your skin tone. |
+
+| Killer | Tray menus |
+| --- | --- |
+| <img src="assets/readme/procs.webp" alt="Running programs with processor and memory use"> | <img src="assets/readme/tray.webp" alt="The tray menu of a music player"> |
+| See what takes processor, memory or disk, or holds a port, and end it. | Every tray menu, searchable, grouped under its app. |
+
+| Themes | Settings |
+| --- | --- |
+| <img src="assets/readme/themes.webp" alt="The list of themes"> | <img src="assets/readme/settings.webp" alt="The settings page"> |
+| Raycast's and our own, in solid, glass, acrylic or mica. On Omarchy it follows your theme. | Every one by keyboard, and in a plain JSON file. |
+
+Search forgives typos, knows what you use at which time of day, and finds a file in under a millisecond a letter. Also quicklinks, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, an Actions panel on `Ctrl K`, and on Omarchy its whole menu. Everything moves at your screen's own rate.
 
 ## Install
 
@@ -81,9 +86,9 @@ On Windows, start it and press `Alt Space`. On Linux, start `bloodcast` with you
 | Runs on | |
 | --- | --- |
 | Hyprland | Everything. Used every day |
-| GNOME | Tried on GNOME 50. No window switching, and glass does not blur |
+| GNOME | Tried on GNOME 50. No window switching or notes, and glass does not blur |
 | Other Linux desktops | Should work through Wayland's layer shell or X11. Not tried |
-| Windows 11 | Tried on ARM. No tray menus. Not signed, so Windows may warn |
+| Windows 11 | Tried on ARM. No tray menus or notes. Not signed, so Windows may warn |
 | macOS | Not yet |
 
 To build it yourself you need Blood 0.0.23 and Clang:
