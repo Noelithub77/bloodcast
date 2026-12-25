@@ -41,6 +41,7 @@ Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipbo
 ## File search
 
 - It looks in the folders people use, taken from `user-dirs.dirs`, and those in `search_folders`. The filter in the header has the whole home as its second choice.
+- Only everyday files are shown: documents, sheets, slides, pictures, music, films, archives and Markdown, listed in `src/files/kinds.blood`. Source code is not, and folders that hold a project are not entered.
 - Nothing is saved. Reading the useful folders takes a few milliseconds and a whole home of 600,000 files a fraction of a second, so an index on the disk would only add something to go stale.
 - Folders are read beside the drawing, level by level, and what was found is shown while the rest is read. All of it is let go when the page closes.
 - Names are searched as one block of bytes, 32 at a time, and with several threads from 50,000 files on. A slip in a word is forgiven only when nothing fits.

@@ -70,7 +70,7 @@ pub fn recent(folders: Vec<str>, most: u64) -> Vec<FileHit> needs { std.sys.Fs }
     for dir in places {
         let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
         for e in found {
-            if e.name.starts_with(".") || all.len() > 3000 { continue }
+            if e.name.starts_with(".") || (e.kind != .Dir && !everyday(e.name)) || all.len() > 3000 { continue }
             let path = "$dir/${e.name}"
             let when = try { std.sys.Fs.stat(path)?.modified.ns.to_u64() } catch { _ => 0 }
             all.push((u64.MAX - when, FileHit { name: e.name.clone(), path, folder: e.kind == .Dir }))

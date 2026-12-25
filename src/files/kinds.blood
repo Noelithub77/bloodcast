@@ -1,0 +1,19 @@
+/// Which files people look for: documents, pictures, music and the like, but no source code.
+namespace bloodcast.files
+
+priv const EVERYDAY: str = " pdf doc docx odt rtf pages txt md markdown tex epub mobi azw3 djvu xls xlsx xlsm ods csv tsv numbers ppt pptx odp key png jpg jpeg webp gif bmp avif heic heif tif tiff svg ico raw cr2 nef arw dng psd ai xcf kra fig mp3 flac wav ogg opus m4a aac wma mp4 mkv webm mov avi m4v wmv srt vtt zip rar 7z tar gz xz zst tgz iso exe msi dmg deb rpm appimage apk flatpakref eml msg ics vcf torrent ttf otf excalidraw drawio "
+
+/// A folder with one of these is a program somebody writes, and nothing in it is shown. Being in
+/// Git says little, since notes are kept there too.
+priv const PROJECT: str = " package.json Cargo.toml go.mod pyproject.toml setup.py requirements.txt CMakeLists.txt Makefile meson.build pom.xml build.gradle build.gradle.kts settings.gradle settings.gradle.kts composer.json Gemfile Package.swift pubspec.yaml mix.exs build.zig deno.json package.blood "
+
+fn everyday(name: str) -> bool {
+    let b: [u8] = name
+    let at = b.len
+    while at > 0 && b[at - 1] != '.' { at -= 1 }
+    // No ending, or one longer than all we know.
+    if at < 2 || at == b.len || b.len - at > 10 { return false }
+    EVERYDAY.contains(" ${name[at..b.len].lower()} ")
+}
+
+fn of_project(name: str) -> bool { !name.contains(" ") && PROJECT.contains(" $name ") }

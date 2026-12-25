@@ -30,6 +30,15 @@ test "the best names come first, and generated and hidden folders stay out" {
     }
 }
 
+test "source code and projects stay out, but notes kept in Git do not" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let f = index("kinds", ["App/package.json", "App/docs/plan.md", "App/plan.pdf", "Notes/.git/config", "Notes/plan.md", "Notes/plan.PDF", "Notes/plan.rs", "Notes/plan", "Makefile"])
+        assert names(f, "plan") == ["plan.md", "plan.PDF"]
+        // The project itself can still be opened.
+        assert names(f, "app") == ["App"]
+    }
+}
+
 test "words fit in any order, in the name or the folders above it" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks } {
         let f = index("words", ["Work/budget/plans/Report 2026.pdf", "Work/report.txt", "Work/budget/other.txt"])
