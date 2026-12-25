@@ -1,0 +1,37 @@
+/// Everything the main search can show comes from a source: a file here with one function that
+/// returns items. `all` lists them; add a line there for a new one.
+namespace bloodcast.sources
+
+pub struct Item {
+    /// Stays the same between runs, because use is counted by it.
+    pub id: str
+    pub title: str
+    pub subtitle: str = ""
+    /// What it is, shown at the right.
+    pub kind: str
+    /// The section it belongs to while nothing is typed.
+    pub section: str
+    /// What Enter does, as the footer says it.
+    pub verb: str
+    /// A name from the icon theme or a path.
+    pub icon: str = ""
+    /// More words that find it.
+    pub words: str = ""
+    /// The program and its arguments, or empty for something Bloodcast does itself.
+    pub run: Vec<str> = []
+}
+
+pub bundle Disk = { std.sys.Fs, std.sys.Env }
+
+pub fn all() -> Vec<Item> needs { Disk } {
+    let items: Vec<Item> = []
+    for i in apps() { items.push(i.clone()) }
+    for i in projects() { items.push(i.clone()) }
+    for i in commands() { items.push(i.clone()) }
+    items
+}
+
+/// What Bloodcast itself can do.
+priv fn commands() -> Vec<Item> {
+    [Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "application-exit" }]
+}

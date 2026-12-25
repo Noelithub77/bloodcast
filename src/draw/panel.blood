@@ -19,7 +19,11 @@ priv const CAP: u32 = 0x1cffffff
 
 /// What there is to show.
 pub struct Row {
+    /// The section that starts here, or empty.
+    pub heading: str = ""
+    pub icon: str = ""
     pub title: str
+    pub subtitle: str = ""
     pub kind: str
 }
 
@@ -27,23 +31,61 @@ pub struct View {
     pub query: str = ""
     /// Byte offset into `query`.
     pub caret: u64 = 0
-    pub heading: str = ""
     pub rows: Vec<Row> = []
     pub selected: u64 = 0
-    /// The first visible row.
-    pub first: u64 = 0
+    /// How far the list is scrolled down.
+    pub scroll: i32 = 0
     /// What Enter does, or empty.
     pub primary: str = ""
 }
 
-/// How many rows fit.
-pub const FIT: u64 = 8
+/// Space above the first and below the last row, and above a later section.
+priv const EDGE: i32 = 5
+
+pub const LIST_HEIGHT: i32 = HEIGHT - HEADER - FOOTER
+
+/// Where a row starts, counted from the top of the unscrolled list. Its heading is just above.
+pub fn View.row_top(v: View, at: u64) -> i32 {
+    let y = EDGE
+    for i in 0..at + 1 {
+        if i > 0 {
+            y += ROW
+        }
+        if i < v.rows.len() && !v.rows[i].heading.is_empty() {
+            y += SECTION + (if i > 0 { EDGE } else { 0 })
+        }
+    }
+    y
+}
+
+/// The furthest it makes sense to scroll.
+pub fn View.scroll_most(v: View) -> i32 {
+    if v.rows.is_empty() {
+        return 0
+    }
+    let over = v.row_top(v.rows.len() - 1) + ROW + EDGE + 3 - LIST_HEIGHT
+    if over > 0 { over } else { 0 }
+}
+
+/// Scroll just far enough to show the selected row, with its heading if it has one.
+pub fn View.reveal(mut v: View) {
+    let top = v.row_top(v.selected)
+    let headed = v.selected < v.rows.len() && !v.rows[v.selected].heading.is_empty()
+    let above = top - (if headed { SECTION + EDGE } else { EDGE })
+    if v.scroll > above {
+        v.scroll = above
+    }
+    if v.scroll < top + ROW + EDGE + 3 - LIST_HEIGHT {
+        v.scroll = top + ROW + EDGE + 3 - LIST_HEIGHT
+    }
+}
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
     priv scale: f32 = 0.0
     priv empty: Canvas = Canvas {}
     priv fonts: Fonts = Fonts {}
+    pub icons: Icons = Icons {}
     pub canvas: Canvas = Canvas {}
 }
 
@@ -101,7 +143,7 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
         c.outline(x0, y0, x1, y1, r, 1.0, 0x24ffffff)
         p.empty = c
     }
-    p.canvas = Canvas { w: p.empty.w, h: p.empty.h, px: p.empty.px.clone() }
+    p.canvas = Canvas { w: p.empty.w, h: p.empty.h, px: p.empty.px.clone(), bottom: p.empty.h }
 }
 
 /// Give back what is only needed while the panel is open.
@@ -146,21 +188,60 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
         p.text("No results", (WIDTH.to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
         return
     }
-    let y = HEADER + 5
-    p.text(v.heading, 17.0, y + 16, 12.0, 600, MUTED, 0.0)
-    y += SECTION
-    for i in v.first..v.rows.len() {
-        if i >= v.first + FIT {
+    p.canvas.top = p.at(HEADER) + 1
+    p.canvas.bottom = p.at(HEIGHT - FOOTER)
+    let y = HEADER - v.scroll
+    for i in 0..v.rows.len() {
+        let top = y + (if i == 0 { v.row_top(0) } else { ROW })
+        if i > 0 && !v.rows[i].heading.is_empty() {
+            top += SECTION + EDGE
+        }
+        y = top
+        if top > HEIGHT - FOOTER + SECTION {
             break
         }
-        if i == v.selected {
-            p.box(8, y, WIDTH - 16, ROW, 8, 0x1affffff)
+        if top + ROW > HEADER {
+            p.row(v.rows[i], top, i == v.selected)
         }
-        let kind = p.width(v.rows[i].kind, 13.0, 400)
-        let right = (WIDTH - 18).to_f32() - kind
-        p.text(v.rows[i].title, 18.0, y + ROW / 2, 14.0, 500, TEXT, right - 34.0)
-        p.text(v.rows[i].kind, right, y + ROW / 2, 13.0, 400, MUTED, 0.0)
-        y += ROW
+    }
+    p.canvas.top = 0
+    p.canvas.bottom = p.canvas.h
+}
+
+priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool) needs { Disk } {
+    let cy = top + ROW / 2
+    if !r.heading.is_empty() {
+        p.text(r.heading, 17.0, top - SECTION / 2 + 1, 12.0, 600, MUTED, 0.0)
+    }
+    if selected {
+        p.box(8, top, WIDTH - 16, ROW, 8, 0x1affffff)
+    }
+    p.icon(r, 17, cy - 11)
+    let right = (WIDTH - 18).to_f32() - p.width(r.kind, 13.0, 400)
+    let left: f32 = 50.0
+    let title = p.width(r.title, 14.0, 500)
+    let room = right - 24.0 - left
+    p.text(r.title, left, cy, 14.0, 500, TEXT, room)
+    if !r.subtitle.is_empty() && title + 60.0 < room {
+        p.text(r.subtitle, left + title + 10.0, cy, 13.0, 400, MUTED, room - title - 10.0)
+    }
+    p.text(r.kind, right, cy, 13.0, 400, MUTED, 0.0)
+}
+
+/// 22 units square. Without a usable icon, the first letter on a tile stands in.
+priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
+    let (x0, y0) = (p.at(x), p.at(y))
+    let size = (22.0 * p.scale + 0.5).to_i32()
+    let picture = p.icons.get(r.icon, size.to_u64())
+    if picture.w > 0 {
+        p.canvas.picture(x0, y0, picture)
+        return
+    }
+    p.canvas.fill(x0, y0, x0 + size, y0 + size, 5.0 * p.scale, 0xff3a3a40)
+    if !r.title.is_empty() {
+        let letter = r.title[0..std.text.decode_char(r.title, 0).len].clone().upper()
+        let w = p.width(letter, 12.0, 600)
+        p.text(letter, x.to_f32() + (22.0 - w) / 2.0, y + 11, 12.0, 600, 0xffcfcfd4, 0.0)
     }
 }
 
@@ -179,11 +260,17 @@ priv fn Painter.footer(mut p: Painter, v: View) needs { Disk } {
 
 /// The row under a point in surface coordinates.
 pub fn row_at(v: View, x: f32, y: f32) -> Option<u64> {
-    let down = y - (MARGIN + HEADER + 5 + SECTION).to_f32()
+    let down = y - (MARGIN + HEADER).to_f32()
     let across = x - MARGIN.to_f32()
-    if down < 0.0 || across < 8.0 || across > (WIDTH - 8).to_f32() {
+    if down < 0.0 || down >= LIST_HEIGHT.to_f32() || across < 8.0 || across > (WIDTH - 8).to_f32() {
         return .None
     }
-    let at = (down / ROW.to_f32()).to_u64()
-    if at < FIT && v.first + at < v.rows.len() { .Some(v.first + at) } else { .None }
+    let inside = down.to_i32() + v.scroll
+    for i in 0..v.rows.len() {
+        let top = v.row_top(i)
+        if inside >= top && inside < top + ROW {
+            return .Some(i)
+        }
+    }
+    .None
 }

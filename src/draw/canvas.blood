@@ -5,10 +5,13 @@ pub struct Canvas {
     pub w: i32 = 0
     pub h: i32 = 0
     pub px: Vec<u32> = []
+    /// Only rows from `top` up to `bottom` are drawn on.
+    pub top: i32 = 0
+    pub bottom: i32 = 0
 }
 
 pub fn Canvas.new(w: i32, h: i32) -> Canvas {
-    Canvas { w, h, px: Vec.filled((w * h).to_u64(), 0u32) }
+    Canvas { w, h, px: Vec.filled((w * h).to_u64(), 0u32), bottom: h }
 }
 
 /// Lay `color` over `below`; `cover` is 0 to 255.
@@ -43,15 +46,15 @@ priv fn coverage(distance: f32) -> u32 {
     if part <= 0.0 { 0 } else if part >= 1.0 { 255 } else { (part * 255.0).to_u32() }
 }
 
-priv fn within(v: i32, most: i32) -> i32 {
-    if v < 0 { 0 } else if v > most { most } else { v }
+priv fn within(v: i32, least: i32, most: i32) -> i32 {
+    if v < least { least } else if v > most { most } else { v }
 }
 
 /// A filled box from `x0`, `y0` up to but not including `x1`, `y1`.
 pub fn Canvas.fill(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, color: u32) {
-    for y in within(y0, c.h)..within(y1, c.h) {
+    for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
         let row = (y * c.w).to_u64()
-        for x in within(x0, c.w)..within(x1, c.w) {
+        for x in within(x0, 0, c.w)..within(x1, 0, c.w) {
             let cover = if r > 0.0 { coverage(round_box(x, y, x0, y0, x1, y1, r)) } else { 255 }
             if cover > 0 {
                 let i = row + x.to_u64()
@@ -63,9 +66,9 @@ pub fn Canvas.fill(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, co
 
 /// A line `t` pixels wide just inside the box.
 pub fn Canvas.outline(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, t: f32, color: u32) {
-    for y in within(y0, c.h)..within(y1, c.h) {
+    for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
         let row = (y * c.w).to_u64()
-        for x in within(x0, c.w)..within(x1, c.w) {
+        for x in within(x0, 0, c.w)..within(x1, 0, c.w) {
             let d = round_box(x, y, x0, y0, x1, y1, r)
             if d > 0.0 - t - 0.5 {
                 let cover = coverage(d) - coverage(d + t)
@@ -94,7 +97,7 @@ pub fn Canvas.shadow(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, 
 pub fn Canvas.stamp(mut c: Canvas, x0: i32, y0: i32, w: u64, h: u64, cover: Vec<u8>, color: u32) {
     for row in 0..h {
         let y = y0 + row.to_i32()
-        if y < 0 || y >= c.h {
+        if y < c.top || y >= c.bottom {
             continue
         }
         for col in 0..w {
@@ -103,6 +106,23 @@ pub fn Canvas.stamp(mut c: Canvas, x0: i32, y0: i32, w: u64, h: u64, cover: Vec<
             if part > 0 && x >= 0 && x < c.w {
                 let i = (y * c.w + x).to_u64()
                 c.px[i] = over(c.px[i], color, part)
+            }
+        }
+    }
+}
+
+/// Lay a picture of straight ARGB pixels at a place.
+pub fn Canvas.picture(mut c: Canvas, x0: i32, y0: i32, p: Canvas) {
+    for row in 0..p.h {
+        let y = y0 + row
+        if y < c.top || y >= c.bottom {
+            continue
+        }
+        for col in 0..p.w {
+            let x = x0 + col
+            if x >= 0 && x < c.w {
+                let i = (y * c.w + x).to_u64()
+                c.px[i] = over(c.px[i], p.px[(row * p.w + col).to_u64()], 255)
             }
         }
     }

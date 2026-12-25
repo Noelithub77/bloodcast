@@ -1,0 +1,107 @@
+/// Folders and workspaces opened in VS Code and the editors made from it, latest first.
+namespace bloodcast.sources
+
+/// The editor's settings folder, its command and its name.
+priv const EDITORS: str = "Code:code:VS Code
+Code - Insiders:code-insiders:VS Code Insiders
+VSCodium:codium:VSCodium
+Cursor:cursor:Cursor
+Windsurf:windsurf:Windsurf"
+
+priv const MOST: u64 = 40
+
+/// Undo the `%20` way of writing a path in a link.
+pub fn plain(link: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < link.len() {
+        let code: Option<u32> = if link.byte(i) == '%' && i + 2 < link.len() { hex_pair(link.byte(i + 1), link.byte(i + 2)) } else { .None }
+        if code is .Some(c) {
+            out.push(c.to_u8())
+            i += 3
+        } else {
+            out.push(link.byte(i))
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out) ?? link.clone()
+}
+
+priv fn digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { .Some((c - '0').to_u32()) } else if c >= 'a' && c <= 'f' { .Some((c - 'a').to_u32() + 10) } else if c >= 'A' && c <= 'F' { .Some((c - 'A').to_u32() + 10) } else { .None }
+}
+
+priv fn hex_pair(a: u8, b: u8) -> Option<u32> {
+    let .Some(high) = digit(a) else { return .None }
+    let .Some(low) = digit(b) else { return .None }
+    .Some(high * 16 + low)
+}
+
+/// The text after `"key":` in a small JSON file whose values are plain links.
+pub fn json_text(text: str, key: str) -> Option<str> {
+    let .Some(at) = (try text.find("\"$key\"")).ok() else { return .None }
+    let rest = text[at + key.len() + 2..text.len()].clone()
+    let .Some(open) = (try rest.find("\"")).ok() else { return .None }
+    let value = rest[open + 1..rest.len()].clone()
+    let .Some(close) = (try value.find("\"")).ok() else { return .None }
+    .Some(value[0..close].clone())
+}
+
+priv struct Found { link: str, workspace: bool, when: i64 }
+
+pub fn projects() -> Vec<Item> needs { Disk } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    let items: Vec<Item> = []
+    for editor in EDITORS.split("\n") {
+        let parts: Vec<str> = editor.split(":")
+        let base = "$config/${parts[0]}/User/workspaceStorage"
+        let found: Vec<Found> = []
+        let folders: Vec<std.sys.DirEntry> = std.sys.Fs.list(base) ?? []
+        for f in folders {
+            let text = std.sys.Fs.read_text("$base/${f.name}/workspace.json") ?? ""
+            let folder = json_text(text, "folder") ?? ""
+            let workspace = folder.is_empty()
+            let link = if workspace { json_text(text, "workspace") ?? "" } else { folder }
+            if link.is_empty() {
+                continue
+            }
+            if link.starts_with("file://") && !(std.sys.Fs.exists(plain(link[7..link.len()].clone())) ?? false) {
+                continue
+            }
+            // The editor writes this file whenever the project is open.
+            let when = changed("$base/${f.name}/state.vscdb")
+            found.push(Found { link, workspace, when })
+        }
+        found.sort_by_key(|f| 0 - f.when)
+        for i in 0..found.len() {
+            if i < MOST {
+                items.push(project(found[i], parts[1], parts[2], home))
+            }
+        }
+    }
+    items
+}
+
+priv fn changed(path: str) -> i64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 }
+}
+
+priv fn project(f: Found, command: str, editor: str, home: str) -> Item {
+    let local = f.link.starts_with("file://")
+    let path = plain(if local { f.link[7..f.link.len()].clone() } else { f.link.clone() })
+    let names: Vec<str> = path.split("/")
+    let title = names[names.len() - 1].replace(".code-workspace", "")
+    let shown = if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+    Item {
+        id: "project:$command:${f.link}"
+        title: if title.is_empty() { shown.clone() } else { title }
+        subtitle: if local { shown } else { path.replace("vscode-remote://", "") }
+        kind: "$editor Project"
+        section: "Recent Projects"
+        verb: "Open in $editor"
+        icon: if command == "code" { "visual-studio-code" } else { command.clone() }
+        words: "$editor project"
+        run: [command.clone(), if f.workspace { "--file-uri" } else { "--folder-uri" }, f.link.clone()]
+    }
+}

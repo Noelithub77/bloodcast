@@ -10,7 +10,8 @@ A keyboard launcher for Hyprland, written in Blood, with Raycast's layout and be
 - **All Blood, no unsafe code.** No C files, no C libraries beyond libc, no `std.Unsafe`. We read keyboard layouts and fonts ourselves, with every read bounds-checked.
 - **No extension marketplace or runtime.** Anyone's agent extends or forks the source directly, guided by a skill in this repository.
 - **Snippets are plain, portable data** that agents can write, import and convert, with all of Raycast's placeholders.
-- **VS Code recent projects** are a source in the main search.
+- **VS Code recent projects** are a source in the main search. Each source is one file under `src/sources/`, so adding one is a small, separate change.
+- **Packages** may come from Blood's repository or other people, if they are pure Blood and not from a rival launcher. `svg` and `image` draw app icons.
 
 ## The one trusted file
 
@@ -20,19 +21,19 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 
 - Arabic, Malayalam and other scripts that join or reorder letters come out unjoined. HarfBuzz solves this, at the cost of a C library.
 - Fonts with PostScript outlines are skipped, which includes Noto CJK. Colour emoji are skipped too.
+- SVG icons that use clipping, masks or filters draw without them: 5 of 96 on the computer this was tried on.
 
 ## Proposed, not confirmed
 
 - Draw on the CPU into shared memory. Blood's `ui` package brings its own C host and needs a GPU library to start.
 - Open the launcher with a Hyprland bind that runs `bloodcast toggle`. Blood's hotkey call does nothing on Linux.
-- One file for each source of results under `src/sources/`, so that adding one is a small, separate change.
 
 ## Order
 
 1. Window, text, keyboard and `toggle`, sharp at 1.25x (done)
-2. App search and launch, icons, VS Code recent projects
+2. App search and launch, icons, VS Code recent projects (done)
 3. Actions panel, settings and shortcuts
-4. The skill for agents, once sources and actions have settled
+4. More for the agent skill in `skills/bloodcast`, once actions and settings exist
 5. Clipboard history, then pasting into the previous window
 6. Window switching
 7. Snippets, first picked from a list, then expanded while typing

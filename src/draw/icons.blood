@@ -1,0 +1,111 @@
+/// App icons from the icon theme, drawn once for each size.
+namespace bloodcast.draw
+
+pub struct Icons {
+    priv themes: Vec<str> = []
+    priv drawn: Map<str, Canvas> = Map.new()
+}
+
+/// Where themes keep app icons, best first. Themes disagree on the order of the two parts.
+priv const PLACES: str = "apps/scalable scalable/apps 512x512/apps 256x256/apps 192x192/apps 128x128/apps 96x96/apps 64x64/apps apps/64 48x48/apps apps/48 32x32/apps apps/32 apps/22 devices/scalable places/scalable actions/symbolic"
+
+/// Use `theme`, then the themes it builds on.
+pub fn Icons.use_theme(mut i: Icons, theme: str) needs { Disk } {
+    i.drawn = Map.new()
+    i.themes = [theme.clone()]
+    let at: u64 = 0
+    while at < i.themes.len() && at < 8 {
+        for dir in icon_dirs() {
+            let index = std.sys.Fs.read_text("$dir/${i.themes[at]}/index.theme") ?? ""
+            for line in index.split("\n") {
+                if line.starts_with("Inherits=") {
+                    for parent in line[9..line.len()].clone().split(",") {
+                        i.add(parent)
+                    }
+                    break
+                }
+            }
+        }
+        at += 1
+    }
+    i.add("hicolor")
+    i.add("Adwaita")
+}
+
+priv fn Icons.add(mut i: Icons, theme: str) {
+    for known in i.themes {
+        if known == theme {
+            return
+        }
+    }
+    i.themes.push(theme.clone())
+}
+
+priv fn icon_dirs() -> Vec<str> needs { std.sys.Env } {
+    bloodcast.sources.data_dirs().map(|d| "$d/icons")
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn Icons.find(i: Icons, name: str) -> str needs { Disk } {
+    if name.starts_with("/") {
+        return name.clone()
+    }
+    let dirs = icon_dirs()
+    for theme in i.themes {
+        for dir in dirs {
+            let base = "$dir/$theme"
+            if !there(base) {
+                continue
+            }
+            for place in PLACES.split(" ") {
+                for kind in ["svg", "png"] {
+                    let path = "$base/$place/$name.$kind"
+                    if there(path) {
+                        return path
+                    }
+                }
+            }
+        }
+    }
+    for kind in ["svg", "png"] {
+        let path = "/usr/share/pixmaps/$name.$kind"
+        if there(path) {
+            return path
+        }
+    }
+    ""
+}
+
+/// `size` pixels square. Empty when there is no such icon or it cannot be read.
+pub fn Icons.get(mut i: Icons, name: str, size: u64) -> Canvas needs { Disk } {
+    let key = "$size $name"
+    if (try i.drawn.get(key)).ok() is .Some(known) {
+        return known
+    }
+    let path = if name.is_empty() { "" } else { i.find(name) }
+    let c = if path.is_empty() { Canvas {} } else { draw_icon(std.sys.Fs.read(path) ?? [], size) }
+    i.drawn.insert(key, c.clone())
+    c
+}
+
+priv fn draw_icon(data: Vec<u8>, size: u64) -> Canvas {
+    let small = size.to_u32()
+    let pixels: Vec<u8> = if data.len() > 8 && data[0] == 0x89 {
+        try {
+            let whole = image.decode(data, image.Caps.default())?
+            image.resize(whole, small, small)?.pixels.clone()
+        } catch { _ => [] }
+    } else {
+        try { svg.render(data, size, size)?.pixels.clone() } catch { _ => [] }
+    }
+    if pixels.len() != size * size * 4 {
+        return Canvas {}
+    }
+    let c = Canvas.new(size.to_i32(), size.to_i32())
+    for p in 0..size * size {
+        let (r, g, b, a) = (pixels[p * 4].to_u32(), pixels[p * 4 + 1].to_u32(), pixels[p * 4 + 2].to_u32(), pixels[p * 4 + 3].to_u32())
+        c.px[p] = (a << 24) | (r << 16) | (g << 8) | b
+    }
+    c
+}

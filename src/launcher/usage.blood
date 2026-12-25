@@ -1,0 +1,58 @@
+/// What was opened how often and when, so that favourites of habit come first.
+namespace bloodcast.launcher
+
+@derive(Copy)
+pub struct Used { pub times: u64, pub last: u64 }
+
+pub struct Usage { priv used: Map<str, Used> = Map.new() }
+
+priv fn usage_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    "${std.sys.Env.var("XDG_STATE_HOME") ?? "$home/.local/state"}/bloodcast"
+}
+
+/// One line for each item: times, seconds since 1970, and its id.
+pub fn Usage.load() -> Usage needs { std.sys.Fs, std.sys.Env } {
+    let u = Usage {}
+    for line in (std.sys.Fs.read_text("${usage_dir()}/usage") ?? "").split("\n") {
+        let parts: Vec<str> = line.split("\t")
+        if parts.len() == 3 {
+            u.used.insert(parts[2].clone(), Used { times: count(parts[0]), last: count(parts[1]) })
+        }
+    }
+    u
+}
+
+priv fn count(s: str) -> u64 {
+    let v: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' || v > 1_000_000_000_000 {
+            return 0
+        }
+        v = v * 10 + (c - '0').to_u64()
+    }
+    v
+}
+
+pub fn Usage.add(mut u: Usage, id: str, now: u64) needs { std.sys.Fs, std.sys.Env } {
+    u.used.insert(id.clone(), Used { times: u.of(id).times + 1, last: now })
+    let text = ""
+    for key in u.used.keys() {
+        let used = u.of(key)
+        text = "$text${used.times}\t${used.last}\t$key\n"
+    }
+    let dir = usage_dir()
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    // Written aside first, so that a crash cannot leave half a file.
+    std.sys.Fs.write("$dir/usage.new", std.bytes.of_str(text)) ?? ()
+    std.sys.Fs.rename("$dir/usage.new", "$dir/usage") ?? ()
+}
+
+pub fn Usage.of(u: Usage, id: str) -> Used { u.used.get(id) ?? Used { times: 0, last: 0 } }
+
+/// Often and lately beats often long ago: the weight halves every ten days.
+pub fn weight(used: Used, now: u64) -> u64 {
+    let age = if now > used.last { (now - used.last) / 864000 } else { 0 }
+    (if used.times > 1000 { 1000 } else { used.times }) * 1000 >> (if age > 40 { 40 } else { age })
+}

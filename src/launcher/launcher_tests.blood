@@ -7,11 +7,14 @@ priv const DOWN: u32 = 0xff54
 priv const ESCAPE: u32 = 0xff1b
 
 priv fn with(titles: Vec<str>) -> Launcher {
-    let items: Vec<Item> = []
+    let items: Vec<bloodcast.sources.Item> = []
     for t in titles {
-        items.push(Item { id: t.clone(), title: t.clone(), kind: "Command", verb: "Run" })
+        items.push(bloodcast.sources.Item { id: t.clone(), title: t.clone(), kind: "Command", section: "Commands", verb: "Run" })
     }
-    Launcher.new(move items)
+    let weights: Vec<u64> = Vec.filled(items.len(), 0u64)
+    let l = Launcher {}
+    l.open(move items, move weights)
+    l
 }
 
 test "deleting removes whole letters, not bytes" {
@@ -50,9 +53,9 @@ test "enter does nothing when nothing matches" {
 test "the selection goes round the ends and stays in sight" {
     let l = with(["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"])
     let _ = l.key(UP, 0, "")
-    assert l.view.selected == 9 && l.view.first == 2
+    assert l.view.selected == 9 && l.view.scroll == l.view.scroll_most()
     let _ = l.key(DOWN, 0, "")
-    assert l.view.selected == 0 && l.view.first == 0
+    assert l.view.selected == 0 && l.view.scroll == 0
 }
 
 test "shortcuts with ctrl or super type nothing" {
@@ -60,4 +63,20 @@ test "shortcuts with ctrl or super type nothing" {
     assert l.key('k', bloodcast.wayland.CTRL, "k") == .None
     assert l.key('k', bloodcast.wayland.SUPER, "k") == .None
     assert l.view.query.is_empty()
+}
+
+test "a clearly better match beats habit, and habit decides between equals" {
+    let l = with(["Files", "Profile Editor", "Final Cut"])
+    l.weights = [0, 900000, 0]
+    let _ = l.key(0, 0, "fil")
+    assert l.view.rows[0].title == "Files"
+    l.weights = [0, 0, 900000]
+    let _ = l.key(BACKSPACE, 0, "")
+    assert l.view.rows[0].title == "Final Cut"
+}
+
+test "initials and gaps find names, letters out of order do not" {
+    assert fit("visual studio code", "vsc") > fit("visual studio code", "vstdio")
+    assert fit("visual studio code", "vstdio") > 0
+    assert fit("visual studio code", "cvs") == 0
 }

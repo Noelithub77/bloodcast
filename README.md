@@ -2,4 +2,23 @@
 
 # Bloodcast
 
-Created in [T3 Code](https://t3.codes).
+A keyboard launcher for Hyprland, written entirely in [Blood](https://github.com/anomalyco/blood).
+
+It finds applications and recent VS Code projects, and puts what you use most first. It is early: the Actions panel, clipboard history and snippets are still to come.
+
+## Build
+
+You need Blood 0.0.23 and Clang.
+
+```sh
+BLOOD_CC=clang blood build bloodcast.main --release -o out/bloodcast
+out/bloodcast toggle
+```
+
+`toggle` opens and closes it, so bind that to a key. Escape or a click outside also closes it.
+
+## Make it yours
+
+There is no extension store. Point your coding agent at [`skills/bloodcast/SKILL.md`](skills/bloodcast/SKILL.md) and ask for what you want.
+
+GPL-3.0-only.

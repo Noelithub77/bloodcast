@@ -1,0 +1,77 @@
+/// How well a title fits what was typed.
+namespace bloodcast.launcher
+
+priv fn starts_word(s: str, at: u64) -> bool {
+    if at == 0 {
+        return true
+    }
+    let c = s.byte(at - 1)
+    c == ' ' || c == '-' || c == '_' || c == '.' || c == '/'
+}
+
+/// 0 when it does not fit. `text` and `want` are in small letters.
+pub fn fit(text: str, want: str) -> u64 {
+    if want.is_empty() {
+        return 1
+    }
+    if text == want {
+        return 1000
+    }
+    if text.starts_with(want) {
+        return 900
+    }
+    let from: u64 = 0
+    let inside = false
+    while from + want.len() <= text.len() {
+        let .Some(at) = (try text[from..text.len()].clone().find(want)).ok() else { break }
+        if starts_word(text, from + at) {
+            return 800
+        }
+        inside = true
+        from = text.floor_char_boundary(from + at + 1)
+        if from == 0 || from <= at {
+            break
+        }
+    }
+    if initials(text, want) {
+        return 700
+    }
+    if inside {
+        return 600
+    }
+    let gaps = scattered(text, want)
+    if gaps == 0 { 0 } else if gaps > 300 { 100 } else { 400 - gaps }
+}
+
+/// "vsc" for "visual studio code".
+priv fn initials(text: str, want: str) -> bool {
+    let k: u64 = 0
+    for i in 0..text.len() {
+        if k < want.len() && starts_word(text, i) {
+            if text.byte(i) != want.byte(k) {
+                return false
+            }
+            k += 1
+        }
+    }
+    k == want.len()
+}
+
+/// One more than the letters skipped when `want` appears in order with others between; 0 if not.
+priv fn scattered(text: str, want: str) -> u64 {
+    if want.len() < 2 {
+        return 0
+    }
+    let (k, gaps): (u64, u64) = (0, 0)
+    for i in 0..text.len() {
+        if k == want.len() {
+            break
+        }
+        if text.byte(i) == want.byte(k) && (k > 0 || starts_word(text, i)) {
+            k += 1
+        } else if k > 0 {
+            gaps += 1
+        }
+    }
+    if k == want.len() { gaps + 1 } else { 0 }
+}

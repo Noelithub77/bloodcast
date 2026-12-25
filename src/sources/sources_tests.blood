@@ -1,0 +1,23 @@
+namespace bloodcast.sources
+
+test "launch lines lose file placeholders and keep quoted words whole" {
+    let w = words_of("env \"A B=1\" /usr/bin/x --url %U --name %c 100%%", "My App")
+    assert w == ["env", "A B=1", "/usr/bin/x", "--url", "--name", "My App", "100%"]
+}
+
+test "later sections of a desktop entry do not replace the main one" {
+    let keys = read_entry("[Desktop Entry]\nName=Browser\nExec=b\n[Desktop Action new]\nName=New Window\nExec=b --new")
+    assert app("b.desktop", keys, "Hyprland") is .Some(i) && i.title == "Browser" && i.run == ["b"]
+}
+
+test "entries hidden or meant for another desktop are left out" {
+    assert app("a", read_entry("[Desktop Entry]\nName=A\nExec=a\nNoDisplay=true"), "Hyprland") is .None
+    assert app("a", read_entry("[Desktop Entry]\nName=A\nExec=a\nOnlyShowIn=KDE;GNOME;"), "Hyprland") is .None
+    assert app("a", read_entry("[Desktop Entry]\nName=A\nExec=a\nOnlyShowIn=Hyprland;"), "Hyprland") is .Some(_)
+}
+
+test "links to folders decode spaces, letters and broken codes" {
+    assert plain("/a%20b/caf%C3%A9") == "/a b/café"
+    assert plain("/100%") == "/100%"
+    assert plain("/x%zz") == "/x%zz"
+}

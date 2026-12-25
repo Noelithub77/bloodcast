@@ -6,4 +6,5 @@ Package {
     entry: "bloodcast.main"
     // Only `src/sys/descriptors.blood` uses these.
     ffi: Ffi { symbols: ["malloc", "memcpy", "sendmsg", "recvmsg"] }
+    deps: [Dep { name: "svg", source: .Blood }, Dep { name: "image", source: .Blood }]
 }

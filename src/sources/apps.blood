@@ -1,0 +1,138 @@
+/// Installed applications, from their desktop entries.
+namespace bloodcast.sources
+
+/// The keys of an entry's main section.
+pub fn read_entry(text: str) -> Map<str, str> {
+    let keys: Map<str, str> = Map.new()
+    let inside = false
+    for line in text.split("\n") {
+        if line.starts_with("[") {
+            if inside {
+                break
+            }
+            inside = line.trim() == "[Desktop Entry]"
+        } else if inside && !line.starts_with("#") {
+            if (try line.find("=")).ok() is .Some(at) {
+                keys.insert(line[0..at].trim(), line[at + 1..line.len()].trim())
+            }
+        }
+    }
+    keys
+}
+
+/// Split an `Exec` line into words, without the places meant for files and links.
+pub fn words_of(exec: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: Vec<u8> = []
+    let (quoted, started) = (false, false)
+    let i: u64 = 0
+    while i < exec.len() {
+        let c = exec.byte(i)
+        i += 1
+        if c == '"' {
+            quoted = !quoted
+            started = true
+        } else if c == '\\' && i < exec.len() {
+            word.push(exec.byte(i))
+            started = true
+            i += 1
+        } else if c == ' ' && !quoted {
+            if started {
+                out.push(std.text.from_utf8_slice(word) ?? "")
+            }
+            word.clear()
+            started = false
+        } else if c == '%' && i < exec.len() {
+            let what = exec.byte(i)
+            i += 1
+            if what == '%' {
+                word.push('%')
+                started = true
+            } else if what == 'c' {
+                for k in 0..name.len() { word.push(name.byte(k)) }
+                started = true
+            }
+        } else {
+            word.push(c)
+            started = true
+        }
+    }
+    if started {
+        out.push(std.text.from_utf8_slice(word) ?? "")
+    }
+    out
+}
+
+/// Whether a `;` separated list holds `want`.
+priv fn lists(list: str, want: str) -> bool {
+    for one in list.split(";") {
+        if one == want {
+            return true
+        }
+    }
+    false
+}
+
+priv fn get(keys: Map<str, str>, key: str) -> str { keys.get(key) ?? "" }
+
+/// `.None` for entries that are not meant to be seen here.
+pub fn app(id: str, keys: Map<str, str>, desktop: str) -> Option<Item> {
+    let title = get(keys, "Name")
+    let run = words_of(get(keys, "Exec"), title)
+    let only = get(keys, "OnlyShowIn")
+    if title.is_empty() || run.is_empty() || get(keys, "NoDisplay") == "true" || get(keys, "Hidden") == "true" {
+        return .None
+    }
+    if (!only.is_empty() && !lists(only, desktop)) || lists(get(keys, "NotShowIn"), desktop) {
+        return .None
+    }
+    if get(keys, "Terminal") == "true" {
+        let bare = run
+        run = ["xdg-terminal-exec"]
+        for word in bare { run.push(word.clone()) }
+    }
+    .Some(Item {
+        id: "app:$id"
+        title
+        kind: "Application"
+        section: "Applications"
+        verb: "Open Application"
+        icon: get(keys, "Icon")
+        words: "${get(keys, "GenericName")} ${get(keys, "Keywords").replace(";", " ")}"
+        run
+    })
+}
+
+/// Folders with shared data, the user's own first.
+pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let out: Vec<str> = [std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"]
+    for dir in (std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share").split(":") {
+        if !dir.is_empty() {
+            out.push(dir.clone())
+        }
+    }
+    out
+}
+
+pub fn apps() -> Vec<Item> needs { Disk } {
+    let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "Hyprland"
+    let seen: Map<str, bool> = Map.new()
+    let items: Vec<Item> = []
+    for dir in data_dirs() {
+        let files: Vec<std.sys.DirEntry> = std.sys.Fs.list("$dir/applications") ?? []
+        for f in files {
+            // The first folder that has an entry decides, even when it only hides it.
+            if !f.name.ends_with(".desktop") || seen.contains(f.name) {
+                continue
+            }
+            seen.insert(f.name.clone(), true)
+            let text = std.sys.Fs.read_text("$dir/applications/${f.name}") ?? ""
+            if app(f.name, read_entry(text), desktop) is .Some(item) {
+                items.push(item)
+            }
+        }
+    }
+    items.sort_by_key(|i| i.title.lower())
+    items
+}

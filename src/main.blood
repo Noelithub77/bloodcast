@@ -10,7 +10,7 @@ priv const HELP: str = "bloodcast: a launcher for Hyprland
   bloodcast quit     stop it
 "
 
-pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     provide { bloodcast.sys.Descriptors } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
@@ -32,11 +32,12 @@ pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, 
     }
 }
 
-priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk }
+priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process }
 
 priv struct App {
     window: bloodcast.wayland.Window
     launcher: bloodcast.launcher.Launcher
+    usage: bloodcast.launcher.Usage
     painter: bloodcast.draw.Painter
     open: bool = false
     dirty: bool = false
@@ -66,11 +67,11 @@ priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
     }
     let a = App {
         window: move window
-        launcher: bloodcast.launcher.Launcher.new([
-            bloodcast.launcher.Item { id: "quit", title: "Quit Bloodcast", kind: "Command", verb: "Quit" }
-        ])
+        launcher: bloodcast.launcher.Launcher.new()
+        usage: bloodcast.launcher.Usage.load()
         painter: bloodcast.draw.Painter.new()
     }
+    a.painter.icons.use_theme(icon_theme())
     if open {
         a.show()
     }
@@ -95,7 +96,14 @@ priv fn App.show(mut a: App) needs { Host } {
         return
     }
     let m = bloodcast.draw.MARGIN
-    a.launcher.reset()
+    // Read again on every opening, so that new apps and projects are there at once.
+    let items = bloodcast.sources.all()
+    let now = seconds()
+    let weights: Vec<u64> = []
+    for i in items {
+        weights.push(bloodcast.launcher.weight(a.usage.of(i.id), now))
+    }
+    a.launcher.open(move items, move weights)
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.dirty = true
 }
@@ -127,7 +135,7 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
         .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
         .Move { x, y } => a.act(a.launcher.hover(x, y))
         .Click { x, y } => a.act(a.launcher.click(x, y))
-        .Scroll(_) => {}
+        .Scroll(by) => a.act(a.launcher.wheel(by))
     }
 }
 
@@ -136,6 +144,41 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
         .None => {}
         .Redraw => a.dirty = true
         .Hide => a.hide()
-        .Run(id) => if id == "quit" { a.quit = true }
+        .Run(id) => a.run(id)
+    }
+}
+
+priv fn App.run(mut a: App, id: str) needs { Host } {
+    let .Some(item) = a.launcher.item(id) else { return }
+    a.hide()
+    a.usage.add(id, seconds())
+    if id == "quit" {
+        a.quit = true
+    } else if !item.run.is_empty() {
+        launch(item.run)
+    }
+}
+
+/// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.
+priv fn launch(run: Vec<str>) needs { std.sys.Process } {
+    let c = std.sys.command("setsid")
+    c.args = ["-f"]
+    for word in run {
+        c.args.push(word.clone())
+    }
+    c.stdout = .Null
+    c.stderr = .Null
+    let _ = (try std.sys.Process.run_status(c)).ok()
+}
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+/// The icon theme chosen for the desktop.
+priv fn icon_theme() -> str needs { std.sys.Process } {
+    let c = std.sys.command("gsettings")
+    c.args = ["get", "org.gnome.desktop.interface", "icon-theme"]
+    match (try std.sys.Process.run_status(c)).ok() {
+        .Some(out) => out.stdout.trim().replace("'", "")
+        .None => "hicolor"
     }
 }

@@ -1,19 +1,17 @@
 /// What the launcher holds and how keys change it. No drawing and no system access.
 namespace bloodcast.launcher
 
-pub struct Item {
-    pub id: str
-    pub title: str
-    pub kind: str
-    /// What Enter does, as the footer says it.
-    pub verb: str
+pub struct Launcher {
+    priv items: Vec<bloodcast.sources.Item> = []
+    /// How much each item is used, in the same order.
+    priv weights: Vec<u64> = []
+    priv found: Vec<u64> = []
+    pub view: bloodcast.draw.View = bloodcast.draw.View {}
 }
 
-pub struct Launcher {
-    priv items: Vec<Item>
-    priv found: Vec<u64>
-    pub view: bloodcast.draw.View
-}
+/// Typing "a" can fit hundreds; nobody scrolls that far.
+priv const MOST: u64 = 60
+priv const SUGGESTIONS: u64 = 5
 
 @derive(Eq, Show)
 pub enum Act {
@@ -23,14 +21,12 @@ pub enum Act {
     Run(str)
 }
 
-pub fn Launcher.new(move items: Vec<Item>) -> Launcher {
-    let l = Launcher { items: move items, found: [], view: bloodcast.draw.View {} }
-    l.search()
-    l
-}
+pub fn Launcher.new() -> Launcher { Launcher {} }
 
-/// Back to an empty search, as every opening starts.
-pub fn Launcher.reset(mut l: Launcher) {
+/// Start an empty search over `items`; `weights` says how much each one is used.
+pub fn Launcher.open(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, move weights: Vec<u64>) {
+    l.items = move items
+    l.weights = move weights
     l.view.query = ""
     l.view.caret = 0
     l.search()
@@ -40,26 +36,98 @@ priv fn Launcher.search(mut l: Launcher) {
     let want = l.view.query.trim().lower()
     l.found = []
     l.view.rows = []
-    for i in 0..l.items.len() {
-        if l.items[i].title.lower().contains(want) {
-            l.found.push(i)
-            l.view.rows.push(bloodcast.draw.Row { title: l.items[i].title.clone(), kind: l.items[i].kind.clone() })
+    if want.is_empty() {
+        l.overview()
+    } else {
+        let scores: Vec<(u64, u64)> = []
+        for i in 0..l.items.len() {
+            let score = fit(l.items[i].title.lower(), want) * 4
+            if score == 0 && fit(l.items[i].words.lower(), want) >= 800 {
+                score = 1200
+            }
+            if score > 0 {
+                // Habit decides between similar fits, but never beats a clearly better one.
+                let habit = l.weights[i] / 50
+                scores.push((score + (if habit > 500 { 500 } else { habit }), i))
+            }
+        }
+        scores.sort_by_key(|s| (1_000_000 - s.0, s.1))
+        for (_, i) in scores {
+            if l.found.len() < MOST {
+                l.add(i, "Results")
+            }
         }
     }
-    l.view.heading = if want.is_empty() { "Commands" } else { "Results" }
-    l.view.first = 0
+    l.view.scroll = 0
     l.pick(0)
+}
+
+/// Before anything is typed: what is used most, then everything by section.
+priv fn Launcher.overview(mut l: Launcher) {
+    let used: Vec<(u64, u64)> = []
+    for i in 0..l.items.len() {
+        if l.weights[i] > 0 {
+            used.push((l.weights[i], i))
+        }
+    }
+    used.sort_by_key(|u| (u64.MAX - u.0, u.1))
+    for k in 0..used.len() {
+        if k < SUGGESTIONS {
+            l.add(used[k].1, "Suggestions")
+        }
+    }
+    for i in 0..l.items.len() {
+        let section = l.items[i].section.clone()
+        l.add(i, section)
+    }
+}
+
+/// Show an item as the next row, starting `section` unless the last row was in it.
+priv fn Launcher.add(mut l: Launcher, at: u64, section: str) {
+    let i = l.items[at].clone()
+    let last = ""
+    for r in l.view.rows {
+        if !r.heading.is_empty() {
+            last = r.heading.clone()
+        }
+    }
+    l.found.push(at)
+    l.view.rows.push(bloodcast.draw.Row {
+        heading: if last == section { "" } else { section.clone() }
+        icon: i.icon
+        title: i.title
+        subtitle: i.subtitle
+        kind: i.kind
+    })
 }
 
 /// Select a row and bring it into sight.
 priv fn Launcher.pick(mut l: Launcher, at: u64) {
     l.view.selected = at
-    if at < l.view.first {
-        l.view.first = at
-    } else if at >= l.view.first + bloodcast.draw.FIT {
-        l.view.first = at + 1 - bloodcast.draw.FIT
-    }
+    l.view.reveal()
     l.view.primary = if at < l.found.len() { l.items[l.found[at]].verb.clone() } else { "" }
+}
+
+/// Turn the wheel: the list moves, the selection stays.
+pub fn Launcher.wheel(mut l: Launcher, by: f32) -> Act {
+    let to = l.view.scroll + (by * 3.0).to_i32()
+    let most = l.view.scroll_most()
+    let next = if to < 0 { 0 } else if to > most { most } else { to }
+    if next == l.view.scroll {
+        return .None
+    }
+    l.view.scroll = next
+    .Redraw
+}
+
+/// What a `Run` stands for.
+pub fn Launcher.item(l: Launcher, id: str) -> Option<bloodcast.sources.Item> {
+    for i in l.items {
+        if i.id == id {
+            return .Some(i.clone())
+        }
+    }
+    .None
 }
 
 /// Replace `from..to` of the search text, leaving the caret after `with`.
@@ -164,7 +232,10 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
 pub fn Launcher.hover(mut l: Launcher, x: f32, y: f32) -> Act {
     match bloodcast.draw.row_at(l.view, x, y) {
         .Some(at) if at != l.view.selected => {
+            // The row under the pointer is in sight already; scrolling would pull it away.
+            let scroll = l.view.scroll
             l.pick(at)
+            l.view.scroll = scroll
             .Redraw
         }
         _ => .None
