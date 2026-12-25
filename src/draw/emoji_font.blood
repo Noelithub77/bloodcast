@@ -1,4 +1,4 @@
-/// Coloured letters. On Linux the font has a small PNG for each emoji, on Windows layers of plain
+/// Coloured letters. On Linux and macOS the font has a PNG for each emoji, on Windows layers of plain
 /// shapes in different colours. Only the tables that find an emoji stay in memory.
 namespace bloodcast.draw
 
@@ -12,6 +12,8 @@ pub struct EmojiFont {
     /// Where the pictures are.
     priv places: Vec<u8> = []
     priv pictures: u64 = 0
+    /// The same on macOS, where each size has a list of its own.
+    priv sizes: u64 = 0
     /// The whole font and its colours, for one made of layers.
     priv shapes: Option<Font> = .None
     priv colr: Vec<u8> = []
@@ -42,7 +44,7 @@ priv fn piece(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
 priv fn EmojiFont.look(mut e: EmojiFont, files: Vec<str>) needs { std.sys.Fs } {
     e.looked = true
     for path in files {
-        if !path.ends_with("ColorEmoji.ttf") && !path.ends_with("seguiemj.ttf") {
+        if !path.ends_with("ColorEmoji.ttf") && !path.ends_with("seguiemj.ttf") && !path.ends_with("Apple Color Emoji.ttc") {
             continue
         }
         let head = piece(path, 0, 4096)
@@ -58,7 +60,8 @@ priv fn EmojiFont.look(mut e: EmojiFont, files: Vec<str>) needs { std.sys.Fs } {
         e.colr = piece(path, colr, colr_len)
         let (cpal, cpal_len) = table(head, "CPAL")
         e.cpal = piece(path, cpal, cpal_len)
-        if e.letters != 0 && (!e.places.is_empty() || !e.colr.is_empty()) {
+        e.sizes = table(head, "sbix").0
+        if e.letters != 0 && (!e.places.is_empty() || !e.colr.is_empty() || e.sizes != 0) {
             e.path = path.clone()
             return
         }
@@ -179,7 +182,9 @@ pub fn EmojiFont.draw(mut e: EmojiFont, glyph: u64, size: u64) -> Canvas needs {
         return done
     }
     if e.drawn.len() > 600 { e.drawn = Map.new() }
-    let c = if e.places.is_empty() { e.layers(glyph, size) } else { e.png(glyph, size) }
+    let c = if e.sizes != 0 {
+        to_size(e.sized(glyph, size), size)
+    } else if e.places.is_empty() { e.layers(glyph, size) } else { e.png(glyph, size) }
     e.drawn.insert(key, c.clone())
     c
 }
@@ -190,8 +195,29 @@ priv fn EmojiFont.png(e: EmojiFont, glyph: u64, size: u64) -> Canvas needs { std
     if data.len() <= skip {
         return Canvas {}
     }
-    let png: Vec<u8> = []
-    for i in skip..data.len() { png.push(data[i]) }
+    to_size(data.slice(skip, data.len()), size)
+}
+
+/// The PNG of a glyph in the smallest size that is large enough, or else the largest.
+priv fn EmojiFont.sized(e: EmojiFont, glyph: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let head = piece(e.path, e.sizes, 8)
+    let count = u32_at(head, 4)
+    if count == 0 || count > 64 {
+        return []
+    }
+    let list = piece(e.path, e.sizes + 8, count * 4)
+    for i in 0..count {
+        let start = e.sizes + u32_at(list, i * 4)
+        if u16_at(piece(e.path, start, 2), 0) < size && i + 1 < count { continue }
+        let ends = piece(e.path, start + 4 + glyph * 4, 8)
+        let (from, to) = (u32_at(ends, 0), u32_at(ends, 4))
+        // Where it sits and what kind of picture it is come first.
+        return if to > from + 8 { piece(e.path, start + from + 8, to - from - 8) } else { [] }
+    }
+    []
+}
+
+priv fn to_size(png: Vec<u8>, size: u64) -> Canvas {
     try {
         let whole = image.decode(png, image.Caps.default())?
         // They are a little wider than high.

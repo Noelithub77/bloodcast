@@ -8,7 +8,7 @@ pub struct FontFiles {
 }
 
 /// What we would like to use, best first. The first one is the design's own.
-priv const WANTED: str = "InterVariable.ttf segoeui.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf UbuntuSans[wdth,wght].ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
+priv const WANTED: str = "InterVariable.ttf segoeui.ttf SFNS.ttf AdwaitaSans-Regular.ttf Inter-Regular.ttf UbuntuSans[wdth,wght].ttf NotoSans-Regular.ttf LiberationSans-Regular.ttf DejaVuSans.ttf"
 
 priv fn FontFiles.look(mut f: FontFiles, dir: str, depth: u64) needs { std.sys.Fs } {
     if depth > 5 {
@@ -47,7 +47,7 @@ pub fn FontFiles.all(mut f: FontFiles) -> Vec<str> needs { std.sys.Fs, std.sys.E
     if !f.ready {
         f.ready = true
         let home = bloodcast.sys.home()
-        for dir in ["$home/.local/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts", "C:/Windows/Fonts", "${bloodcast.sys.data_dir()}/Microsoft/Windows/Fonts"] {
+        for dir in ["$home/.local/share/fonts", "/usr/local/share/fonts", "/usr/share/fonts", "$home/Library/Fonts", "/Library/Fonts", "/System/Library/Fonts", "C:/Windows/Fonts", "${bloodcast.sys.data_dir()}/Microsoft/Windows/Fonts"] {
             f.look(dir, 0)
         }
         f.paths.sort_by_key(|p| (rank(p), p.clone()))

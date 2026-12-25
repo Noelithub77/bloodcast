@@ -17,7 +17,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
 "
 
 pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win, std.tasks.PoolTasks } {
+    provide { bloodcast.sys.Descriptors, bloodcast.win32.Win, bloodcast.mac.Mac, std.tasks.PoolTasks } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
             "start" => serve(0, "")
@@ -94,7 +94,7 @@ priv struct App {
     sample: bloodcast.sources.Sample = bloodcast.sources.Sample {}
     /// Programs that start again as soon as their old processes are gone.
     returning: Vec<Returning> = []
-    /// What runs was read since the panel opened. Only Windows asks, where icons come bit by bit.
+    /// What runs was read since the panel opened. Linux does not ask; elsewhere icons come bit by bit.
     running_known: bool = false
     dirty: bool = false
     /// When things on the panel last moved, in nanoseconds; 0 while nothing does.
@@ -275,7 +275,7 @@ priv fn App.hotkeys(a: App) -> Vec<(str, str)> {
 }
 
 priv fn App.follow_keys(mut a: App) needs { Host } {
-    if std.os.target() is .Windows {
+    if !(std.os.target() is .Linux) {
         a.window.hotkeys(a.hotkeys())
         return
     }
@@ -332,7 +332,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     let s = a.launcher.settings.clone()
     let items = bloodcast.sources.all(s.commands, s.web)
     // Other desktops do not tell which windows there are.
-    if !bloodcast.sys.blurs() && !(std.os.target() is .Windows) { items.retain(|i| i.id != "windows") }
+    if std.os.target() is .Linux && !bloodcast.sys.blurs() { items.retain(|i| i.id != "windows") }
     if a.launcher.omarchy.list.is_empty() {
         items.retain(|i| i.id != "omarchy")
     } else if s.show_omarchy {
@@ -370,7 +370,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
 /// Ask the tray what is in it. Until then the menus from the last time are shown.
 priv fn App.read_tray(mut a: App) needs { Host } {
     a.look = false
-    if std.os.target() is .Windows {
+    if !(std.os.target() is .Linux) {
         if !a.running_known {
             a.running_known = true
             a.read_running()
@@ -409,7 +409,7 @@ priv fn App.read_running(mut a: App) needs { Host } {
     a.launcher.fresh_programs(move list)
 }
 
-/// Ask Windows for the icons of the Start menu, once for each. A few at a time, so that typing
+/// Ask the system for the icons of applications, once for each. A few at a time, so that typing
 /// never waits for them.
 priv fn App.read_icons(mut a: App) needs { Host } {
     let some: u64 = 0
@@ -420,7 +420,7 @@ priv fn App.read_icons(mut a: App) needs { Host } {
                 break
             }
             some += 1
-            let (w, h, pixels) = bloodcast.win32.icon_of(i.path)
+            let (w, h, pixels) = bloodcast.sys.icon_of(i.path)
             a.painter.icons.bring(i.icon, w, h, pixels)
         }
     }
@@ -428,7 +428,7 @@ priv fn App.read_icons(mut a: App) needs { Host } {
     for icon in rows {
         if icon.starts_with("own:") && icon.len() > 4 && !a.painter.icons.has(icon) && some < 24 {
             some += 1
-            let (w, h, pixels) = bloodcast.win32.icon_of(icon[4..icon.len()].clone())
+            let (w, h, pixels) = bloodcast.sys.icon_of(icon[4..icon.len()].clone())
             a.painter.icons.bring(icon, w, h, pixels)
         }
     }
@@ -469,6 +469,11 @@ priv fn App.tick(mut a: App) needs { Host } {
         let first = a.sample.when == 0
         let list = bloodcast.sources.programs(mut a.sample, ports)
         bloodcast.sources.dress(mut list, a.launcher.all())
+        if std.os.target() is .MacOs {
+            for i in 0..list.len() {
+                if list[i].icon.is_empty() && !list[i].command.is_empty() { list[i].icon = "own:${list[i].command[0]}" }
+            }
+        }
         if std.os.target() is .Windows {
             // Whatever is not in the start menu has an icon of its own.
             for i in 0..list.len() {
@@ -476,7 +481,7 @@ priv fn App.tick(mut a: App) needs { Host } {
             }
         }
         a.launcher.fresh_programs(move list)
-        if std.os.target() is .Windows { a.read_icons() }
+        if !(std.os.target() is .Linux) { a.read_icons() }
         a.dirty = true
         a.window.tick_in(if first { 400 } else { 2000 })
     } else if a.open {
@@ -494,10 +499,11 @@ priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process, bloodcast.win32
     if std.os.target() is .Windows {
         return bloodcast.win32.ports()
     }
-    let c = std.sys.command("ss")
-    c.args = ["-Hltnp"]
+    let mac = std.os.target() is .MacOs
+    let c = std.sys.command(if mac { "/usr/sbin/lsof" } else { "ss" })
+    c.args = if mac { ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"] } else { ["-Hltnp"] }
     match (try std.sys.Process.run_status(c)).ok() {
-        .Some(out) => bloodcast.sources.listeners(out.stdout)
+        .Some(out) => if mac { bloodcast.sources.listed_ports(out.stdout) } else { bloodcast.sources.listeners(out.stdout) }
         .None => []
     }
 }
@@ -688,7 +694,7 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
 priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
     match e {
         .Command(c) => {
-            // From 128 on they are the hotkeys, on Windows.
+            // From 128 on they are the hotkeys, outside Linux.
             let keys = a.hotkeys()
             if c < 128 { a.command(c) } else if (c - 128).to_u64() < keys.len() { a.run_id(keys[(c - 128).to_u64()].1.clone()) }
         }
@@ -1188,6 +1194,23 @@ priv fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win
         bloodcast.win32.start(if opens { run[1].replace("/", "\\") } else if script { "cmd.exe" } else { run[0].clone() }, args, script || run[0] == "shutdown.exe")
         return
     }
+    if std.os.target() is .MacOs {
+        let c = std.sys.command("/bin/sh")
+        // The shell leaves at once, so nothing is left to clean up.
+        c.args = ["-c", "\"$@\" &", "sh"]
+        if run.len() > 2 && run[0] == "osascript" {
+            let script = run[2].clone()
+            for i in 3..run.len() { script = "$script ${run[i]}" }
+            for word in ["osascript", "-e", script] { c.args.push(word.clone()) }
+        } else {
+            c.args.push(if run[0] == "xdg-open" { "open" } else { run[0].clone() })
+            for i in 1..run.len() { c.args.push(run[i].clone()) }
+        }
+        c.stdout = .Null
+        c.stderr = .Null
+        let _ = (try std.sys.Process.run_status(c)).ok()
+        return
+    }
     let c = std.sys.command("setsid")
     c.args = if std.sys.Fs.exists("/usr/bin/uwsm-app") ?? false { ["-f", "uwsm-app", "--"] } else { ["-f"] }
     for word in run {
@@ -1208,7 +1231,7 @@ priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_
 
 /// The icon theme chosen for the desktop.
 priv fn icon_theme() -> str needs { std.sys.Process } {
-    if std.os.target() is .Windows {
+    if !(std.os.target() is .Linux) {
         return "hicolor"
     }
     let c = std.sys.command("gsettings")

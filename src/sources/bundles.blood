@@ -1,0 +1,46 @@
+/// Applications on macOS: folders whose name ends in ".app".
+namespace bloodcast.sources
+
+pub fn bundles() -> Vec<Item> needs { Disk } {
+    let seen: Map<str, bool> = Map.new()
+    let items: Vec<Item> = []
+    // The person's own come first and win. Safari lives apart from the others, and so does Finder.
+    for dir in ["${bloodcast.sys.home()}/Applications", "/Applications", "/System/Cryptexes/App/System/Applications", "/System/Applications"] {
+        bundles_in(dir, 0, mut seen, mut items)
+    }
+    bundle("/System/Library/CoreServices", "Finder.app", mut seen, mut items)
+    items.sort_by_key(|i| i.title.lower())
+    items
+}
+
+priv fn bundles_in(dir: str, deep: u64, mut seen: Map<str, bool>, mut items: Vec<Item>) needs { Disk } {
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.name.ends_with(".app") {
+            bundle(dir, e.name, mut seen, mut items)
+        } else if e.kind == .Dir && deep < 2 {
+            bundles_in("$dir/${e.name}", deep + 1, mut seen, mut items)
+        }
+    }
+}
+
+priv fn bundle(dir: str, name: str, mut seen: Map<str, bool>, mut items: Vec<Item>) {
+    let title = name[0..name.len() - 4].clone()
+    let low = title.lower()
+    if seen.contains(low) || low.contains("uninstall") {
+        return
+    }
+    seen.insert(low.clone(), true)
+    let path = "$dir/$name"
+    items.push(Item {
+        id: "app:$title"
+        title
+        kind: "Application"
+        section: APPS
+        verb: "Open Application"
+        icon: "own:$path"
+        path: path.clone()
+        class: low
+        run: ["open", path]
+    })
+}

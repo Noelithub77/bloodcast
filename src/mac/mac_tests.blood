@@ -1,0 +1,23 @@
+namespace bloodcast.mac
+
+test "Command is the shortcut key, and Option and Command move on a line as they do elsewhere on macOS" {
+    let (ctrl, alt, shift) = (bloodcast.wayland.CTRL, bloodcast.wayland.ALT, bloodcast.wayland.SHIFT)
+    assert mods_of(0x100000 | 0x20000) == ctrl | shift
+    // Left by a word, to the start of the line, and marking up to there.
+    assert named(123, alt) == (0xff51, ctrl)
+    assert named(123, ctrl) == (0xff50, 0)
+    assert named(124, ctrl | shift) == (0xff57, shift)
+    assert named(51, alt) == (0xff08, ctrl)
+    // Opening the folder of a file keeps both.
+    assert named(36, ctrl | alt) == (0xff0d, ctrl | alt)
+}
+
+test "hotkeys find their key, and what is no key is refused" {
+    assert key_code("E") == 14
+    assert key_code("M") == 46
+    assert key_code("0") == 29
+    assert key_code("Space") == 49
+    assert key_code("F5") == 96
+    assert key_code("F13") == 255
+    assert key_code(".") == 255
+}

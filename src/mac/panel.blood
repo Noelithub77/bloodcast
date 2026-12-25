@@ -1,0 +1,363 @@
+/// The panel on macOS: a window that is only its picture, shown over every space.
+///
+/// A window without a frame may not have the keyboard there, unless its class says otherwise, and a
+/// class of our own needs unsafe code. So the panel has a frame that shows nothing. It takes the
+/// keyboard without making us the program in use, and we read keys and clicks from the queue.
+namespace bloodcast.mac
+
+pub struct Panel {
+    priv app: Ref = Ref {}
+    pub window: Ref = Ref {}
+    /// Where our picture goes.
+    priv view: Ref = Ref {}
+    priv layer: Ref = Ref {}
+    priv mode: Ref = Ref {}
+    priv colors: u64 = 0
+    /// What tells us that somebody wants to give us a command.
+    priv caller: u64 = 0
+    /// Somebody does.
+    pub called: bool = false
+    pub visible: bool = false
+    /// The window is up; it had the keyboard since then.
+    priv up: bool = false
+    priv active: bool = false
+    priv at: Rect = Rect {}
+    pub scale120: u32 = 120
+    /// The hotkeys macOS knows, and the command each stands for.
+    priv keys: Vec<(u64, u8)> = []
+    /// How often the clipboard had changed when we last looked, and when we changed it ourselves.
+    priv copies: i64 = 0
+    pub ours: i64 = -1
+    /// When to look again, in nanoseconds.
+    priv look_at: u64 = 0
+    pub secrets: bool = false
+    pub news: Vec<bloodcast.wayland.Event> = []
+}
+
+/// Our own event, which only ends the wait.
+priv const WAKE: u64 = 15
+
+/// macOS calls this when there is something to read on the control socket.
+@c_fn("bloodcast_mac_called")
+pub fn on_call(_watched: u64, _kinds: u64, _context: u64) needs { Mac } {
+    if Mac.made_event(Mac.events(), WAKE, Point {}, 0, 0.0, 0, 0, 0, 0, 0) is .Some(e) {
+        Mac.post(Mac.app(Mac.apps()), e, false)
+    }
+}
+
+/// Stands in on other systems.
+pub fn Panel.none() -> Panel { Panel {} }
+
+/// `control` is the socket commands come through.
+pub fn Panel.open(control: i32) -> Panel needs { Mac } {
+    briefly() {
+        let app = Mac.app(Mac.apps())
+        // 1: no icon in the Dock and no menu.
+        let _ = Mac.policy(app, 1)
+        Mac.launched(app)
+        // Titled, with our picture under the title, and never the program in use.
+        let window = Mac.window(Mac.alloc(Mac.panels()), Rect { w: 100.0, h: 100.0 }, 0x8081, 2, false)
+        Mac.solid(window, false)
+        Mac.ground(window, Mac.no_color(Mac.colors()))
+        Mac.shadow(window, false)
+        Mac.clear_title(window, true)
+        Mac.show_title(window, 1)
+        Mac.movable(window, false)
+        Mac.hides(window, false)
+        Mac.animates(window, 2)
+        Mac.hears_moves(window, true)
+        // As high as menus, on every space, and over programs that fill the screen.
+        Mac.level(window, 101)
+        Mac.spaces(window, 0x101)
+        let view = Mac.view(Mac.alloc(Mac.views()), Rect { w: 100.0, h: 100.0 })
+        Mac.layered(view, true)
+        Mac.put_in(Mac.content(window), view)
+        let mode = Mac.keep(string("kCFRunLoopDefaultMode"))
+        let caller = Mac.watch(0, control, false, Mac.called(), 0)
+        Mac.attach(Mac.loop_here(), Mac.source(0, caller, 0), mode)
+        Mac.rearm(caller, 1)
+        let p = Panel { app, window, layer: Mac.layer(view), view, mode, caller, colors: Mac.color_space(string("kCGColorSpaceSRGB")), copies: Mac.changes_of(Mac.board(Mac.boards())) }
+        p.listen_for("Alt Space", 't')
+        p
+    }
+}
+
+/// The number of a key on an American keyboard, or 255.
+pub fn key_code(name: str) -> u32 {
+    // By number, a dot where a key is something else.
+    let letters = "ASDFHGZXCV.BQWERYT123465.97.80.OU.IP.LJ.K....NM"
+    if name == "Space" { return 49 }
+    if name.len() > 1 {
+        let numbers: Vec<u32> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+        let n = std.num.parse_u64(name[1..name.len()].clone()) ?? 0
+        return if n > 0 && n <= 12 { numbers[n - 1] } else { 255 }
+    }
+    for i in 0..letters.len() {
+        if name != "." && letters.byte(i) == name.byte(0) { return i.to_u32() }
+    }
+    255
+}
+
+priv fn Panel.listen_for(mut p: Panel, keys: str, command: u8) needs { Mac } {
+    let (held, key): (u32, u32) = (0, 255)
+    for word in keys.split(" ") {
+        match word {
+            // The Command key does here what Ctrl does elsewhere, see `mods_of`.
+            "Ctrl" => held |= 0x100
+            "Shift" => held |= 0x200
+            "Alt" => held |= 0x800
+            "Super" => held |= 0x1000
+            _ => key = key_code(word)
+        }
+    }
+    let made: u64 = 0
+    // Another program may have it; `bloodcast toggle` still works then.
+    if key != 255 && Mac.hotkey(key, held, KeyId { id: command.to_u32() }, Mac.target(), 0, mut made) == 0 {
+        p.keys.push((made, command))
+    }
+}
+
+/// Listen for these, each written like "Super Shift E" beside an id. They come back as commands
+/// counted from 128.
+pub fn Panel.hotkeys(mut p: Panel, list: Vec<(str, str)>) needs { Mac } {
+    let old = std.mem.take(mut p.keys)
+    for (made, command) in old {
+        if command < 128 { p.keys.push((made, command)) } else { let _ = Mac.no_hotkey(made) }
+    }
+    for i in 0..(if list.len() > 100 { 100 } else { list.len() }) { p.listen_for(list[i].0, 128 + i.to_u8()) }
+}
+
+/// Choose the screen with the pointer. `wide` and `high` are logical units.
+pub fn Panel.show(mut p: Panel, wide: i32, high: i32) -> bool needs { Mac } {
+    briefly() {
+        let mouse = Mac.mouse(Mac.events())
+        let all = Mac.all_screens(Mac.screens())
+        if Mac.count(all) == 0 {
+            return false
+        }
+        let screen = Mac.at(all, 0)
+        for i in 0..Mac.count(all) {
+            let f = Mac.frame(Mac.at(all, i))
+            if mouse.x >= f.x && mouse.x < f.x + f.w && mouse.y >= f.y && mouse.y < f.y + f.h { screen = Mac.at(all, i) }
+        }
+        let free = Mac.free_frame(screen)
+        let (w, h) = (wide.to_f64(), high.to_f64())
+        // On whole units, or the picture would be drawn between pixels.
+        let x = (free.x + (free.w - w) / 2.0).to_i64().to_f64()
+        let y = (free.y + (free.h - h) / 2.0).to_i64().to_f64()
+        p.at = Rect { x, y, w, h }
+        p.scale120 = (Mac.scale(screen) * 120.0).to_u32()
+        p.visible = true
+        p.up = false
+        p.active = false
+        true
+    }
+}
+
+/// `pixels` have their colours multiplied by their transparency already.
+pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs { Mac } {
+    let (w, h) = (wide.to_u64(), high.to_u64())
+    if !p.visible || pixels.len() != w * h {
+        return
+    }
+    briefly() {
+        let data = Mac.cf_data(0, pixels, (w * h * 4).to_i64())
+        let from = Mac.provider(data)
+        // 0x2002: blue first, and multiplied already.
+        let picture = Mac.picture(w, h, 8, 32, w * 4, p.colors, 0x2002, from, 0, false, 0)
+        Mac.begin(Mac.changes())
+        Mac.at_once(Mac.changes(), true)
+        if !p.up {
+            Mac.place(p.window, p.at, false)
+            Mac.place_view(p.view, Rect { w: p.at.w, h: p.at.h })
+        }
+        Mac.contents(p.layer, picture)
+        Mac.commit(Mac.changes())
+        Mac.cf_drop(picture)
+        Mac.cf_drop(from)
+        Mac.cf_drop(data)
+        if !p.up {
+            p.up = true
+            Mac.show(p.window, 0)
+        }
+        Mac.flush(Mac.changes())
+    }
+}
+
+pub fn Panel.hide(mut p: Panel) needs { Mac } {
+    if !p.visible {
+        return
+    }
+    p.visible = false
+    briefly() {
+        Mac.hide(p.window, 0)
+        Mac.contents(p.layer, 0)
+        Mac.flush(Mac.changes())
+    }
+}
+
+/// Sleep until there is news or `limit` nanoseconds are over.
+pub fn Panel.wait(mut p: Panel, limit: Option<u64>) needs { Mac, std.sys.Clock } {
+    // Neither a new copy nor losing the keyboard is announced, so we look now and then.
+    let most: u64 = if p.visible { 120_000_000 } else { 500_000_000 }
+    let rest = match limit { .Some(n) if n < most => n, _ => most }
+    briefly() {
+        let until = Mac.later(Mac.dates(), rest.to_f64() / 1_000_000_000.0)
+        let some: u64 = 0
+        while some < 200 {
+            let .Some(e) = Mac.event(p.app, 0xffffffffffffffff, until, p.mode, true) else { break }
+            if some == 0 { until = Mac.later(Mac.dates(), 0.0) }
+            some += 1
+            p.hear(e)
+        }
+        if p.visible && p.up {
+            if Mac.has_keys(p.window) { p.active = true } else if p.active { p.news.push(.Dismiss) }
+        }
+        if std.sys.Clock.now() >= p.look_at {
+            p.look_at = std.sys.Clock.now() + 450_000_000
+            p.look()
+        }
+    }
+}
+
+/// Listen for the next command, once the last one was read.
+pub fn Panel.answered(mut p: Panel) needs { Mac } {
+    p.called = false
+    Mac.rearm(p.caller, 1)
+}
+
+priv fn Panel.look(mut p: Panel) needs { Mac } {
+    let now = Mac.changes_of(Mac.board(Mac.boards()))
+    if now == p.copies {
+        return
+    }
+    p.copies = now
+    if now != p.ours {
+        p.ours = -1
+        let (form, data) = read_clipboard(p.secrets)
+        p.news.push(.Copied { form, data })
+    }
+}
+
+priv fn Panel.hear(mut p: Panel, e: Ref) needs { Mac } {
+    let kind = Mac.kind(e)
+    if kind == WAKE {
+        p.called = true
+        return
+    }
+    // A hotkey comes as a message of the system that names it.
+    if kind == 14 && Mac.subtype(e) == 6 {
+        let which = Mac.data1(e).to_u64()
+        for (made, command) in p.keys {
+            if made == which { p.news.push(.Command(command)) }
+        }
+        return
+    }
+    if !p.up || !p.visible || (kind != 10 && kind != 11 && Mac.number_of(e) != Mac.number_of(p.window)) {
+        Mac.dispatch(p.app, e)
+        return
+    }
+    let spot = Mac.spot(e)
+    let (x, y) = (spot.x.to_f32(), (p.at.h - spot.y).to_f32())
+    match kind {
+        // The left button, moving, moving with it, the wheel, and keys going down and up.
+        1 => p.news.push(.Click { x, y })
+        5 | 6 => p.news.push(.Move { x, y })
+        22 => p.news.push(.Scroll((0.0 - Mac.scrolled(e) * (if Mac.smooth(e) { 0.2 } else { 10.0 })).to_f32()))
+        10 => p.key(e)
+        2 | 11 => {}
+        _ => Mac.dispatch(p.app, e)
+    }
+}
+
+// The bits `wayland/keyboard.blood` uses.
+priv const SHIFT: u32 = bloodcast.wayland.SHIFT
+priv const CTRL: u32 = bloodcast.wayland.CTRL
+priv const ALT: u32 = bloodcast.wayland.ALT
+priv const SUPER: u32 = bloodcast.wayland.SUPER
+
+/// Command stands in for Ctrl, because it is what shortcuts use here, and Control for Super.
+pub fn mods_of(flags: u64) -> u32 {
+    let out: u32 = 0
+    for (flag, bit) in [(0x20000u64, SHIFT), (0x40000, SUPER), (0x80000, ALT), (0x100000, CTRL)] {
+        if flags & flag != 0 { out |= bit }
+    }
+    out
+}
+
+/// The xkb keysym of a key without text of its own, or 0, and what is held with it.
+pub fn named(code: u16, mods: u32) -> (u32, u32) {
+    let sym: u32 = match code {
+        36 => 0xff0d
+        76 => 0xff8d
+        48 => if mods & SHIFT != 0 { 0xfe20 } else { 0xff09 }
+        51 => 0xff08
+        53 => 0xff1b
+        117 => 0xffff
+        115 => 0xff50
+        119 => 0xff57
+        116 => 0xff55
+        121 => 0xff56
+        123 => 0xff51
+        124 => 0xff53
+        125 => 0xff54
+        126 => 0xff52
+        _ => 0
+    }
+    // On a line, Option goes by words and Command to its ends.
+    if sym == 0xff51 || sym == 0xff53 || sym == 0xff08 {
+        let rest = mods & (0xffffffff ^ (ALT | CTRL))
+        if mods & (ALT | CTRL) == ALT { return (sym, rest | CTRL) }
+        if mods & (ALT | CTRL) == CTRL && sym != 0xff08 { return (if sym == 0xff51 { 0xff50 } else { 0xff57 }, rest) }
+    }
+    (sym, mods)
+}
+
+priv fn Panel.key(mut p: Panel, e: Ref) needs { Mac } {
+    let held = mods_of(Mac.flags(e))
+    let (sym, mods) = named(Mac.key_code(e), held)
+    if sym != 0 {
+        p.news.push(.Key { sym, mods, typed: "" })
+        return
+    }
+    let typed = text_of(Mac.typed(e))
+    if typed.is_empty() {
+        return
+    }
+    let c: u32 = std.text.scalar_at(typed, 0)
+    // From 0xf700 on are keys such as F5.
+    if c >= 0xf700 && c < 0xf900 {
+        return
+    }
+    // Option types signs, so with it a letter is both: a shortcut if there is one, else its sign.
+    if held & (CTRL | SUPER | ALT) != 0 {
+        let plain = text_of(Mac.typed_with(e, 0))
+        if !plain.is_empty() {
+            p.news.push(.Key { sym: std.text.scalar_at(plain, 0), mods: held, typed: if held & (CTRL | SUPER) == 0 { typed } else { "" } })
+        }
+    } else if c >= 32 && c != 127 {
+        p.news.push(.Key { sym: c, mods: held, typed })
+    }
+}
+
+/// Press Command+V in the window in use, then Left `back` times. `false` when the person has not
+/// allowed us to press keys; macOS asks them then.
+pub fn press_paste(back: u64) -> bool needs { Mac } {
+    if !Mac.may_press() {
+        let _ = Mac.ask_to_press()
+        return false
+    }
+    let keys: Vec<(u16, u64)> = [(9, 0x100000)]
+    for _ in 0..back { keys.push((123, 0)) }
+    for (key, held) in keys {
+        for down in [true, false] {
+            let e = Mac.press(0, key, down)
+            if e != 0 {
+                Mac.hold(e, held)
+                Mac.send(0, e)
+                Mac.cf_drop(e)
+            }
+        }
+    }
+    true
+}

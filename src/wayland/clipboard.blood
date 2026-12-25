@@ -82,6 +82,10 @@ pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
         w.panel_win.ours = bloodcast.win32.write_clipboard(w.panel_win.window, PLAIN, std.bytes.of_str(text))
         return
     }
+    if std.os.target() is .MacOs {
+        w.panel_mac.ours = bloodcast.mac.write_clipboard(PLAIN, std.bytes.of_str(text))
+        return
+    }
     if w.panel_x.on() { w.panel_x.hold(false, PLAIN, std.bytes.of_str(text)) }
     if w.clipboard.device != 0 {
         let old = w.clipboard.ours.source
@@ -94,6 +98,10 @@ pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
 pub fn Window.set_clipboard_data(mut w: Window, form: str, data: Vec<u8>) needs { System } {
     if std.os.target() is .Windows {
         w.panel_win.ours = bloodcast.win32.write_clipboard(w.panel_win.window, form, data)
+        return
+    }
+    if std.os.target() is .MacOs {
+        w.panel_mac.ours = bloodcast.mac.write_clipboard(form, data)
         return
     }
     if w.panel_x.on() { w.panel_x.hold(false, form, data) }
@@ -115,12 +123,16 @@ pub fn Window.set_marked(mut w: Window, text: str) needs { System } {
 }
 
 /// Whether the clipboard still has what we put there.
-pub fn Window.holding(w: Window) -> bool { w.clipboard.ours.source != 0 || w.panel_win.ours || w.panel_x.copy.ours.on }
+pub fn Window.holding(w: Window) -> bool { w.clipboard.ours.source != 0 || w.panel_win.ours || w.panel_x.copy.ours.on || w.panel_mac.ours >= 0 }
 
 /// The text on the clipboard, or empty.
 pub fn Window.copied_text(mut w: Window) -> str needs { System } {
     if std.os.target() is .Windows {
         let (form, data) = bloodcast.win32.read_clipboard(w.panel_win.window, true)
+        return if form == PLAIN { std.text.from_utf8_lossy(data) } else { "" }
+    }
+    if std.os.target() is .MacOs {
+        let (form, data) = bloodcast.mac.read_clipboard(true)
         return if form == PLAIN { std.text.from_utf8_lossy(data) } else { "" }
     }
     if w.panel_x.on() { return w.panel_x.text(false) }

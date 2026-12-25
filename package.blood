@@ -4,7 +4,8 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.23"
     entry: "bloodcast.main"
-    // `src/sys/descriptors.blood` uses the first five, `src/win32/api.blood` the rest, on Windows only.
+    // `src/sys/descriptors.blood` uses the first five, then come those of
+    // `src/win32/api.blood` and `src/mac/api.blood`, each on its own system only.
     ffi: Ffi {
         symbols: ["malloc", "malloc_trim", "memcpy", "sendmsg", "recvmsg",
             "AddClipboardFormatListener", "AllowSetForegroundWindow", "CloseClipboard", "CloseHandle", "CoInitializeEx",
@@ -21,7 +22,37 @@ Package {
             "RegisterClipboardFormatW", "RegisterHotKey", "ReleaseDC", "SHGetFileInfoW", "SelectObject",
             "SendInput", "SetClipboardData", "SetDIBits", "SetForegroundWindow", "SetProcessDpiAwarenessContext",
             "SetWindowPos", "ShellExecuteW", "ShowWindow", "TerminateProcess", "TranslateMessage",
-            "UpdateLayeredWindow", "memmove", "UnregisterHotKey", "GetProcessIoCounters", "GetExtendedTcpTable"]
+            "UpdateLayeredWindow", "memmove", "UnregisterHotKey", "GetProcessIoCounters", "GetExtendedTcpTable",
+            // `src/mac/api.blood`: messages, classes, then functions.
+            "alloc", "init", "retain", "release", "NSString", "stringWithUTF8String:", "dataUsingEncoding:", "NSData",
+            "dataWithBytes:length:", "bytes", "length", "NSArray", "arrayWithObject:", "arrayByAddingObject:", "count",
+            "objectAtIndex:", "containsObject:", "NSDictionary", "dictionary", "objectForKey:", "longLongValue", "NSURL",
+            "fileURLWithPath:", "path", "NSDate", "dateWithTimeIntervalSinceNow:", "distantFuture", "NSApplication",
+            "sharedApplication", "setActivationPolicy:", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:",
+            "sendEvent:", "postEvent:atStart:", "NSEvent",
+            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "type", "subtype",
+            "data1", "windowNumber", "keyCode", "modifierFlags", "characters", "charactersByApplyingModifiers:",
+            "locationInWindow", "scrollingDeltaY", "hasPreciseScrollingDeltas", "mouseLocation", "NSPanel",
+            "initWithContentRect:styleMask:backing:defer:", "setLevel:", "setCollectionBehavior:", "setOpaque:",
+            "setBackgroundColor:", "setHasShadow:", "setTitlebarAppearsTransparent:", "setTitleVisibility:", "setMovable:",
+            "setHidesOnDeactivate:", "setAnimationBehavior:", "setAcceptsMouseMovedEvents:", "setFrame:display:",
+            "makeKeyAndOrderFront:", "orderOut:", "isKeyWindow", "contentView", "NSColor", "clearColor", "NSScreen", "screens",
+            "frame", "visibleFrame", "backingScaleFactor", "NSView", "initWithFrame:", "setFrame:", "addSubview:",
+            "setWantsLayer:", "layer", "setContents:", "CATransaction", "begin", "setDisableActions:", "commit", "flush",
+            "NSPasteboard", "generalPasteboard", "changeCount", "types", "dataForType:", "propertyListForType:", "clearContents",
+            "setData:forType:", "setPropertyList:forType:", "NSBitmapImageRep", "imageRepWithData:",
+            "representationUsingType:properties:", "NSWorkspace", "sharedWorkspace", "frontmostApplication", "iconForFile:",
+            "openURL:", "desktopImageURLForScreen:", "NSRunningApplication", "runningApplicationWithProcessIdentifier:",
+            "processIdentifier", "localizedName", "bundleURL", "activationPolicy", "terminate", "NSGraphicsContext",
+            "graphicsContextWithCGContext:flipped:", "setCurrentContext:", "drawInRect:", "objc_autoreleasePoolPush",
+            "objc_autoreleasePoolPop", "CFDataCreate", "CFRelease", "CGColorSpaceCreateWithName",
+            "CGDataProviderCreateWithCFData", "CGImageCreate", "CFFileDescriptorCreate", "CFFileDescriptorEnableCallBacks",
+            "CFFileDescriptorCreateRunLoopSource", "CFRunLoopGetCurrent", "CFRunLoopAddSource", "RegisterEventHotKey",
+            "UnregisterEventHotKey", "GetApplicationEventTarget", "CGPreflightPostEventAccess", "CGRequestPostEventAccess",
+            "CGEventCreateKeyboardEvent", "CGEventSetFlags", "CGEventPost", "CGWindowListCopyWindowInfo", "CGBitmapContextCreate",
+            "CGBitmapContextGetData", "proc_listallpids", "proc_pidinfo", "proc_pid_rusage", "proc_pidpath", "mach_timebase_info",
+            "getuid", "bloodcast_mac_called"]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "QuartzCore"] }
         windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [Dep { name: "svg", source: .Blood }, Dep { name: "image", source: .Blood }, Dep { name: "motion", source: .Blood }]

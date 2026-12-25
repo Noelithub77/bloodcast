@@ -1,0 +1,57 @@
+#!/bin/bash
+# Drives the built program on a real desktop and saves what it shows. Used by the macOS workflow.
+exe=$1 out=$2 failed=0
+mkdir -p "$out"
+check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', not '$3'"; failed=1; fi; }
+picture() { sleep 0.5; screencapture -x "$out/$1.png"; }
+keys() { osascript -e "tell application \"System Events\" to $1" || failed=1; sleep 0.35; }
+# How many windows of ours the window server shows.
+shown() {
+  osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.import("Foundation");
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
+    all.filter(w => w.kCGWindowOwnerName == "bloodcast").length'
+}
+front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'; }
+used() { ps -o cputime= -p "$pid" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 1000 + $3 * 10 }'; }
+memory() { footprint -p "$pid" 2>/dev/null | awk '/phys_footprint:/ { print $2 $3 }'; }
+
+"$exe" 2> "$out/said.txt" & pid=$!
+sleep 1.5
+check 'it stays running' "$(kill -0 $pid && echo yes)" yes
+kill -0 $pid || { cat "$out/said.txt"; exit 1; }
+echo "memory before it was ever open: $(memory)"
+printf 'start\n' > /tmp/pad.txt; open -a TextEdit /tmp/pad.txt; sleep 3
+echo "in front: $(front)"
+
+"$exe" toggle; sleep 1; check 'toggle opens it' "$(shown)" 1
+check 'the program below stays in use' "$(front)" TextEdit
+picture 1-main
+keys 'keystroke "calc"'; picture 2-search
+keys 'keystroke "k" using command down'; picture 3-actions
+keys 'key code 53'; keys 'keystroke "a" using command down'; keys 'keystroke "12*7.5"'; picture 4-calculator
+keys 'key code 36'; check 'copying an answer closes it' "$(shown)" 0
+check 'the answer is on the clipboard' "$(pbpaste)" 90
+keys 'key code 49 using option down'; sleep 0.5; check 'Option+Space opens it' "$(shown)" 1
+keys 'key code 53'; check 'Escape closes it' "$(shown)" 0
+
+printf 'hello from bloodcast' | pbcopy; sleep 1; printf '#c4122f' | pbcopy; sleep 1
+screencapture -xc -R 0,0,200,100; sleep 1.5
+"$exe" toggle clipboard; picture 5-clipboard
+keys 'keystroke "hello"'; keys 'key code 36'; sleep 0.7; picture 6-pasted
+check 'a history entry goes back on the clipboard' "$(pbpaste)" 'hello from bloodcast'
+index=~/.local/share/bloodcast/clipboard/index
+check 'the history has the text, the colour and the picture' "$(grep -c -e 'hello from bloodcast' -e c4122f -e image/png "$index")" 3
+"$exe" toggle clipboard; sleep 0.5; keys 'keystroke "hello"'; keys 'key code 36 using command down'; sleep 0.7
+check 'an entry is pasted into TextEdit' "$(osascript -e 'tell application "TextEdit" to get text of front document' | grep -c 'hello from bloodcast')" 1
+
+"$exe" toggle; keys 'keystroke "calculator"'; keys 'key code 36'; sleep 2
+check 'Enter opens an application' "$(front)" Calculator
+"$exe" toggle windows; picture 7-windows; keys 'key code 53'; keys 'key code 53'
+"$exe" toggle processes; sleep 2.5; picture 8-processes; echo "memory while open: $(memory)"
+keys 'key code 53'; keys 'key code 53'; sleep 1; check 'it is closed again' "$(shown)" 0
+
+before=$(used); sleep 10; echo "hidden: $(($(used) - before)) ms of processor time in 10 s, memory $(memory)"
+echo "on disk: $(du -k "$exe" | cut -f1) KB"
+"$exe" quit; sleep 0.5; check 'quit ends it' "$(kill -0 $pid 2>/dev/null || echo gone)" gone
+cat "$out/said.txt"
+exit $failed

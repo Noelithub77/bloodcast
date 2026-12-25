@@ -60,10 +60,9 @@ jobs:
           dirname "$(find ~/blood -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       - run: blood build bloodcast.main --release -o out/bloodcast
-      - name: Look around
-        if: always()
-        continue-on-error: true
-        run: bash tools/macos/probe.sh out/pictures
+      - name: Try it on a desktop
+        timeout-minutes: 4
+        run: tools/macos/smoke.sh "$PWD/out/bloodcast" "$PWD/out/pictures"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

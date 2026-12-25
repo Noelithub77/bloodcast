@@ -46,3 +46,8 @@ test "a tray program without a title is named from its id" {
     assert tray_name("", "", "org.example.Notes") == "Notes"
     assert clean_label("_Save a__b") == "Save a_b"
 }
+
+test "each address lsof prints belongs to the process above it" {
+    assert listed_ports("p501\nf12\nn*:5173\nn[::1]:5173\np77\nf3\nn127.0.0.1:8080\n") == [(5173, 501), (8080, 77)]
+    assert listed_ports("p1\nnlocalhost\n").is_empty()
+}

@@ -2,10 +2,11 @@
 namespace bloodcast.sys
 
 pub bundle Files = { std.sys.Fs, std.sys.Net }
-pub bundle Sockets = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, bloodcast.win32.Win }
+pub bundle Sockets = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, bloodcast.win32.Win, bloodcast.mac.Mac }
 
 priv fn control_path() -> str needs { std.sys.Env } {
-    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/bloodcast.sock"
+    // The second is a folder of this person alone on macOS.
+    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? std.sys.Env.var("TMPDIR") ?? "/tmp"}/bloodcast.sock"
 }
 
 /// A connected socket, which the caller closes with `close`.
