@@ -41,6 +41,7 @@ fn Ask.read(a: Ask, asks: std.sync.Channel<Ask>, found: std.sync.Channel<Batch>)
     }
     let count: u64 = 0
     let level = a.roots.clone()
+    let top = true
     let at: u64 = 0
     let below: Vec<str> = []
     while at < level.len() && count < MOST_FILES && b.part.base < MOST_BYTES {
@@ -49,7 +50,7 @@ fn Ask.read(a: Ask, asks: std.sync.Channel<Ask>, found: std.sync.Channel<Batch>)
         if asks.len() > 0 || asks.is_closed() { return }
         let to = if at + AT_ONCE < level.len() { at + AT_ONCE } else { level.len() }
         let some: [str] = level[at..to]
-        let lists = std.tasks.par_map_dynamic(some, 8, |dir| list(dir))
+        let lists = std.tasks.par_map_dynamic(some, 8, |dir| list(dir, top))
         let size: u64 = 1 + PAD
         for l in lists { size += l.names.len() }
         b.part.names.reserve_u8(size)
@@ -65,6 +66,7 @@ fn Ask.read(a: Ask, asks: std.sync.Channel<Ask>, found: std.sync.Channel<Batch>)
         at = to
         if at == level.len() {
             level = std.mem.take(mut below)
+            top = false
             at = 0
         }
     }
@@ -81,11 +83,13 @@ priv fn Batch.send(move b: Batch, found: std.sync.Channel<Batch>) -> Batch {
     after
 }
 
-priv fn list(dir: str) -> Listing needs { std.sys.Fs } {
+/// A folder that was asked for by name is read even if it is a project.
+priv fn list(dir: str, root: bool) -> Listing needs { std.sys.Fs } {
     let out = Listing {}
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    if !root && entries.any(|e| of_project(e.name)) { return out }
     for e in entries {
-        if e.name.starts_with(".") { continue }
+        if e.name.starts_with(".") || (e.kind != .Dir && !everyday(e.name)) { continue }
         let at = out.names.len().to_u32()
         out.count += 1
         out.names.push_bytes(e.name)
