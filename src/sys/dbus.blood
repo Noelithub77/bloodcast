@@ -1,0 +1,402 @@
+/// A small D-Bus client: calls and their answers, enough for the tray. Questions to several
+/// programs go out together, so a slow one delays only itself.
+namespace bloodcast.sys
+
+pub enum Value {
+    Nothing
+    Num(i64)
+    Text(str)
+    Bytes(Vec<u8>)
+    /// Arrays and structs. A dictionary is a list of pairs.
+    List(Vec<Value>)
+}
+
+pub fn Value.text(v: Value) -> str { if v is .Text(s) { s.clone() } else { "" } }
+
+pub fn Value.num(v: Value, other: i64) -> i64 { if v is .Num(n) { n } else { other } }
+
+pub fn Value.list(v: Value) -> Vec<Value> { if v is .List(l) { l.clone() } else { [] } }
+
+pub fn Value.at(v: Value, i: u64) -> Value {
+    if v is .List(l) {
+        if i < l.len() {
+            return l[i].clone()
+        }
+    }
+    .Nothing
+}
+
+/// The value for a key of a dictionary.
+pub fn Value.get(v: Value, key: str) -> Value {
+    if v is .List(l) {
+        for pair in l {
+            if pair.at(0).text() == key {
+                return pair.at(1)
+            }
+        }
+    }
+    .Nothing
+}
+
+pub enum Param {
+    S(str)
+    I(i32)
+    U(u32)
+    /// An empty list of texts.
+    NoTexts
+    /// A number inside a variant.
+    Var(i32)
+}
+
+pub struct Bus {
+    priv fd: i32 = -1
+    priv got: Vec<u8> = []
+    priv serial: u32 = 0
+    priv answers: Vec<(u32, Value)> = []
+}
+
+pub fn Bus.new() -> Bus { Bus {} }
+
+pub bundle BusNeeds = { Sockets, std.sys.Poll, std.sys.Clock }
+
+// ---- writing
+
+priv fn pad(mut b: Vec<u8>, to: u64) { while b.len() % to != 0 { b.push(0) } }
+
+priv fn u32_to(mut b: Vec<u8>, v: u32) {
+    pad(mut b, 4)
+    for shift in [0u32, 8, 16, 24] {
+        b.push(((v >> shift) & 255).to_u8())
+    }
+}
+
+priv fn text_to(mut b: Vec<u8>, s: str) {
+    u32_to(mut b, s.len().to_u32())
+    for i in 0..s.len() { b.push(s.byte(i)) }
+    b.push(0)
+}
+
+priv fn sign_to(mut b: Vec<u8>, s: str) {
+    b.push(s.len().to_u8())
+    for i in 0..s.len() { b.push(s.byte(i)) }
+    b.push(0)
+}
+
+priv fn field_to(mut b: Vec<u8>, code: u8, kind: str, value: str) {
+    pad(mut b, 8)
+    b.push(code)
+    sign_to(mut b, kind)
+    if kind == "g" { sign_to(mut b, value) } else { text_to(mut b, value) }
+}
+
+/// Pack one call. `sign` describes `params`.
+pub fn pack_call(serial: u32, dest: str, path: str, face: str, member: str, sign: str, params: Vec<Param>) -> Vec<u8> {
+    let body: Vec<u8> = []
+    for p in params {
+        match p {
+            .S(s) => text_to(mut body, s)
+            .I(v) => u32_to(mut body, v.to_u32())
+            .U(v) => u32_to(mut body, v)
+            .NoTexts => u32_to(mut body, 0)
+            .Var(v) => {
+                sign_to(mut body, "i")
+                u32_to(mut body, v.to_u32())
+            }
+        }
+    }
+    let fields: Vec<u8> = []
+    field_to(mut fields, 1, "o", path)
+    field_to(mut fields, 6, "s", dest)
+    field_to(mut fields, 2, "s", face)
+    field_to(mut fields, 3, "s", member)
+    if !sign.is_empty() {
+        field_to(mut fields, 8, "g", sign)
+    }
+    let out: Vec<u8> = ['l', 1, 0, 1]
+    u32_to(mut out, body.len().to_u32())
+    u32_to(mut out, serial)
+    u32_to(mut out, fields.len().to_u32())
+    // The fields start at 16, so their own padding stays right.
+    for b in fields { out.push(b) }
+    pad(mut out, 8)
+    for b in body { out.push(b) }
+    out
+}
+
+// ---- reading
+
+/// Anything that does not fit sets `bad` and gives empty values from then on.
+priv struct Reader { b: Vec<u8>, at: u64 = 0, bad: bool = false }
+
+priv fn Reader.pad(mut r: Reader, to: u64) { r.at = (r.at + to - 1) / to * to }
+
+priv fn Reader.bits(mut r: Reader, n: u64) -> u64 {
+    r.pad(n)
+    if r.at + n > r.b.len() {
+        r.bad = true
+        return 0
+    }
+    let v: u64 = 0
+    for i in 0..n {
+        v |= r.b[r.at + i].to_u64() << (i * 8)
+    }
+    r.at += n
+    v
+}
+
+priv fn Reader.span(mut r: Reader, n: u64) -> Vec<u8> {
+    if n > r.b.len() || r.at + n > r.b.len() {
+        r.bad = true
+        return []
+    }
+    r.at += n
+    r.b.slice(r.at - n, r.at)
+}
+
+priv fn Reader.words(mut r: Reader, n: u64) -> str {
+    let s = std.text.from_utf8_lossy(r.span(n))
+    let _ = r.span(1)
+    s
+}
+
+/// Where the type that starts at `at` ends.
+priv fn type_end(sign: str, at: u64) -> u64 {
+    if at >= sign.len() {
+        return at
+    }
+    let c = sign.byte(at)
+    if c == 'a' {
+        return type_end(sign, at + 1)
+    }
+    if c != '(' && c != '{' {
+        return at + 1
+    }
+    let (i, deep): (u64, u64) = (at, 0)
+    while i < sign.len() {
+        let d = sign.byte(i)
+        if d == '(' || d == '{' { deep += 1 }
+        if d == ')' || d == '}' { deep -= 1 }
+        i += 1
+        if deep == 0 { break }
+    }
+    i
+}
+
+priv fn alignment(c: u8) -> u64 {
+    match c {
+        'y' | 'g' | 'v' => 1
+        'n' | 'q' => 2
+        'x' | 't' | 'd' | '(' | '{' => 8
+        _ => 4
+    }
+}
+
+/// Read the one type at the start of `sign`.
+priv fn Reader.value(mut r: Reader, sign: str, deep: u64) -> Value {
+    if r.bad || sign.is_empty() || deep > 40 {
+        r.bad = true
+        return .Nothing
+    }
+    match sign.byte(0) {
+        'y' => .Num(r.bits(1).to_i64())
+        'n' | 'q' => .Num(r.bits(2).to_i64())
+        'b' | 'u' | 'h' => .Num(r.bits(4).to_i64())
+        'i' => .Num(r.bits(4).to_u32().to_i32().to_i64())
+        'x' | 't' | 'd' => .Num(r.bits(8).to_i64())
+        's' | 'o' => {
+            let n = r.bits(4)
+            .Text(r.words(n))
+        }
+        'g' => {
+            let n = r.bits(1)
+            .Text(r.words(n))
+        }
+        'v' => {
+            let n = r.bits(1)
+            let inner = r.words(n)
+            r.value(inner, deep + 1)
+        }
+        'a' => {
+            let n = r.bits(4)
+            let of = sign[1..type_end(sign, 1)].clone()
+            if of.is_empty() || n > r.b.len() {
+                r.bad = true
+                return .Nothing
+            }
+            r.pad(alignment(of.byte(0)))
+            if of == "y" {
+                return .Bytes(r.span(n))
+            }
+            let end = r.at + n
+            let out: Vec<Value> = []
+            while r.at < end && !r.bad {
+                let from = r.at
+                out.push(r.value(of, deep + 1))
+                // An empty struct takes no room and would go on forever.
+                r.bad = r.bad || r.at == from
+            }
+            .List(out)
+        }
+        '(' | '{' => {
+            r.pad(8)
+            let out: Vec<Value> = []
+            let i: u64 = 1
+            let stop = type_end(sign, 0) - 1
+            while i < stop && !r.bad {
+                let end = type_end(sign, i)
+                out.push(r.value(sign[i..end].clone(), deep + 1))
+                i = end
+            }
+            .List(out)
+        }
+        _ => {
+            r.bad = true
+            .Nothing
+        }
+    }
+}
+
+/// Take one whole message off `b`: the call it answers and what it says. An error says nothing.
+pub fn unpack_answer(mut b: Vec<u8>) -> Option<(u32, Value)> {
+    if b.len() < 16 {
+        return .None
+    }
+    let r = Reader { b: b.slice(0, 16) }
+    r.at = 4
+    let (body, _, fields) = (r.bits(4), r.bits(4), r.bits(4))
+    let start = (16 + fields + 7) / 8 * 8
+    if body > 1 << 27 || fields > 1 << 26 {
+        b = []
+        return .None
+    }
+    if b.len() < start + body {
+        return .None
+    }
+    let whole = Reader { b: b.slice(0, start + body), at: 12 }
+    let kind = b[1]
+    b = b.slice(start + body, b.len())
+    let heads = whole.value("a(yv)", 0)
+    let (sign, to) = ("", 0u32)
+    for h in heads.list() {
+        match h.at(0).num(0) {
+            5 => to = h.at(1).num(0).to_u32()
+            8 => sign = h.at(1).text()
+            _ => {}
+        }
+    }
+    let out: Vec<Value> = []
+    if kind == 2 {
+        whole.at = start
+        let i: u64 = 0
+        while i < sign.len() && !whole.bad {
+            let end = type_end(sign, i)
+            out.push(whole.value(sign[i..end].clone(), 0))
+            i = end
+        }
+    }
+    .Some((to, .List(out)))
+}
+
+// ---- the connection
+
+priv fn Bus.close(mut b: Bus) needs { BusNeeds } {
+    if b.fd >= 0 {
+        close(b.fd)
+    }
+    b.fd = -1
+    b.got = []
+    b.answers = []
+}
+
+priv fn Bus.open(mut b: Bus) -> bool needs { BusNeeds } {
+    if b.fd >= 0 {
+        return true
+    }
+    let address = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
+    let first: Vec<str> = address.split(",")
+    let path = first[0].replace("unix:path=", "")
+    let .Some(raw) = connect(path) else { return false }
+    b.fd = raw
+    // An empty answer lets the bus take our name from the socket itself.
+    b.write(std.bytes.of_str("\0AUTH EXTERNAL\r\nDATA\r\n"))
+    let until = std.sys.Clock.now() + 300_000_000
+    while !std.text.from_utf8_lossy(b.got).contains("OK ") {
+        if !b.read(until) {
+            b.close()
+            return false
+        }
+    }
+    b.got = []
+    b.write(std.bytes.of_str("BEGIN\r\n"))
+    let _ = b.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", [])
+    true
+}
+
+priv fn Bus.write(b: Bus, data: Vec<u8>) needs { BusNeeds } {
+    let fd = std.os.from_raw(b.fd)
+    std.sys.Net.send(fd, data) ?? ()
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Wait for more bytes. `false` when time is up or the bus is gone.
+priv fn Bus.read(mut b: Bus, until: u64) -> bool needs { BusNeeds } {
+    let now = std.sys.Clock.now()
+    if now >= until {
+        return false
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let n = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register(mut p, b.fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.wait(mut p, mut ready, .Some(until - now))?
+    } catch { _ => 0u64 }
+    if n == 0 {
+        return false
+    }
+    let more = std.bytes.Bytes.new()
+    let fd = std.os.from_raw(b.fd)
+    let got = std.sys.Net.recv_upto(fd, mut more, 1 << 18) ?? 0
+    let _ = std.os.into_raw(move fd)
+    for x in (move more).into_vec() { b.got.push(x) }
+    if got == 0 {
+        b.close()
+    }
+    got > 0
+}
+
+/// Send a call without waiting. The number is for `answer`; 0 without a bus.
+pub fn Bus.ask(mut b: Bus, dest: str, path: str, face: str, member: str, sign: str, params: Vec<Param>) -> u32 needs { BusNeeds } {
+    if !b.open() {
+        return 0
+    }
+    b.serial += 1
+    let n = b.serial
+    b.write(pack_call(n, dest, path, face, member, sign, params))
+    n
+}
+
+/// What came back for call `n`, waiting until the clock says `until` at most.
+pub fn Bus.answer(mut b: Bus, n: u32, until: u64) -> Value needs { BusNeeds } {
+    while n != 0 && b.fd >= 0 {
+        for i in 0..b.answers.len() {
+            if b.answers[i].0 == n {
+                let a = b.answers[i].1.clone()
+                let _ = try b.answers.remove(i)
+                return a
+            }
+        }
+        let some = false
+        while unpack_answer(mut b.got) is .Some(a) {
+            b.answers.push(a)
+            some = true
+        }
+        if !some && !b.read(until) {
+            break
+        }
+        // Nobody asks for old answers any more.
+        while b.answers.len() > 200 {
+            let _ = try b.answers.remove(0)
+        }
+    }
+    .Nothing
+}

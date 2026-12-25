@@ -21,3 +21,28 @@ test "links to folders decode spaces, letters and broken codes" {
     assert plain("/100%") == "/100%"
     assert plain("/x%zz") == "/x%zz"
 }
+
+test "listening ports are read for both kinds of address and every process that shares one" {
+    let got = listeners("LISTEN 0 511 *:3000 *:* users:((\"node\",pid=41,fd=20),(\"node\",pid=42,fd=20))\nLISTEN 0 128 [::1]:631 [::]:*\n")
+    assert got == [(3000, 41), (3000, 42)]
+}
+
+test "only a service of the user's own counts, not the manager around everything" {
+    assert service_of("0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service\n") == "web.service"
+    assert service_of("0::/user.slice/user-1000.slice/user@1000.service") == ""
+    assert service_of("0::/user.slice/a/app-x.scope") == ""
+}
+
+test "interpreters are known by name with any version, and by what they run" {
+    assert interprets("python3.14") && interprets("node") && interprets("bash")
+    assert !interprets("chrome") && !interprets("nodemon")
+    assert script_of(["node", "--inspect", "/srv/app/server.js", "x"]) == "server.js"
+    assert script_of(["bash"]) == ""
+}
+
+test "a tray program without a title is named from its id" {
+    assert tray_name("", "", "chrome_status_icon_1") == "Chrome"
+    assert tray_name("", "Slack: 3 new", "slack") == "Slack"
+    assert tray_name("", "", "org.example.Notes") == "Notes"
+    assert clean_label("_Save a__b") == "Save a_b"
+}

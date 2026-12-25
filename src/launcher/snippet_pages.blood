@@ -17,6 +17,8 @@ pub enum Page {
     Clips
     /// The items of one section.
     Section(str)
+    Programs
+    TrayMenu
     Form { purpose: Purpose, from: u8 }
 }
 

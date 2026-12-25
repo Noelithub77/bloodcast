@@ -15,6 +15,12 @@ pub struct Action {
 /// The order decides what Enter, Ctrl+Enter and Ctrl+Shift+Enter do.
 pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec<Action> {
     let out: Vec<Action> = [Action { id: "run", title: i.verb.clone(), icon: "open", keys: "↵" }]
+    if !i.open.is_empty() {
+        out.push(Action { id: "focus", title: "Switch to Window", icon: "window", keys: "Ctrl ↵" })
+    }
+    if !i.tray.is_empty() && i.section != bloodcast.sources.TRAY {
+        out.push(Action { id: "tray-menu", title: "Show Tray Menu", icon: "menu", keys: "Ctrl T" })
+    }
     if !i.path.is_empty() {
         out.push(Action { id: "reveal", title: "Show in File Manager", icon: "folder", keys: "Ctrl Alt ↵" })
     }
@@ -29,6 +35,9 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
         out.push(Action { id: "copy-path", title: "Copy Path", icon: "copy", keys: "Ctrl Alt C", divider: true })
     }
     out.push(Action { id: "copy-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: i.path.is_empty() })
+    if !i.open.is_empty() {
+        out.push(Action { id: "close", title: "Quit ${i.title}", icon: "power", keys: "Ctrl Shift Q", divider: true, danger: true })
+    }
     if used {
         out.push(Action { id: "forget", title: "Reset Ranking", icon: "reset", divider: true })
     }

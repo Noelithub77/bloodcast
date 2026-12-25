@@ -1,0 +1,218 @@
+/// Running programs, one entry for each with all of its processes, and what they use.
+namespace bloodcast.sources
+
+@derive(Eq, Show)
+pub struct Program {
+    /// Tells two entries of the same program apart.
+    pub key: str
+    pub name: str
+    /// The application's name and icon where it is known, else the program's.
+    pub title: str = ""
+    /// What an interpreter runs, such as "server.py".
+    pub script: str = ""
+    pub icon: str = ""
+    /// Processes whose parent is another program; ending these ends the rest in an orderly way.
+    pub heads: Vec<u64> = []
+    pub all: Vec<u64> = []
+    /// Tenths of a percent of one processor.
+    pub cpu: u64 = 0
+    pub memory: u64 = 0
+    pub ports: Vec<u64> = []
+    /// How the first process was started, for starting it again.
+    pub command: Vec<str> = []
+    /// The service it belongs to, which then has to start it again.
+    pub service: str = ""
+}
+
+/// The processor time of each process at some moment.
+pub struct Sample { pub when: u64 = 0, pub ticks: Map<u64, u64> = Map.new() }
+
+/// The session ends with these, so they are never offered.
+priv const PROTECTED: str = " systemd Hyprland hyprland quickshell dbus-broker dbus-broker-launch dbus-daemon uwsm pipewire pipewire-pulse wireplumber Xwayland xdg-desktop-portal bloodcast sd-pam start-hyprland labwc "
+
+/// These run many unrelated things, so each of theirs is an entry of its own: quitting one server
+/// must not take every other script with it.
+priv const INTERPRETERS: str = " python node bun deno bash zsh sh dash fish ruby perl java php lua electron "
+
+/// "python3.14" is "python".
+pub fn interprets(name: str) -> bool {
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == '.' || (name.byte(end - 1) >= '0' && name.byte(end - 1) <= '9')) { end -= 1 }
+    INTERPRETERS.contains(" ${name[0..end]} ")
+}
+
+/// The first word that is not an option, without its folders.
+pub fn script_of(command: Vec<str>) -> str {
+    for i in 1..command.len() {
+        if !command[i].starts_with("-") {
+            let parts: Vec<str> = command[i].split("/")
+            return parts[parts.len() - 1].clone()
+        }
+    }
+    ""
+}
+
+priv struct Proc { pid: u64, parent: u64, name: str, ticks: u64, memory: u64 }
+
+/// The processes of this person. `before` turns processor time into a share, and is replaced.
+pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let span = (now - before.when) / 10_000_000
+    let fresh = Sample { when: now }
+    let procs: Vec<Proc> = []
+    let names: Map<u64, str> = Map.new()
+    let parents: Map<u64, u64> = Map.new()
+    let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") ?? []
+    for d in listed {
+        let pid = std.num.parse_u64(d.name) ?? 0
+        if pid == 0 {
+            continue
+        }
+        // Only our own processes show where their program is.
+        let exe = std.sys.Fs.read_link("/proc/$pid/exe") ?? ""
+        if exe.is_empty() {
+            continue
+        }
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
+        let close = (try stat.rfind(")")).ok() ?? 0
+        if close + 2 >= stat.len() {
+            continue
+        }
+        let f: Vec<str> = stat[close + 2..stat.len()].clone().split(" ")
+        if f.len() < 22 || f[0] == "Z" {
+            continue
+        }
+        let parts: Vec<str> = exe.replace(" (deleted)", "").split("/")
+        let name = parts[parts.len() - 1].clone()
+        let ticks = (std.num.parse_u64(f[11]) ?? 0) + (std.num.parse_u64(f[12]) ?? 0)
+        fresh.ticks.insert(pid, ticks)
+        names.insert(pid, name.clone())
+        parents.insert(pid, std.num.parse_u64(f[1]) ?? 0)
+        // Shared memory would be counted once for each process, so it is left out.
+        let m: Vec<str> = (std.sys.Fs.read_text("/proc/$pid/statm") ?? "").split(" ")
+        let memory = if m.len() > 2 { (std.num.parse_u64(m[1]) ?? 0) - (std.num.parse_u64(m[2]) ?? 0) } else { 0 }
+        procs.push(Proc { pid, parent: std.num.parse_u64(f[1]) ?? 0, name, ticks, memory: memory * 4096 })
+    }
+    let out: Vec<Program> = []
+    let place: Map<str, u64> = Map.new()
+    for p in procs {
+        if PROTECTED.contains(" ${p.name} ") {
+            continue
+        }
+        let key = p.name.clone()
+        if interprets(p.name) {
+            let head = p.pid
+            // Longer chains than this do not happen; the limit guards against a loop.
+            for _ in 0..64u64 {
+                let up = parents.get(head) ?? 0
+                if (names.get(up) ?? "") != p.name { break }
+                head = up
+            }
+            key = "$key $head"
+        }
+        let at = place.get(key) ?? out.len()
+        if at == out.len() {
+            place.insert(key.clone(), at)
+            out.push(Program { key, name: p.name.clone(), title: p.name.clone() })
+        }
+        out[at].all.push(p.pid)
+        out[at].memory += p.memory
+        let was = before.ticks.get(p.pid) ?? p.ticks
+        if span > 0 && p.ticks > was {
+            out[at].cpu += (p.ticks - was) * 1000 / span
+        }
+        if (names.get(p.parent) ?? "") != p.name {
+            if out[at].heads.is_empty() {
+                out[at].service = service_of(std.sys.Fs.read_text("/proc/${p.pid}/cgroup") ?? "")
+                for w in (std.sys.Fs.read_text("/proc/${p.pid}/cmdline") ?? "").split("\0") {
+                    if !w.is_empty() { out[at].command.push(w.clone()) }
+                }
+            }
+            if out[at].heads.is_empty() && !out[at].command.is_empty() {
+                if interprets(p.name) { out[at].script = script_of(out[at].command) }
+                // Started again where it ran before.
+                let folder = std.sys.Fs.read_link("/proc/${p.pid}/cwd") ?? "/"
+                let again: Vec<str> = ["env", "-C", folder]
+                for w in out[at].command { again.push(w.clone()) }
+                out[at].command = again
+            }
+            out[at].heads.push(p.pid)
+        }
+        for (port, pid) in ports {
+            if pid == p.pid && !has(out[at].ports, port) {
+                out[at].ports.push(port)
+            }
+        }
+    }
+    before = fresh
+    out
+}
+
+/// The user service at the end of a control group, or empty.
+pub fn service_of(group: str) -> str {
+    let parts: Vec<str> = group.trim().split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.ends_with(".service") && !last.starts_with("user@") { last } else { "" }
+}
+
+/// Give programs the name, icon and start command of the application they belong to.
+pub fn dress(mut programs: Vec<Program>, items: Vec<Item>) {
+    for k in 0..programs.len() {
+        let name = programs[k].name.lower()
+        let (best, score) = (0u64, 0u64)
+        for i in 0..items.len() {
+            if items[i].section != APPS || items[i].run.is_empty() {
+                continue
+            }
+            let parts: Vec<str> = items[i].run[0].split("/")
+            let program = parts[parts.len() - 1].lower()
+            let s: u64 = if items[i].class == name { 3 } else if program == name && items[i].run.len() < 3 { 2 } else if name.len() > 3 && items[i].class.ends_with("-$name") { 1 } else { 0 }
+            if s > score {
+                best = i
+                score = s
+            }
+        }
+        if score > 0 {
+            programs[k].title = items[best].title.clone()
+            programs[k].icon = items[best].icon.clone()
+            programs[k].command = items[best].run.clone()
+        }
+    }
+}
+
+/// Whether a process is still the program it was; numbers are used again.
+pub fn alive(pid: u64, name: str) -> bool needs { std.sys.Fs } {
+    let exe = (std.sys.Fs.read_link("/proc/$pid/exe") ?? "").replace(" (deleted)", "")
+    exe.ends_with("/$name")
+}
+
+priv fn has(list: Vec<u64>, v: u64) -> bool {
+    for x in list {
+        if x == v { return true }
+    }
+    false
+}
+
+/// Ports somebody listens on, and who, from what `ss -Hltnp` prints.
+pub fn listeners(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for line in text.split("\n") {
+        let words: Vec<str> = line.split(" ")
+        let port: u64 = 0
+        for w in words {
+            let ends: Vec<str> = w.split(":")
+            if port == 0 && ends.len() > 1 {
+                port = std.num.parse_u64(ends[ends.len() - 1]) ?? 0
+            }
+        }
+        let pieces: Vec<str> = line.split("pid=")
+        for i in 1..pieces.len() {
+            let end = (try pieces[i].find(",")).ok() ?? 0
+            let pid = std.num.parse_u64(pieces[i][0..end].clone()) ?? 0
+            if port > 0 && pid > 0 {
+                out.push((port, pid))
+            }
+        }
+    }
+    out
+}

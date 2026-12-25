@@ -5,6 +5,8 @@ pub struct Icons {
     priv themes: Vec<str> = []
     priv drawn: Map<str, Canvas> = Map.new()
     /// The last photo and what it was asked for as.
+    /// Pictures that programs in the tray bring themselves: wide, high, alpha first.
+    priv own: Map<str, (u64, u64, Vec<u8>)> = Map.new()
     priv last_photo: str = ""
     priv last: Canvas = Canvas {}
 }
@@ -86,10 +88,43 @@ pub fn Icons.get(mut i: Icons, name: str, size: u64) -> Canvas needs { Disk } {
     if (try i.drawn.get(key)).ok() is .Some(known) {
         return known
     }
+    if name.starts_with("tray:") {
+        let c = i.brought(name, size)
+        i.drawn.insert(key, c.clone())
+        return c
+    }
     let path = if name.is_empty() { "" } else { i.find(name) }
     let c = if path.is_empty() { Canvas {} } else { draw_icon(std.sys.Fs.read(path) ?? [], size) }
     i.drawn.insert(key, c.clone())
     c
+}
+
+/// Keep a program's own picture under a name for `get`.
+pub fn Icons.bring(mut i: Icons, name: str, wide: u64, high: u64, pixels: Vec<u8>) {
+    if (try i.own.get(name)).ok() is .Some(old) {
+        if old.2 == pixels {
+            return
+        }
+    }
+    i.own.insert(name.clone(), (wide, high, pixels.clone()))
+    let stale: Vec<str> = []
+    for k in i.drawn.keys() {
+        if k.ends_with(" $name") { stale.push(k.clone()) }
+    }
+    for k in stale { let _ = i.drawn.remove(k) }
+}
+
+priv fn Icons.brought(i: Icons, name: str, size: u64) -> Canvas {
+    let .Some((w, h, data)) = (try i.own.get(name)).ok() else { return Canvas {} }
+    let turned: Vec<u8> = []
+    for p in 0..w * h {
+        for k in [1u64, 2, 3, 0] { turned.push(data[p * 4 + k]) }
+    }
+    let whole = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: turned }
+    try {
+        let small = image.resize(whole, size.to_u32(), size.to_u32())?
+        canvas_of(small.pixels.clone(), size, size)
+    } catch { _ => Canvas {} }
 }
 
 /// A picture file made to fit into `wide` by `high` pixels. The last one is remembered.

@@ -3,8 +3,21 @@ namespace bloodcast.sources
 
 pub const WINDOWS: str = "Open Windows"
 
-pub fn windows() -> Vec<Item> needs { bloodcast.sys.Sockets } {
-    let all = bloodcast.sys.windows()
+/// Tell applications which windows they have open.
+pub fn with_windows(mut items: Vec<Item>, all: Vec<bloodcast.sys.HyprWindow>) {
+    for i in 0..items.len() {
+        if items[i].section != APPS {
+            continue
+        }
+        for w in all {
+            if w.class.lower() == items[i].class {
+                items[i].open.push(w.address.clone())
+            }
+        }
+    }
+}
+
+pub fn window_items(all: Vec<bloodcast.sys.HyprWindow>) -> Vec<Item> {
     let out: Vec<Item> = []
     for k in 0..all.len() {
         let w = all[(k + 1) % all.len()].clone()

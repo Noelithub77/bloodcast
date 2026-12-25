@@ -1,0 +1,256 @@
+/// Sums and unit changes typed into the search.
+namespace bloodcast.sources
+
+pub struct Answer {
+    pub question: str
+    pub answer: str
+    /// What the two sides are, such as "Expression" and "Result".
+    pub left: str
+    pub right: str
+}
+
+/// Name and other names, kind, and how many of the kind's base unit one is.
+priv const UNITS: str = "Millimeters mm millimeter millimeters|l|0.001
+Centimeters cm centimeter centimeters|l|0.01
+Meters m meter meters metre metres|l|1
+Kilometers km kilometer kilometers|l|1000
+Inches in inch inches|l|0.0254
+Feet ft foot feet|l|0.3048
+Yards yd yard yards|l|0.9144
+Miles mi mile miles|l|1609.344
+Milligrams mg|w|0.000001
+Grams g gram grams|w|0.001
+Kilograms kg kilo kilos kilogram kilograms|w|1
+Ounces oz ounce ounces|w|0.028349523125
+Pounds lb lbs pound pounds|w|0.45359237
+Milliliters ml|v|0.001
+Liters l liter liters litre litres|v|1
+Gallons gal gallon gallons|v|3.785411784
+Bytes b byte bytes|d|1
+Kilobytes kb|d|1000
+Megabytes mb|d|1000000
+Gigabytes gb|d|1000000000
+Terabytes tb|d|1000000000000
+Kibibytes kib|d|1024
+Mebibytes mib|d|1048576
+Gibibytes gib|d|1073741824
+Seconds s sec second seconds|t|1
+Minutes min mins minute minutes|t|60
+Hours h hr hour hours|t|3600
+Days d day days|t|86400
+Weeks week weeks|t|604800
+Celsius c celsius|c|1
+Fahrenheit f fahrenheit|c|1
+Kelvin k kelvin|c|1
+Kilometers per Hour kmh kph|s|1
+Miles per Hour mph|s|1.609344
+Knots kn knot knots|s|1.852"
+
+priv struct Unit { name: str, kind: str, size: f64 }
+
+priv fn unit(word: str) -> Option<Unit> {
+    for line in UNITS.split("\n") {
+        let p: Vec<str> = line.split("|")
+        let names: Vec<str> = p[0].split(" ")
+        let full = ""
+        for n in names {
+            // The name starts with capitals; the words people type do not.
+            if n != n.lower() || n == "per" {
+                full = if full.is_empty() { n.clone() } else { "$full $n" }
+            } else if n == word {
+                return .Some(Unit { name: full, kind: p[1].clone(), size: std.num.parse_f64(p[2]) ?? 1.0 })
+            }
+        }
+    }
+    .None
+}
+
+priv struct Sum { s: str, at: u64 = 0, bad: bool = false, signs: u64 = 0, deep: u64 = 0 }
+
+priv fn Sum.peek(mut p: Sum) -> u8 {
+    while p.at < p.s.len() && p.s.byte(p.at) == ' ' { p.at += 1 }
+    if p.at < p.s.len() { p.s.byte(p.at) } else { 0 }
+}
+
+priv fn Sum.add(mut p: Sum) -> f64 {
+    let v = p.times()
+    while !p.bad {
+        let c = p.peek()
+        if c != '+' && c != '-' { break }
+        p.at += 1
+        p.signs += 1
+        let r = p.times()
+        // "200 + 10%" adds a tenth of 200.
+        let part = if p.peek() == '%' {
+            p.at += 1
+            v * r / 100.0
+        } else { r }
+        v = if c == '+' { v + part } else { v - part }
+    }
+    v
+}
+
+priv fn Sum.times(mut p: Sum) -> f64 {
+    let v = p.sign()
+    while !p.bad {
+        let c = p.peek()
+        if c == '*' || c == '/' {
+            p.at += 1
+            p.signs += 1
+            let r = p.sign()
+            v = if c == '*' { v * r } else { v / r }
+        } else if p.s[p.at..p.s.len()].clone().starts_with("% of ") {
+            p.at += 5
+            p.signs += 1
+            v = v / 100.0 * p.sign()
+        } else if p.s[p.at..p.s.len()].clone().starts_with("mod ") {
+            p.at += 4
+            p.signs += 1
+            let r = p.sign()
+            v = v - r * std.f64.floor(v / r)
+        } else { break }
+    }
+    v
+}
+
+priv fn Sum.sign(mut p: Sum) -> f64 {
+    let c = p.peek()
+    p.deep += 1
+    if p.deep > 60 {
+        p.bad = true
+        return 0.0
+    }
+    let v = if c == '-' || c == '+' {
+        p.at += 1
+        let r = p.sign()
+        if c == '-' { 0.0 - r } else { r }
+    } else {
+        let base = p.one()
+        if p.peek() == '^' {
+            p.at += 1
+            p.signs += 1
+            let up = p.sign()
+            std.f64.pow(base, up)
+        } else { base }
+    }
+    p.deep -= 1
+    v
+}
+
+priv fn Sum.one(mut p: Sum) -> f64 {
+    let c = p.peek()
+    if c == '(' {
+        p.at += 1
+        let v = p.add()
+        if p.peek() != ')' {
+            p.bad = true
+        }
+        p.at += 1
+        return v
+    }
+    let from = p.at
+    if (c >= '0' && c <= '9') || c == '.' {
+        while p.at < p.s.len() && ((p.s.byte(p.at) >= '0' && p.s.byte(p.at) <= '9') || p.s.byte(p.at) == '.' || p.s.byte(p.at) == ',') { p.at += 1 }
+        let digits = p.s[from..p.at].clone().replace(",", "").clone()
+        let n = (try std.num.parse_f64(digits)).ok()
+        p.bad = n.is_none()
+        return n ?? 0.0
+    }
+    while p.at < p.s.len() && p.s.byte(p.at) >= 'a' && p.s.byte(p.at) <= 'z' { p.at += 1 }
+    let word = p.s[from..p.at].clone()
+    if word == "pi" { return 3.141592653589793 }
+    if word == "e" { return 2.718281828459045 }
+    if word.is_empty() || p.peek() != '(' {
+        p.bad = true
+        return 0.0
+    }
+    p.signs += 1
+    let v = p.one()
+    match word {
+        "sqrt" => std.f64.sqrt(v)
+        "sin" => std.f64.sin(v)
+        "cos" => std.f64.cos(v)
+        "tan" => std.f64.tan(v)
+        "ln" => std.f64.ln(v)
+        "log" => std.f64.ln(v) / 2.302585092994046
+        "abs" => std.f64.abs(v)
+        "round" => std.f64.floor(v + 0.5)
+        _ => {
+            p.bad = true
+            0.0
+        }
+    }
+}
+
+/// The value of a sum, and whether it is more than a plain number.
+priv fn sum(text: str) -> Option<(f64, bool)> {
+    let p = Sum { s: text.lower().replace("×", "*").replace("÷", "/").replace("−", "-") }
+    let v = p.add()
+    if p.bad || p.peek() != 0 || !(std.f64.abs(v) < 1.0e15) { .None } else { .Some((v, p.signs > 0)) }
+}
+
+/// "1,234.5": commas between thousands and up to eight places, without zeros at the end.
+pub fn said_number(v: f64) -> str {
+    let minus = v < 0.0
+    let a = std.f64.abs(v)
+    // Small numbers keep more places, or they would round to nothing.
+    let places: u64 = if a > 0.0 && a < 0.0001 { 12 } else if a > 1.0e7 { 4 } else { 8 }
+    let scale: u64 = 1
+    for _ in 0..places { scale *= 10 }
+    let whole = std.f64.floor(a).to_u64()
+    let rest = ((a - std.f64.floor(a)) * scale.to_f64() + 0.5).to_u64()
+    if rest >= scale {
+        whole += 1
+        rest -= scale
+    }
+    let digits = "$whole"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out = "$out," }
+        out = "$out${digits[i..i + 1]}"
+    }
+    if rest > 0 {
+        let tail = "$rest"
+        while tail.len() < places { tail = "0$tail" }
+        while tail.byte(tail.len() - 1) == '0' { tail = tail[0..tail.len() - 1].clone() }
+        out = "$out.$tail"
+    }
+    if minus && (whole > 0 || rest > 0) { "-$out" } else { out }
+}
+
+pub fn calculate(text: str) -> Option<Answer> {
+    let t = text.trim().lower()
+    if t.is_empty() || t.len() > 200 {
+        return .None
+    }
+    if sum(t) is .Some((v, true)) {
+        return .Some(Answer { question: text.trim().replace("*", "×").replace("/", "÷"), answer: said_number(v), left: "Expression", right: "Result" })
+    }
+    // "10 km in miles", "72f to c"
+    for middle in [" in ", " to ", " as "] {
+        let parts: Vec<str> = t.split(middle)
+        if parts.len() != 2 {
+            continue
+        }
+        let from = parts[0].trim().clone()
+        let cut = from.len()
+        while cut > 0 && from.byte(cut - 1) >= 'a' && from.byte(cut - 1) <= 'z' { cut -= 1 }
+        let .Some((n, _)) = sum(from[0..cut].clone()) else { continue }
+        let .Some(a) = unit(from[cut..from.len()].clone()) else { continue }
+        let .Some(b) = unit(parts[1].trim().clone()) else { continue }
+        if a.kind != b.kind {
+            continue
+        }
+        let v = if a.kind == "c" { from_celsius(to_celsius(n, a.name), b.name) } else { n * a.size / b.size }
+        return .Some(Answer { question: text.trim().clone(), answer: "${said_number(v)} ${parts[1].trim()}", left: a.name, right: b.name })
+    }
+    .None
+}
+
+priv fn to_celsius(v: f64, name: str) -> f64 {
+    if name == "Fahrenheit" { (v - 32.0) * 5.0 / 9.0 } else if name == "Kelvin" { v - 273.15 } else { v }
+}
+
+priv fn from_celsius(v: f64, name: str) -> f64 {
+    if name == "Fahrenheit" { v * 9.0 / 5.0 + 32.0 } else if name == "Kelvin" { v + 273.15 } else { v }
+}

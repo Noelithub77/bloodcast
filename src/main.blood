@@ -5,7 +5,7 @@ priv const HELP: str = "bloodcast: a launcher for Hyprland
 
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
-  bloodcast toggle clipboard|projects|snippets|windows
+  bloodcast toggle clipboard|projects|snippets|windows|processes|tray
                      the same for one of its pages
   bloodcast show     open it, starting it if needed
   bloodcast hide     close it
@@ -25,6 +25,8 @@ pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, 
                     "projects" => 'r'
                     "snippets" => 'n'
                     "windows" => 'w'
+                    "processes" => 'p'
+                    "tray" => 'y'
                     _ => 0
                 }
                 if letter == 0 {
@@ -66,9 +68,18 @@ priv struct App {
     /// What was on the clipboard before we pasted something, to be put back.
     before: str = ""
     before_id: str = ""
+    bus: bloodcast.sys.Bus = bloodcast.sys.Bus.new()
+    tray: Vec<bloodcast.sources.TrayApp> = []
+    /// The tray has to be asked again, once the first picture is on the screen.
+    look: bool = false
+    sample: bloodcast.sources.Sample = bloodcast.sources.Sample {}
+    /// Programs that start again as soon as their old processes are gone.
+    returning: Vec<Returning> = []
     dirty: bool = false
     quit: bool = false
 }
+
+priv struct Returning { program: bloodcast.sources.Program, until: u64 }
 
 /// Stay and answer until told to quit.
 /// Opens the page `open` stands for first, if any.
@@ -109,6 +120,9 @@ priv fn serve(open: u8) -> u8 needs { Host, std.sys.Stdio } {
         if a.open && a.dirty {
             a.paint()
         }
+        if a.open && a.look {
+            a.read_tray()
+        }
         let .Some(events) = a.window.wait() else {
             std.sys.Stdio.eprintln("bloodcast: the compositor went away")
             return 1
@@ -138,8 +152,7 @@ priv fn App.show(mut a: App) needs { Host } {
     let m = bloodcast.draw.MARGIN
     // Read again on every opening, so that new apps and projects are there at once.
     let readable = a.read_settings()
-    let items = bloodcast.sources.all(a.launcher.settings.commands)
-    for w in bloodcast.sources.windows() { items.push(w.clone()) }
+    let items = a.gather()
     a.launcher.target = match bloodcast.sys.active_window() {
         .Some(w) => w.app()
         .None => ""
@@ -154,10 +167,109 @@ priv fn App.show(mut a: App) needs { Host } {
     let weights = a.weigh(items)
     a.launcher.open(move items, move weights, a.favorites.ids)
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
+    a.look = true
     a.dirty = true
     if !readable {
         a.complain("settings.json has a mistake in it, so it was not used")
     }
+}
+
+priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
+    let items = bloodcast.sources.all(a.launcher.settings.commands)
+    let open = bloodcast.sys.windows()
+    bloodcast.sources.with_windows(mut items, open)
+    for w in bloodcast.sources.window_items(open) { items.push(w.clone()) }
+    bloodcast.sources.with_tray(mut items, a.tray)
+    items
+}
+
+/// Ask the tray what is in it. Until then the menus from the last time are shown.
+priv fn App.read_tray(mut a: App) needs { Host } {
+    a.look = false
+    let now = bloodcast.sources.tray(mut a.bus)
+    let same = now.len() == a.tray.len()
+    for i in 0..now.len() {
+        if now[i].wide > 0 {
+            a.painter.icons.bring("tray:${now[i].key}", now[i].wide, now[i].high, now[i].pixels)
+        }
+        same = same && now[i].key == a.tray[i].key && now[i].entries.len() == a.tray[i].entries.len()
+    }
+    a.tray = now
+    if !same {
+        let items = a.gather()
+        let weights = a.weigh(items)
+        a.launcher.renew(move items, move weights)
+        a.dirty = true
+    }
+}
+
+/// Newer numbers for the page of programs, and again in a while as long as it is open.
+priv fn App.tick(mut a: App) needs { Host } {
+    let waiting = a.returning.clone()
+    a.returning = []
+    for back in waiting {
+        let left = false
+        for pid in back.program.heads { left = left || bloodcast.sources.alive(pid, back.program.name) }
+        if !left {
+            launch(back.program.command)
+        } else if std.sys.Clock.now() < back.until {
+            a.returning.push(back.clone())
+        } else {
+            a.complain("${back.program.title} did not quit, so it was not restarted")
+        }
+    }
+    let watching = a.open && a.launcher.letter() == 'p'
+    if watching {
+        let c = std.sys.command("ss")
+        c.args = ["-Hltnp"]
+        let ports = match (try std.sys.Process.run_status(c)).ok() {
+            .Some(out) => bloodcast.sources.listeners(out.stdout)
+            .None => []
+        }
+        let first = a.sample.when == 0
+        let list = bloodcast.sources.programs(mut a.sample, ports)
+        bloodcast.sources.dress(mut list, a.launcher.all())
+        a.launcher.fresh_programs(move list)
+        a.dirty = true
+        a.window.tick_in(if first { 400 } else { 2000 })
+    } else if !a.returning.is_empty() {
+        a.window.tick_in(100)
+    }
+    if !a.returning.is_empty() {
+        a.window.tick_in(100)
+    }
+}
+
+priv fn App.end(mut a: App, p: bloodcast.sources.Program, how: bloodcast.launcher.End) needs { Host } {
+    if how == .Restart && !p.service.is_empty() {
+        let c = std.sys.command("systemctl")
+        c.args = ["--user", "restart", "--no-block", p.service.clone()]
+        let _ = (try std.sys.Process.run_status(c)).ok()
+        a.tell("Restarting ${p.title}...")
+        return
+    }
+    // Ended at their heads, programs take their own children along; by force they cannot.
+    for pid in (if how == .Force { p.all } else { p.heads }) {
+        if bloodcast.sources.alive(pid, p.name) {
+            let _ = (try std.sys.Process.kill(pid, if how == .Force { 9 } else { 15 })).ok()
+        }
+    }
+    if how == .Restart {
+        a.returning.push(Returning { program: p.clone(), until: std.sys.Clock.now() + 5_000_000_000 })
+    }
+    a.tell(if how == .Restart { "Restarting ${p.title}..." } else if how == .Force { "${p.title} Was Forced to Quit" } else { "Asked ${p.title} to Quit" })
+    a.window.tick_in(300)
+}
+
+priv fn App.open_tray(mut a: App, key: str) needs { Host } {
+    for i in 0..a.tray.len() {
+        if a.tray[i].key == key {
+            bloodcast.sources.tray_refresh(mut a.bus, mut a.tray[i])
+            a.launcher.show_tray(a.tray[i])
+            return
+        }
+    }
+    a.complain("It is no longer in the tray")
 }
 
 priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs { std.sys.Clock } {
@@ -201,12 +313,18 @@ priv fn App.command(mut a: App, c: u8) needs { Host } {
     }
 }
 
-priv fn App.turn_to(mut a: App, page: u8) {
+priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
     match page {
         'c' => a.launcher.show_clips()
         'n' => a.launcher.show_snippets()
         'r' => a.launcher.show_section(bloodcast.sources.PROJECTS, "Search recent projects...")
         'w' => a.launcher.show_section(bloodcast.sources.WINDOWS, "Search windows...")
+        'y' => a.launcher.show_section(bloodcast.sources.TRAY, "Search tray menus...")
+        'p' => {
+            a.launcher.show_programs()
+            a.sample = bloodcast.sources.Sample {}
+            a.tick()
+        }
         _ => {}
     }
 }
@@ -221,6 +339,7 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
             a.launcher.view.toast = ""
             a.dirty = true
         }
+        .Tick => a.tick()
         _ if !a.open => {}
         .Dismiss => a.hide()
         .Redraw => a.dirty = true
@@ -275,6 +394,19 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.launcher.clear()
             a.tell("Settings Saved")
         }
+        .Say(text) => a.copy_text(text)
+        .SayAndHide(text) => {
+            a.keep_ours(text)
+            a.launcher.clear()
+            a.hide()
+        }
+        .End { program, how } => a.end(program, how)
+        .ClickTray { app, entry } => {
+            a.launcher.clear()
+            a.hide()
+            let _ = a.window.settle()
+            bloodcast.sources.tray_click(mut a.bus, app, entry, seconds())
+        }
         .Open(link) => {
             a.hide()
             launch(["xdg-open", link.clone()])
@@ -287,6 +419,12 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
     let .Some(item) = a.launcher.item(id) else { return }
     match action {
         "run" => a.run(item)
+        "tray-menu" => a.open_tray(item.tray)
+        "focus" => a.switch_to(item.open[0])
+        "close" => {
+            for w in item.open { let _ = bloodcast.sys.hyprland(CLOSE.replace("ADDRESS", w)) }
+            a.hide()
+        }
         "reveal" => {
             a.hide()
             launch(["xdg-open", folder_of(item.path)])
@@ -349,7 +487,14 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         "clipboard" => 'c'
         "projects" => 'r'
         "windows" => 'w'
+        "processes" => 'p'
+        "tray" => 'y'
         _ => 0
+    }
+    if item.id.starts_with("tray:") {
+        a.usage.add(item.id, seconds())
+        a.open_tray(item.tray)
+        return
     }
     if page != 0 {
         a.usage.add(item.id, seconds())
@@ -361,11 +506,7 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         return
     }
     if item.id.starts_with("window:") {
-        a.launcher.clear()
-        a.hide()
-        // The compositor gives the keyboard back only once our window is gone.
-        let _ = a.window.settle()
-        let _ = bloodcast.sys.hyprland(FOCUS.replace("ADDRESS", item.id[7..item.id.len()].clone()))
+        a.switch_to(item.id[7..item.id.len()].clone())
         return
     }
     if item.id.starts_with("snippet") {
@@ -389,6 +530,14 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     } else if !item.run.is_empty() {
         launch(item.run.map(|w| w.replace("{query}", query)))
     }
+}
+
+priv fn App.switch_to(mut a: App, address: str) needs { Host } {
+    a.launcher.clear()
+    a.hide()
+    // The compositor gives the keyboard back only once our window is gone.
+    let _ = a.window.settle()
+    let _ = bloodcast.sys.hyprland(FOCUS.replace("ADDRESS", address))
 }
 
 // ---- clipboard history
@@ -589,6 +738,8 @@ priv fn random() -> u64 needs { std.sys.Fs, std.sys.Clock } {
 
 /// How Hyprland is told to switch to a window.
 priv const FOCUS: str = "dispatch hl.dsp.focus({ window = 'address:ADDRESS' })"
+
+priv const CLOSE: str = "dispatch hl.dsp.window.close({ window = 'address:ADDRESS' })"
 
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.
 /// `uwsm-app`, where there is one, gives the program a place of its own in the session.

@@ -1,0 +1,214 @@
+/// Pages that show what runs now: programs with what they use, and menus from the tray.
+namespace bloodcast.launcher
+
+priv const ORDERS: str = "CPU,Memory,Ports"
+
+// ---- processes
+
+pub fn Launcher.show_programs(mut l: Launcher) {
+    l.enter_page(.Programs, "Processes", "Search by name, process number or :port...")
+    l.choose_from(ORDERS.split(","))
+    l.search()
+}
+
+/// Leave whatever was open for a page with an empty search.
+pub fn Launcher.enter_page(mut l: Launcher, page: Page, title: str, hint: str) {
+    l.page = page.clone()
+    l.view.page = title.clone()
+    l.view.hint = hint.clone()
+    l.view.form = .None
+    l.view.detail = .None
+    l.view.menu = .None
+    l.view.confirm = .None
+    l.view.field.set("")
+    l.choose_from([])
+}
+
+/// Newer numbers for the open page; the selection stays on its program.
+pub fn Launcher.fresh_programs(mut l: Launcher, move programs: Vec<bloodcast.sources.Program>) {
+    let was = l.program()
+    l.programs = move programs
+    // Rows must not move under an open panel or question.
+    if !(l.page is .Programs) || l.view.menu.is_some() || l.view.confirm.is_some() {
+        return
+    }
+    let scroll = l.view.scroll
+    l.search()
+    if was is .Some(p) {
+        for row in 0..l.found.len() {
+            if l.programs[l.found[row]].key == p.key {
+                l.view.scroll = scroll
+                l.pick(row)
+                return
+            }
+        }
+    }
+}
+
+/// The selected program.
+priv fn Launcher.program(l: Launcher) -> Option<bloodcast.sources.Program> {
+    if l.page is .Programs && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
+        return .Some(l.programs[l.found[l.view.selected]].clone())
+    }
+    .None
+}
+
+pub fn Launcher.search_programs(mut l: Launcher, want: str) {
+    let by = if l.choice < l.choices.len() { l.choices[l.choice].clone() } else { "" }
+    let port = if want.starts_with(":") { std.num.parse_u64(want[1..want.len()].clone()) ?? 0 } else { 0 }
+    let number = std.num.parse_u64(want) ?? 0
+    let order: Vec<(u64, str, u64)> = []
+    for i in 0..l.programs.len() {
+        let p = l.programs[i].clone()
+        if by == "Ports" && p.ports.is_empty() {
+            continue
+        }
+        let hit = want.is_empty() || fit(p.title.lower(), want) > 0 || fit(p.name.lower(), want) > 0 || fit(p.script.lower(), want) > 0
+        for v in p.ports { hit = hit || v == port || (number > 0 && v == number) }
+        for v in p.all { hit = hit || (number > 0 && v == number) }
+        if hit {
+            let size = if by == "CPU" { p.cpu * (1u64 << 40) + p.memory } else { p.memory }
+            order.push((u64.MAX - size, p.title.lower(), i))
+        }
+    }
+    order.sort_by_key(|o| (o.0, o.1.clone()))
+    for (_, _, i) in order {
+        let p = l.programs[i].clone()
+        let said = p.script.clone()
+        if p.all.len() > 1 { said = "$said${if said.is_empty() { "" } else { "  " }}${p.all.len()} processes" }
+        for v in p.ports { said = if said.is_empty() { ":$v" } else { "$said  :$v" } }
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row {
+            heading: if l.found.len() == 1 { "Running" } else { "" }
+            icon: p.icon
+            title: p.title
+            subtitle: said
+            kind: if by == "CPU" { "${p.cpu / 10}.${p.cpu % 10}%   ${said_size(p.memory)}" } else { said_size(p.memory) }
+        })
+    }
+}
+
+/// Enter asks a program to quit; the other two are for one that does not or should come back.
+pub fn program_actions(p: bloodcast.sources.Program) -> Vec<Action> {
+    [
+        Action { id: "program-quit", title: "Quit ${p.title}", icon: "power", keys: "↵" },
+        Action { id: "program-restart", title: "Restart ${p.title}", icon: "reset", keys: "Ctrl ↵" },
+        Action { id: "program-force", title: "Force Quit", icon: "trash", keys: "Shift ↵", danger: true },
+        Action { id: "program-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: true },
+        Action { id: "program-pids", title: "Copy Process Numbers", icon: "copy", keys: "Ctrl Alt C" }
+    ]
+}
+
+priv fn joined(list: Vec<u64>) -> str {
+    let out = ""
+    for v in list { out = if out.is_empty() { "$v" } else { "$out $v" } }
+    out
+}
+
+pub fn Launcher.program_act(mut l: Launcher, action: str) -> Act {
+    let .Some(p) = l.program() else { return .None }
+    match action {
+        "program-quit" => .End { program: p, how: .Ask }
+        "program-force" => .End { program: p, how: .Force }
+        "program-restart" => .End { program: p, how: .Restart }
+        "program-name" => .Say(p.title)
+        "program-pids" => .Say(joined(p.all))
+        _ => .None
+    }
+}
+
+// ---- the tray
+
+/// The menu of one program in the tray.
+pub fn Launcher.show_tray(mut l: Launcher, a: bloodcast.sources.TrayApp) {
+    l.tray = .Some(a.clone())
+    l.enter_page(.TrayMenu, a.name, "Search ${a.name} actions...")
+    l.search()
+}
+
+pub fn Launcher.search_tray(mut l: Launcher, want: str) {
+    let .Some(a) = l.tray.clone() else { return }
+    let last = ""
+    for i in 0..a.entries.len() {
+        let e = a.entries[i].clone()
+        if !want.is_empty() && fit("${e.under} ${e.title}".lower(), want) == 0 {
+            continue
+        }
+        let heading = if e.under.is_empty() { a.name.clone() } else { e.under.clone() }
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row {
+            heading: if heading == last { "" } else { heading.clone() }
+            icon: if e.checked { "glyph:check" } else if e.id == -1 { "glyph:open" } else { "glyph:menu" }
+            title: e.title
+            kind: if e.enabled { "" } else { "Not Available" }
+        })
+        last = heading
+    }
+}
+
+// ---- the calculator
+
+/// The answer as the first row, when what was typed is a sum.
+pub fn Launcher.add_answer(mut l: Launcher) {
+    let .Some(a) = bloodcast.sources.calculate(l.view.field.text) else { return }
+    for i in 0..l.items.len() {
+        if l.items[i].id == bloodcast.sources.CALCULATOR {
+            l.items[i].title = a.answer.clone()
+            l.items[i].subtitle = a.question.clone()
+            l.found.push(i)
+            l.view.rows.push(bloodcast.draw.Row { heading: "Calculator", title: a.answer.clone(), kind: "", card: .Some(bloodcast.draw.Card { question: a.question.clone(), answer: a.answer.clone(), left: a.left.clone(), right: a.right.clone() }) })
+        }
+    }
+}
+
+pub fn answer_actions() -> Vec<Action> {
+    [
+        Action { id: "answer-copy", title: "Copy Answer", icon: "copy", keys: "↵" },
+        Action { id: "answer-paste", title: "Paste Answer", icon: "paste", keys: "Ctrl ↵" },
+        Action { id: "answer-use", title: "Put Answer in Search Bar", icon: "pencil", keys: "Ctrl Shift ↵" },
+        Action { id: "answer-both", title: "Copy Question and Answer", icon: "copy", keys: "Ctrl Alt Shift C", divider: true }
+    ]
+}
+
+pub fn Launcher.answer_act(mut l: Launcher, action: str, i: bloodcast.sources.Item) -> Act {
+    match action {
+        "answer-copy" => .SayAndHide(i.title.clone())
+        "answer-paste" => .Use { text: i.title.clone(), answers: [], paste: true }
+        "answer-both" => .SayAndHide("${i.subtitle} = ${i.title}")
+        "answer-use" => {
+            l.view.field.set(i.title)
+            l.search()
+            .Redraw
+        }
+        _ => .None
+    }
+}
+
+// ---- keeping up
+
+/// Newer items while the launcher is open, without moving the selection.
+pub fn Launcher.renew(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, move weights: Vec<u64>) {
+    // An open panel, question or form refers to rows, so nothing may move below it.
+    if l.view.menu.is_some() || l.view.confirm.is_some() || l.view.form.is_some() {
+        return
+    }
+    let plain = l.page is .Root || l.page is .Section(_)
+    let was = if plain && l.view.selected < l.found.len() { l.items[l.found[l.view.selected]].id.clone() } else { "" }
+    let (scroll, first) = (l.view.scroll, l.view.selected == 0)
+    l.items = move items
+    l.weights = move weights
+    if !plain {
+        return
+    }
+    l.search()
+    if first {
+        return
+    }
+    for row in 0..l.found.len() {
+        if l.items[l.found[row]].id == was {
+            l.view.scroll = scroll
+            l.pick(row)
+            return
+        }
+    }
+}

@@ -1,0 +1,220 @@
+/// Programs in the system tray with their menus, one entry for each program.
+namespace bloodcast.sources
+
+pub const TRAY: str = "Tray"
+
+@derive(Eq, Show)
+pub struct TrayEntry {
+    /// The menu's own number, or -1 for opening the program.
+    pub id: i64
+    pub title: str
+    /// The submenus that lead to it.
+    pub under: str = ""
+    pub enabled: bool = true
+    pub checked: bool = false
+}
+
+@derive(Eq, Show)
+pub struct TrayApp {
+    /// Stays the same between runs, unlike its name on the bus.
+    pub key: str
+    pub name: str
+    /// A name from the icon theme or a path.
+    pub icon: str = ""
+    /// Its own picture, as the bus gives it: alpha first.
+    pub wide: u64 = 0
+    pub high: u64 = 0
+    pub pixels: Vec<u8> = []
+    pub entries: Vec<TrayEntry> = []
+    pub service: str
+    pub path: str
+    pub menu: str
+}
+
+priv const WATCHER: str = "org.kde.StatusNotifierWatcher"
+priv const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+priv const MENU: str = "com.canonical.dbusmenu"
+priv const ITEM: str = "org.kde.StatusNotifierItem"
+
+pub bundle TrayNeeds = { bloodcast.sys.BusNeeds, std.sys.Fs }
+
+/// Every program in the tray. Those that take longer than a moment are left out.
+pub fn tray(mut bus: bloodcast.sys.Bus) -> Vec<TrayApp> needs { TrayNeeds } {
+    let until = std.sys.Clock.now() + 250_000_000
+    let n = bus.ask(WATCHER, "/StatusNotifierWatcher", PROPERTIES, "Get", "ss", [.S(WATCHER), .S("RegisteredStatusNotifierItems")])
+    let found: Vec<(str, str, u32, u32)> = []
+    for entry in bus.answer(n, until).at(0).list() {
+        let e = entry.text()
+        let at = (try e.find("/")).ok() ?? e.len()
+        let service = e[0..at].clone()
+        let path = if at < e.len() { e[at..e.len()].clone() } else { "/StatusNotifierItem" }
+        let all = bus.ask(service, path, PROPERTIES, "GetAll", "s", [.S(ITEM)])
+        let pid = bus.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", [.S(service.clone())])
+        found.push((service, path, all, pid))
+    }
+    let out: Vec<TrayApp> = []
+    let menus: Vec<u32> = []
+    for (service, path, all, pid) in found {
+        let p = bus.answer(all, until).at(0)
+        let process = bus.answer(pid, until).at(0).num(0)
+        if p.list().is_empty() {
+            continue
+        }
+        let id = p.get("Id").text()
+        let profile = profile_of(std.sys.Fs.read_text("/proc/$process/cmdline") ?? "")
+        let name = tray_name(p.get("Title").text(), p.get("ToolTip").at(2).text(), id)
+        let icon = p.get("IconName").text()
+        let folder = p.get("IconThemePath").text()
+        if !icon.is_empty() && !icon.starts_with("/") && !folder.is_empty() {
+            for kind in ["svg", "png"] {
+                if std.sys.Fs.exists("$folder/$icon.$kind") ?? false {
+                    icon = "$folder/$icon.$kind"
+                }
+            }
+        }
+        let a = TrayApp {
+            key: "$id|$profile"
+            name: if profile.is_empty() { name } else { "$name · $profile" }
+            icon
+            service: service.clone()
+            path: path.clone()
+            menu: p.get("Menu").text()
+        }
+        if p.get("ItemIsMenu").num(0) == 0 {
+            a.entries.push(TrayEntry { id: -1, title: "Open ${a.name}" })
+        }
+        // The smallest picture that is not too small, else the largest.
+        for pix in p.get("IconPixmap").list() {
+            let (w, h) = (pix.at(0).num(0).to_u64(), pix.at(1).num(0).to_u64())
+            if pix.at(2) is .Bytes(b) {
+                if w > 0 && w < 1024 && h < 1024 && b.len() == w * h * 4 && (w > a.wide || w >= 48) && !(a.wide >= 48 && a.wide <= w) {
+                    a.wide = w
+                    a.high = h
+                    a.pixels = b.clone()
+                }
+            }
+        }
+        menus.push(if a.menu.is_empty() { 0 } else { bus.ask(service, a.menu, MENU, "GetLayout", "iias", [.I(0), .I(-1), .NoTexts]) })
+        out.push(a)
+    }
+    for i in 0..out.len() {
+        let layout = bus.answer(menus[i], until).at(1)
+        entries_of(layout, "", mut out[i].entries, 0)
+    }
+    out.sort_by_key(|a| a.name.lower())
+    out
+}
+
+/// Let a program fill its menu in, then read it again.
+pub fn tray_refresh(mut bus: bloodcast.sys.Bus, mut a: TrayApp) needs { TrayNeeds } {
+    if a.menu.is_empty() {
+        return
+    }
+    let until = std.sys.Clock.now() + 250_000_000
+    let _ = bus.answer(bus.ask(a.service, a.menu, MENU, "AboutToShow", "i", [.I(0)]), until)
+    let layout = bus.answer(bus.ask(a.service, a.menu, MENU, "GetLayout", "iias", [.I(0), .I(-1), .NoTexts]), until).at(1)
+    let fresh: Vec<TrayEntry> = []
+    entries_of(layout, "", mut fresh, 0)
+    if fresh.is_empty() {
+        return
+    }
+    if !a.entries.is_empty() && a.entries[0].id == -1 {
+        let _ = fresh.insert(0, a.entries[0].clone()) ?? ()
+    }
+    a.entries = fresh
+}
+
+pub fn tray_click(mut bus: bloodcast.sys.Bus, a: TrayApp, e: TrayEntry, now: u64) needs { TrayNeeds } {
+    let n = if e.id == -1 {
+        bus.ask(a.service, a.path, ITEM, "Activate", "ii", [.I(0), .I(0)])
+    } else {
+        bus.ask(a.service, a.menu, MENU, "Event", "isvu", [.I(e.id.to_i32()), .S("clicked"), .Var(0), .U(now.to_u32())])
+    }
+    let _ = bus.answer(n, std.sys.Clock.now() + 100_000_000)
+}
+
+/// Menu items without a submenu, in order.
+priv fn entries_of(node: bloodcast.sys.Value, under: str, mut out: Vec<TrayEntry>, deep: u64) {
+    if deep > 8 {
+        return
+    }
+    for child in node.at(2).list() {
+        let p = child.at(1)
+        let label = clean_label(p.get("label").text())
+        if p.get("visible").num(1) == 0 || label.is_empty() || p.get("type").text() == "separator" {
+            continue
+        }
+        if child.at(2).list().is_empty() {
+            out.push(TrayEntry { id: child.at(0).num(0), title: label, under: under.clone(), enabled: p.get("enabled").num(1) != 0, checked: p.get("toggle-state").num(0) == 1 })
+        } else {
+            entries_of(child, if under.is_empty() { label } else { "$under › $label" }, mut out, deep + 1)
+        }
+    }
+}
+
+/// "_File" is "File" and "a__b" is "a_b".
+pub fn clean_label(label: str) -> str { label.replace("__", "\u{1}").replace("_", "").replace("\u{1}", "_").trim().clone() }
+
+/// Programs often give no title; the tooltip then only helps with capitals.
+pub fn tray_name(title: str, tip: str, id: str) -> str {
+    if !title.trim().is_empty() {
+        return title.trim().clone()
+    }
+    let cut = (try id.find("_status_icon_")).ok() ?? id.len()
+    let parts: Vec<str> = id[0..cut].clone().split(".")
+    let name = (if parts.len() >= 3 { parts[parts.len() - 1].clone() } else { id[0..cut].clone() }).replace("-", " ").replace("_", " ").trim().clone()
+    if name.is_empty() {
+        return if tip.is_empty() { "Tray App" } else { tip.clone() }
+    }
+    if tip.lower().starts_with(name.lower()) && tip.is_char_boundary(name.len()) {
+        return tip[0..name.len()].clone()
+    }
+    if name != name.lower() {
+        return name
+    }
+    let out = ""
+    for w in name.split(" ") {
+        if !w.is_empty() {
+            let first = std.text.decode_char(w, 0).len
+            out = "$out${if out.is_empty() { "" } else { " " }}${w[0..first].clone().upper()}${w[first..w.len()]}"
+        }
+    }
+    out
+}
+
+/// Which of several copies of a program it is, by its profile folder.
+priv fn profile_of(command: str) -> str {
+    let words: Vec<str> = command.replace("\0", " ").split(" ")
+    for i in 0..words.len() {
+        for flag in ["--user-data-dir", "--profile"] {
+            let value = if words[i] == flag && i + 1 < words.len() { words[i + 1].clone() } else if words[i].starts_with("$flag=") { words[i].replace("$flag=", "") } else { "" }
+            let parts: Vec<str> = value.split("/")
+            for k in 0..parts.len() {
+                if !parts[parts.len() - 1 - k].is_empty() {
+                    return parts[parts.len() - 1 - k].clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Give programs in the main search their tray menu, and add those that are only in the tray.
+pub fn with_tray(mut items: Vec<Item>, apps: Vec<TrayApp>) {
+    for a in apps {
+        let icon = if a.wide > 0 { "tray:${a.key}" } else { a.icon.clone() }
+        let words = "tray"
+        for e in a.entries { words = "$words ${e.title}" }
+        let known = false
+        for i in 0..items.len() {
+            if !known && items[i].section == APPS && items[i].title.lower() == a.name.lower() {
+                items[i].tray = a.key.clone()
+                items[i].words = "${items[i].words} $words"
+                icon = items[i].icon.clone()
+                known = true
+            }
+        }
+        let own = Item { id: "tray:${a.key}", title: a.name.clone(), subtitle: "${a.entries.len()} actions", kind: "Tray App", section: TRAY, verb: "Show Menu", icon, words, tray: a.key.clone(), page_only: known }
+        items.push(own)
+    }
+}

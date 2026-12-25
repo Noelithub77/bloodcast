@@ -14,6 +14,9 @@ pub struct Launcher {
     pub library: bloodcast.snippets.Library = bloodcast.snippets.Library {}
     pub settings: bloodcast.settings.Settings = bloodcast.settings.Settings {}
     pub history: bloodcast.clips.History = bloodcast.clips.History {}
+    priv programs: Vec<bloodcast.sources.Program> = []
+    /// The tray program whose menu is open.
+    priv tray: Option<bloodcast.sources.TrayApp> = .None
     /// The program a paste would go to.
     pub target: str = ""
     /// What the filter in the header offers, and which of it is on.
@@ -33,6 +36,9 @@ priv const SUGGESTIONS: u64 = 5
 /// Rows that Alt+Up and Alt+Down jump over.
 priv const PAGE: u64 = 5
 priv const FALLBACK: str = "fallback:"
+
+@derive(Copy, Eq, Show)
+pub enum End { Ask, Force, Restart }
 
 @derive(Eq, Show)
 pub enum Act {
@@ -59,6 +65,11 @@ pub enum Act {
     SaveSettings
     /// Open a link.
     Open(str)
+    /// Copy this and say so; the second also closes the launcher.
+    Say(str)
+    SayAndHide(str)
+    End { program: bloodcast.sources.Program, how: End }
+    ClickTray { app: bloodcast.sources.TrayApp, entry: bloodcast.sources.TrayEntry }
 }
 
 pub fn Launcher.new() -> Launcher {
@@ -110,11 +121,16 @@ pub fn Launcher.search(mut l: Launcher) {
         l.search_snippets(want)
     } else if l.page is .Clips {
         l.search_clips(want)
+    } else if l.page is .Programs {
+        l.search_programs(want)
+    } else if l.page is .TrayMenu {
+        l.search_tray(want)
     } else if l.page.clone() is .Section(section) {
         l.search_section(section, want)
     } else if want.is_empty() {
         l.overview()
     } else {
+        l.add_answer()
         let scores: Vec<(u64, u64)> = []
         for i in 0..l.items.len() {
             if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only {
@@ -206,6 +222,7 @@ pub fn Launcher.add(mut l: Launcher, at: u64, section: str) {
         title: i.title
         subtitle: i.subtitle
         kind: i.kind
+        live: !i.open.is_empty()
     })
 }
 
@@ -300,6 +317,15 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
         return clip_actions(l.history.list[l.found[l.view.selected]], l.target, l.settings.clipboard.paste)
     }
     let at = l.found[l.view.selected]
+    if l.page is .Programs {
+        return program_actions(l.programs[at])
+    }
+    if l.page is .TrayMenu {
+        return [Action { id: "tray-click", title: "Choose", icon: "open", keys: "↵" }]
+    }
+    if l.items[at].id == bloodcast.sources.CALCULATOR {
+        return answer_actions()
+    }
     actions_for(l.items[at], l.is_favorite(l.items[at].id), l.weights[at] > 0)
 }
 
@@ -320,7 +346,21 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     if l.page is .Snippets {
         return l.snippet_act(action, if l.view.selected < l.found.len() { l.found[l.view.selected] } else { u64.MAX })
     }
+    if l.view.selected >= l.found.len() {
+        return .None
+    }
+    if l.page is .Programs {
+        return l.program_act(action)
+    }
+    if l.page is .TrayMenu {
+        let .Some(a) = l.tray.clone() else { return .None }
+        let e = a.entries[l.found[l.view.selected]].clone()
+        return if e.enabled { .ClickTray { app: a, entry: e } } else { .None }
+    }
     let i = l.items[l.found[l.view.selected]].clone()
+    if i.id == bloodcast.sources.CALCULATOR {
+        return l.answer_act(action, i)
+    }
     if action == "run" && !i.ask.is_empty() {
         l.confirm("run:${i.id}", i.title, i.ask, i.title)
         return .Redraw
@@ -528,7 +568,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
             l.search()
             return .Redraw
         }
-        RETURN | KEYPAD_ENTER => {
+        RETURN | KEYPAD_ENTER if held != bloodcast.wayland.SHIFT => {
             return if held == 0 { l.enter(0) } else if ctrl { l.enter(1) } else if held == bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT { l.enter(2) } else { .None }
         }
         0xff08 if l.view.field.text.is_empty() && !(l.page is .Root) => return l.back()
@@ -545,6 +585,9 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         if pressed(a.keys, sym, mods) {
             return l.carry(a.id)
         }
+    }
+    if sym == RETURN || sym == KEYPAD_ENTER {
+        return .None
     }
     let done = line_key(mut l.view.field, sym, mods, typed)
     l.edited(done)

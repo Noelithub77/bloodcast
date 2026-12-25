@@ -20,6 +20,8 @@ pub fn read_entry(text: str) -> Map<str, str> {
     keys
 }
 
+pub const APPS: str = "Applications"
+
 /// Split an `Exec` line into words, without the places meant for files and links.
 pub fn words_of(exec: str, name: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -95,9 +97,10 @@ pub fn app(id: str, keys: Map<str, str>, desktop: str) -> Option<Item> {
         id: "app:$id"
         title
         kind: "Application"
-        section: "Applications"
+        section: APPS
         verb: "Open Application"
         icon: get(keys, "Icon")
+        class: (if get(keys, "StartupWMClass").is_empty() { id.replace(".desktop", "") } else { get(keys, "StartupWMClass") }).lower()
         words: "${get(keys, "GenericName")} ${get(keys, "Keywords").replace(";", " ")}"
         run
     })

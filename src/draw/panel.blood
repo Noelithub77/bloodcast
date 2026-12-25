@@ -201,7 +201,7 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     p.canvas.top += 1
     let y = HEADER - v.scroll
     for i in 0..v.rows.len() {
-        let top = y + (if i == 0 { v.row_top(0) } else { ROW })
+        let top = y + (if i == 0 { v.row_top(0) } else { v.rows[i - 1].high() })
         if i > 0 && !v.rows[i].heading.is_empty() {
             top += SECTION + EDGE
         }
@@ -209,7 +209,10 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
         if top > HEIGHT - FOOTER + SECTION {
             break
         }
-        if top + ROW > HEADER {
+        if v.rows[i].card is .Some(c) {
+            p.heading(v.rows[i], top, v.list_width())
+            p.card(c, top, i == v.selected)
+        } else if top + ROW > HEADER {
             p.row(v.rows[i], top, i == v.selected, v.list_width())
         }
     }
@@ -218,13 +221,14 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
 
 priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32) needs { Disk } {
     let cy = top + ROW / 2
-    if !r.heading.is_empty() {
-        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (wide - 36).to_f32())
-    }
+    p.heading(r, top, wide)
     if selected {
         p.box(INSET, top, wide - 2 * INSET, ROW, 6, SELECTED)
     }
     p.icon(r, 18, cy - 12)
+    if r.live {
+        p.box(28, cy + 14, 4, 4, 2, 0xffa2a2a9)
+    }
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
     let title = p.width(r.title, 14.5, 500)
@@ -234,6 +238,32 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32)
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, MUTED, room - title - 10.0)
     }
     p.text(r.kind, right, cy, 14.0, 400, MUTED, 0.0)
+}
+
+priv fn Painter.heading(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
+    if !r.heading.is_empty() {
+        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (wide - 36).to_f32())
+    }
+}
+
+/// A question and its answer side by side.
+priv fn Painter.card(mut p: Painter, c: Card, top: i32, selected: bool) needs { Disk } {
+    p.box(INSET, top, WIDTH - 2 * INSET, CARD, 6, if selected { SELECTED } else { 0xff262626 })
+    p.box(WIDTH / 2, top + 1, 1, 48, 0, 0xff4a494a)
+    p.box(WIDTH / 2, top + CARD - 49, 1, 48, 0, 0xff4a494a)
+    p.glyph("arrow", WIDTH / 2 - 9, top + CARD / 2 - 9, 18, MUTED)
+    let half = (WIDTH / 2 - 50).to_f32()
+    for (text, badge, middle) in [(c.question.clone(), c.left.clone(), 206.0f32), (c.answer.clone(), c.right.clone(), 619.0)] {
+        // Long sums get smaller letters before they are cut.
+        let size: f32 = 26.0
+        while size > 13.0 && p.width(text, size, 600) > half { size -= 1.0 }
+        let w = p.width(text, size, 600)
+        let shown = if w > half { half } else { w }
+        p.text(text, middle - shown / 2.0, top + 52, size, 600, TEXT, half)
+        let b = p.width(badge, 12.5, 500)
+        p.box((middle - b / 2.0 - 8.0).to_i32(), top + 82, (b + 16.0).to_i32(), 22, 6, CAP)
+        p.text(badge, middle - b / 2.0, top + 93, 12.5, 500, 0xffcfcfd4, 0.0)
+    }
 }
 
 /// "fa0" and "ffaa00" alike; see-through digits are ignored.

@@ -156,15 +156,7 @@ pub fn Launcher.chosen(mut l: Launcher, action: str) -> Act {
 // ---- one section of the main search as a page of its own
 
 pub fn Launcher.show_section(mut l: Launcher, section: str, hint: str) {
-    l.page = .Section(section.clone())
-    l.view.page = section.clone()
-    l.view.hint = hint.clone()
-    l.view.form = .None
-    l.view.detail = .None
-    l.view.menu = .None
-    l.view.confirm = .None
-    l.view.field.set("")
-    l.choose_from([])
+    l.enter_page(.Section(section.clone()), section, hint)
     l.search()
 }
 
@@ -191,7 +183,9 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
     match l.page {
         .Clips => 'c'
         .Snippets => 'n'
-        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else { 'w' }
+        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else { 'w' }
+        .Programs => 'p'
+        .TrayMenu => 'y'
         _ => 't'
     }
 }

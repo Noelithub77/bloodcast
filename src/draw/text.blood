@@ -12,6 +12,9 @@ priv struct Face {
     path: str
     weight: i32
     font: Font
+    /// How high small and capital letters are, in font units.
+    small: f32
+    capital: f32
 }
 
 @derive(Copy)
@@ -26,10 +29,22 @@ pub struct Fonts {
     priv shapes: Map<u64, Shape> = Map.new()
 }
 
+priv fn top_of(f: Font, letter: u32) -> f32 {
+    let top: f32 = 0.0
+    let glyph = f.glyph(letter)
+    if glyph != 0 {
+        for p in f.outline(glyph).points {
+            if p.y > top { top = p.y }
+        }
+    }
+    top
+}
+
 priv fn Fonts.load(mut f: Fonts, path: str, weight: i32, main: bool) -> Option<u64> needs { Disk } {
     let data = std.sys.Fs.read(path) ?? []
     let .Some(font) = Font.open(move data, weight) else { return .None }
-    f.faces.push(Face { path: if main { "" } else { path.clone() }, weight, font: move font })
+    let (small, capital) = (top_of(font, 'x'), top_of(font, 'H'))
+    f.faces.push(Face { small, capital, path: if main { "" } else { path.clone() }, weight, font: move font })
     .Some(f.faces.len() - 1)
 }
 
@@ -168,7 +183,8 @@ priv fn Fonts.render(mut f: Fonts, face: u64, glyph: u64, size: f32, quarter: u6
             f.shapes = Map.new()
         }
         let outline = f.faces[face].font.outline(glyph)
-        f.shapes.insert(key, rasterise(outline.points, size / f.faces[face].font.units, quarter.to_f32() / 4.0))
+        let sharp = snapped(outline.points, size / f.faces[face].font.units, f.faces[face].small, f.faces[face].capital)
+        f.shapes.insert(key, rasterise(sharp, size / f.faces[face].font.units, quarter.to_f32() / 4.0))
     }
     key
 }

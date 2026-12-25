@@ -41,6 +41,35 @@ priv fn Contour.at(c: Contour, i: u64) -> (f32, f32) {
 
 priv fn Contour.on(c: Contour, i: u64) -> bool { c.points[i % c.points.len()].on }
 
+/// Move the tops of small and capital letters onto whole pixels, and what is between along with
+/// them, so that their edges are sharp. `small` and `capital` are those heights in font units.
+pub fn snapped(points: Vec<Point>, scale: f32, small: f32, capital: f32) -> Vec<Point> {
+    if small <= 0.0 || capital <= small {
+        return points.clone()
+    }
+    let (low, high) = (std.f32.floor(small * scale + 0.5) / scale, std.f32.floor(capital * scale + 0.5) / scale)
+    // Round letters reach a little further than flat ones, which at small sizes is only a grey line.
+    let over = if capital * scale < 30.0 { capital * 0.025 } else { 0.0 }
+    let out = points.clone()
+    for i in 0..out.len() {
+        let y = out[i].y
+        out[i].y = if y < 0.0 {
+            if y >= 0.0 - over { 0.0 } else { y }
+        } else if y <= small {
+            y * low / small
+        } else if y <= small + over {
+            low
+        } else if y <= capital {
+            low + (y - small) * (high - low) / (capital - small)
+        } else if y <= capital + over {
+            high
+        } else {
+            y + high - capital
+        }
+    }
+    out
+}
+
 /// `scale` turns font units into pixels; `shift` moves the result right by part of a pixel.
 pub fn rasterise(points: Vec<Point>, scale: f32, shift: f32) -> Shape {
     let edges: Vec<Edge> = []

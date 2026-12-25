@@ -11,6 +11,7 @@ priv const HEADER: i32 = 72
 priv const FOOTER: i32 = 45
 priv const SECTION: i32 = 30
 priv const ROW: i32 = 42
+priv const CARD: i32 = 137
 /// Between a row and the side of the window.
 priv const INSET: i32 = 9
 /// Above the first and below the last row, and above a later section.
@@ -25,7 +26,15 @@ pub struct Row {
     pub title: str
     pub subtitle: str = ""
     pub kind: str
+    /// It has a window open.
+    pub live: bool = false
+    /// Drawn as the calculator's answer instead of a line.
+    pub card: Option<Card> = .None
 }
+
+pub struct Card { pub question: str, pub answer: str, pub left: str, pub right: str }
+
+pub fn Row.high(r: Row) -> i32 { if r.card.is_some() { CARD } else { ROW } }
 
 pub struct View {
     pub field: bloodcast.edit.Field = bloodcast.edit.Field.new()
@@ -91,7 +100,7 @@ pub fn View.row_top(v: View, at: u64) -> i32 {
     let y = EDGE
     for i in 0..at + 1 {
         if i > 0 {
-            y += ROW
+            y += v.rows[i - 1].high()
         }
         if i < v.rows.len() && !v.rows[i].heading.is_empty() {
             y += SECTION + (if i > 0 { EDGE } else { 0 })
@@ -105,7 +114,7 @@ pub fn View.scroll_most(v: View) -> i32 {
     if v.rows.is_empty() {
         return 0
     }
-    let over = v.row_top(v.rows.len() - 1) + ROW + EDGE - LIST_HEIGHT
+    let over = v.row_top(v.rows.len() - 1) + v.rows[v.rows.len() - 1].high() + EDGE - LIST_HEIGHT
     if over > 0 { over } else { 0 }
 }
 
@@ -113,7 +122,7 @@ pub fn View.scroll_most(v: View) -> i32 {
 pub fn View.reveal(mut v: View) {
     let top = v.row_top(v.selected)
     let headed = v.selected < v.rows.len() && !v.rows[v.selected].heading.is_empty()
-    v.scroll = scrolled(v.scroll, top - (if headed { SECTION + EDGE } else { EDGE }), top + ROW + EDGE, LIST_HEIGHT)
+    v.scroll = scrolled(v.scroll, top - (if headed { SECTION + EDGE } else { EDGE }), top + (if v.selected < v.rows.len() { v.rows[v.selected].high() } else { ROW }) + EDGE, LIST_HEIGHT)
 }
 
 /// The nearest scroll position to `now` that shows `from..to` in a list `high` units high.
@@ -159,12 +168,12 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     let top = EDGE
     for i in 0..v.rows.len() {
         if i > 0 {
-            top += ROW
+            top += v.rows[i - 1].high()
         }
         if !v.rows[i].heading.is_empty() {
             top += SECTION + (if i > 0 { EDGE } else { 0 })
         }
-        if inside >= top && inside < top + ROW {
+        if inside >= top && inside < top + v.rows[i].high() {
             return .Row(i)
         }
     }

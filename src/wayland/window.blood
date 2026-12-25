@@ -14,6 +14,8 @@ pub enum Event {
     Redraw
     /// The time set with `Window.wake_in` is over.
     Alarm
+    /// The time set with `Window.tick_in` is over.
+    Tick
     /// Somebody copied something. An empty form says it is nothing we may or can keep.
     Copied { form: str, data: Vec<u8> }
     /// The clipboard is empty, often because the program that filled it closed.
@@ -55,6 +57,7 @@ pub struct Window {
     pub clipboard: Clipboard = Clipboard {}
     /// When to send `.Alarm`, in nanoseconds; 0 for never.
     priv alarm: u64 = 0
+    priv tick: u64 = 0
     priv events: Vec<Event> = []
 
     priv last_id: u32 = 2
@@ -553,7 +556,7 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
             return .None
         }
         let now = std.sys.Clock.now()
-        let next = if w.repeat_at == 0 || (w.alarm != 0 && w.alarm < w.repeat_at) { w.alarm } else { w.repeat_at }
+        let next = sooner(sooner(w.alarm, w.repeat_at), w.tick)
         let limit: Option<u64> = if next == 0 { .None } else if next > now { .Some(next - now) } else { .Some(0) }
         let ready: Vec<std.sys.PollEvent> = []
         // A signal ends the wait early, which does no harm.
@@ -575,6 +578,10 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
             w.alarm = 0
             w.events.push(.Alarm)
         }
+        if w.tick != 0 && std.sys.Clock.now() >= w.tick {
+            w.tick = 0
+            w.events.push(.Tick)
+        }
         if w.repeat_at != 0 && std.sys.Clock.now() >= w.repeat_at {
             w.repeat_at = std.sys.Clock.now() + 1_000_000_000 / w.repeat_rate.to_u64()
             let key = w.repeat_key
@@ -583,6 +590,12 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
     }
     .Some(std.mem.take(mut w.events))
 }
+
+/// The earlier of two times, where 0 means never.
+priv fn sooner(a: u64, b: u64) -> u64 { if a == 0 || (b != 0 && b < a) { b } else { a } }
+
+/// Ask for a `.Tick`, which nothing else uses up.
+pub fn Window.tick_in(mut w: Window, ms: u64) needs { std.sys.Clock } { w.tick = std.sys.Clock.now() + ms * 1_000_000 }
 
 /// Ask for an `.Alarm`. A later call replaces an earlier one; 0 calls it off.
 pub fn Window.wake_in(mut w: Window, ms: u64) needs { std.sys.Clock } {

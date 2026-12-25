@@ -1,0 +1,27 @@
+namespace bloodcast.sources
+
+priv fn said(q: str) -> str { if calculate(q) is .Some(a) { a.answer } else { "none" } }
+
+test "sums follow the usual order and percentages mean what people expect" {
+    assert said("12*7") == "84"
+    assert said("2+3*4^2") == "50"
+    assert said("-2^2") == "-4"
+    assert said("200 + 10%") == "220"
+    assert said("15% of 80") == "12"
+    assert said("0.1+0.2") == "0.3"
+    assert said("1,234 * 1000") == "1,234,000"
+    assert said("sqrt(2)*sqrt(2)") == "2"
+}
+
+test "plain numbers, words, open brackets and dividing by nothing are not sums" {
+    for q in ["42", "e", "code", "(1+2", "1/0", "2 +", "3 4", "vs-code", "1..2+1"] {
+        assert calculate(q).is_none()
+    }
+}
+
+test "units change within their kind only" {
+    assert said("10 km in miles") == "6.21371192 miles"
+    assert said("72f to c") == "22.22222222 c"
+    assert said("1.5 h in min") == "90 min"
+    assert said("10 kg in km") == "none"
+}

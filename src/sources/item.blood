@@ -25,7 +25,15 @@ pub struct Item {
     pub ask: str = ""
     /// Only on the page for its section, not in the main search.
     pub page_only: bool = false
+    /// The key of its tray menu, or empty.
+    pub tray: str = ""
+    /// The class its windows have.
+    pub class: str = ""
+    /// The windows it has open.
+    pub open: Vec<str> = []
 }
+
+pub const CALCULATOR: str = "calculator"
 
 pub bundle Disk = { std.sys.Fs, std.sys.Env }
 
@@ -45,13 +53,17 @@ priv fn commands() -> Vec<Item> {
     [
         Item { id: "clipboard", title: "Clipboard History", subtitle: "Clipboard", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:paste" },
         Item { id: "projects", title: "Search Recent Projects", subtitle: "VS Code", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:folder" },
+        Item { id: "processes", title: "Processes", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:pulse", words: "kill task manager port cpu memory" },
+        Item { id: "tray", title: "Tray Menus", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu" },
         Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
         Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
         Item { id: "settings", title: "Settings", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:gear" },
-        Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "glyph:power" }
+        Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "glyph:power" },
+        // Found only as the answer to a sum, which then fills it in.
+        Item { id: CALCULATOR, title: "", kind: "", section: "", verb: "Copy Answer", page_only: true }
     ]
 }
 
