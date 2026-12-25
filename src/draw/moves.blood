@@ -5,7 +5,7 @@ namespace bloodcast.draw
 
 /// The highlight and the list share one spring, so the highlight stays put while a list scrolls.
 priv const GLIDE: motion.Spring = motion.Spring { duration: 0.14, bounce: 0.0 }
-priv const TURN: motion.Spring = motion.Spring { duration: 0.26, bounce: 0.0 }
+priv const TURN: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
 priv const FADE: motion.Spring = motion.Spring { duration: 0.17, bounce: 0.0 }
 /// How far a new screen comes in from the side, and an Actions panel from below.
 priv const SLIDE: f32 = 18.0
@@ -33,6 +33,8 @@ pub struct Moves {
     pub before: Canvas = Canvas {}
     /// Which side the new screen comes from: 1 for the right, -1 for the left, 0 for neither.
     pub side: f32 = 0.0
+    /// The part that changes its content, in real pixels.
+    pub part: Region = Region {}
     /// An Actions panel or a question is coming up.
     pub rising: bool = false
     /// The panel itself has to fade in, because the desktop does not do it.
@@ -125,6 +127,7 @@ pub fn Painter.follow(mut p: Painter, v: View) {
     if first && p.moves.on && p.moves.arriving {
         p.moves.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
         p.moves.side = 0.0
+        p.moves.part = Region {}
         p.moves.rising = false
     } else if still {
         p.moves.turn = motion.rest(1.0)
@@ -133,6 +136,12 @@ pub fn Painter.follow(mut p: Painter, v: View) {
         p.moves.before = std.mem.take(mut p.canvas)
         p.moves.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
         p.moves.side = if !turned || new.depth == old.depth { 0.0 } else if new.depth > old.depth { 1.0 } else { -1.0 }
+        // The round corners, the search and the sidebar stay where they are if they can.
+        p.moves.part = if turned {
+            Region { x0: p.at(1), y0: p.at(RADIUS), x1: p.at(WIDTH - 1), y1: p.at(HEIGHT - RADIUS) }
+        } else if parted {
+            Region { x0: p.at(if v.prefs.is_some() { SIDE + 1 } else { 1 }), y0: p.at(HEADER) + 1, x1: p.at(WIDTH - 1), y1: p.at(HEIGHT - FOOTER) }
+        } else { Region {} }
         p.moves.rising = !turned && ((new.menu && !old.menu) || (new.question && !old.question))
     }
     p.moves.arriving = p.moves.arriving && !first
@@ -153,7 +162,7 @@ pub fn Painter.advance(mut p: Painter, seconds: f32) -> bool {
     busy = motion.advance(mut p.moves.menu_scroll, GLIDE, seconds, 0.3) || busy
     busy = motion.advance(mut p.moves.menu_y, GLIDE, seconds, 0.3) || busy
     busy = motion.advance(mut p.moves.flip, FADE, seconds, 0.01) || busy
-    busy = motion.advance(mut p.moves.turn, if p.moves.side == 0.0 { FADE } else { TURN }, seconds, 0.02) || busy
+    busy = motion.advance(mut p.moves.turn, if p.moves.part.x1 == 0 { FADE } else { TURN }, seconds, 0.02) || busy
     if !motion.moving(p.moves.turn) { p.moves.before = Canvas {} }
     busy
 }
@@ -188,11 +197,7 @@ pub fn Painter.blend(mut p: Painter) {
     if p.moves.before.w != p.canvas.w || p.moves.before.h != p.canvas.h {
         return
     }
-    let done = p.moves.turn.x
-    let way = p.moves.side * SLIDE * p.scale
     let before = std.mem.take(mut p.moves.before)
-    // Only what lies between the round corners slides.
-    let (x0, y0, x1, y1) = (p.at(1), p.at(RADIUS), p.at(WIDTH - 1), p.at(HEIGHT - RADIUS))
-    p.canvas.blend(before, (done * 256.0).to_u32(), (way * (1.0 - done)).to_i32(), (way * done).to_i32(), x0, y0, x1, y1)
+    p.canvas.turn(before, p.empty, p.moves.turn.x, p.moves.side * SLIDE * p.scale, p.moves.part)
     p.moves.before = move before
 }
