@@ -47,6 +47,12 @@ check 'the history has the text, the colour and the picture' "$(grep -o -e 'hell
 keys 'keystroke "s" using command down'; sleep 0.5
 check 'the entry was pasted into TextEdit' "$(cat /tmp/pad.txt)" 'hello from bloodcaststart'
 
+mkdir -p ~/.config/bloodcast; echo '{ "material": "glass", "hotkeys": { "ports": "Super Shift K" } }' > ~/.config/bloodcast/settings.json
+python3 -m http.server 8123 > /dev/null 2>&1 & server=$!
+"$exe" toggle; picture 10-glass; keys 'key code 53'
+keys 'keystroke "k" using {control down, shift down}'; sleep 1; check 'a hotkey from the settings opens its page' "$(shown)" 1
+picture 13-ports; keys 'key code 53'; keys 'key code 53'; kill $server
+rm ~/.config/bloodcast/settings.json
 "$exe" toggle; keys 'keystroke "calculator"'; picture 9-before-enter; keys 'key code 36'; sleep 3
 check 'Enter opens an application' "$(front)" Calculator; pgrep -lf Calculator
 "$exe" toggle windows; picture 7-windows; keys 'key code 53'; keys 'key code 53'
@@ -58,11 +64,7 @@ keys 'key code 53'; keys 'key code 53'; sleep 1; check 'it is closed again' "$(s
 
 before=$(used); sleep 10; echo "hidden: $(($(used) - before)) ms of processor time in 10 s, memory $(memory)"
 vmmap --summary "$pid" 2>/dev/null | awk '/^REGION TYPE|^MALLOC|^CG|^CoreAnimation|^IOSurface|^IOAccel|^TOTAL|^VM_ALLOC|^__DATA/' > "$out/memory.txt"
-mkdir -p ~/.config/bloodcast; echo '{ "material": "glass" }' > ~/.config/bloodcast/settings.json
-"$exe" toggle; sleep 0.6; osascript -e 'tell application "System Events"' -e 'repeat 8 times' -e 'key code 125' -e 'delay 0.05' -e 'end repeat' -e 'end tell'
-picture 10-glass; keys 'key code 53'
 "$exe" toggle emoji; picture 11-emoji; keys 'key code 53'; keys 'key code 53'
-rm ~/.config/bloodcast/settings.json
 osascript -l JavaScript "$here/times.js" "$exe"
 echo "on disk: $(du -k "$exe" | cut -f1) KB"
 check 'quit ends it' "$(kill -0 $pid 2>/dev/null || echo gone)" gone

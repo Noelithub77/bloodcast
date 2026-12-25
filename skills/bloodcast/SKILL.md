@@ -41,6 +41,7 @@ out/bloodcast quit; out/bloodcast show
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
 | `src/x11/` | The same through X11, for GNOME and others without Wayland's layer shell |
 | `src/win32/` | The same for Windows, and its programs, windows and ports |
+| `src/mac/` | The same for macOS |
 | `site/` | The web page |
 | `src/sys/` | The control socket, Hyprland, D-Bus, and the only file that calls C |
 | `src/main.blood` | The command line and the event loop |

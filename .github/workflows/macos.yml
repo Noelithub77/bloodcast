@@ -40,30 +40,12 @@ jobs:
       - run: blood check src
       - run: blood test
 
-  pace:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/blood.tar.gz
-          key: blood-${{ env.BLOOD_VERSION }}-macos-arm64
-      - name: Install Blood
-        run: |
-          file=~/blood.tar.gz
-          [ -f "$file" ] || curl -fsSL -o "$file" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
-          echo "$BLOOD_SHA256  $file" | shasum -a 256 -c -
-          mkdir -p ~/blood && tar -xzf "$file" -C ~/blood
-          dirname "$(find ~/blood -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
-      - run: blood build bloodcast.mac.pace.main --release -o out/pace
-      - run: out/pace
-
   desktop:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-26]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,5 +70,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: bloodcast-macos-arm64
+          name: bloodcast-${{ matrix.system }}-arm64
           path: out

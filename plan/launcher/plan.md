@@ -16,7 +16,7 @@ A keyboard launcher for Linux and Windows, written in Blood, with Raycast's layo
 
 ## The trusted files
 
-Wayland hands over keyboard layouts and pictures as open files beside the bytes of a socket. `std` has no call for that, so `src/sys/descriptors.blood` declares five libc functions: `malloc`, `malloc_trim`, `memcpy`, `sendmsg` and `recvmsg`. The compiler cannot check those five signatures. Everything else goes through `std.sys` services. Replace the file if `std` gains such a call. `src/win32/api.blood` declares the Windows calls in the same way.
+Wayland hands over keyboard layouts and pictures as open files beside the bytes of a socket. `std` has no call for that, so `src/sys/descriptors.blood` declares five libc functions: `malloc`, `malloc_trim`, `memcpy`, `sendmsg` and `recvmsg`. The compiler cannot check those five signatures. Everything else goes through `std.sys` services. Replace the file if `std` gains such a call. `src/win32/api.blood` declares the Windows calls in the same way, and `src/mac/api.blood` those of macOS.
 
 ## Limits of our own text drawing
 
@@ -31,7 +31,7 @@ Done: the window, apps, projects, Actions, snippets, clipboard history, windows,
 Next, none of it settled:
 
 1. Snippet expansion while typing. It has to read the keyboard everywhere, so it would be off unless chosen.
-2. macOS: a fourth layer for the window, keys, clipboard, applications and pasting, about as large as the Windows one.
+2. macOS, before a release: signing, starting at login, and a try on a real Mac.
 3. Joined scripts, window layouts, media.
 
 ## Clipboard history
@@ -49,6 +49,15 @@ Bloodcast is the clipboard manager itself, so no watcher runs beside it. `clipbo
 - **Wayland with layer shell** (`src/wayland`): paced by the compositor's frame callback.
 - **X11** (`src/x11`): used when the layer shell is missing, as on GNOME. Pictures go through shared memory, because sending each one through the socket was too slow.
 - **Windows** (`src/win32`): paced by `DwmFlush`. The icon Explorer gives is bigger than 32 pixels on a scaled screen.
+
+- **macOS** (`src/mac`): on the `macos` branch, tried only on GitHub's runners.
+  - The panel is a titled `NSPanel` that shows nothing of its frame. A window without one may not have the keyboard unless a class of our own says so, and adding methods to a class needs `std.Unsafe`.
+  - It never becomes the program in use, so pasting goes to the right window by itself.
+  - Paced by a `CADisplayLink` that calls an `NSInvocation`, which needs no class of ours either. Pictures go through an `IOSurface`; as images, one for a Retina screen took 15 ms to hand over instead of 3.
+  - The clipboard announces nothing, so its counter is read twice a second.
+  - Pasting needs the Accessibility permission. macOS ties it to the exact program, so an unsigned build has to be allowed again after each change.
+  - Windows are listed by program, because their titles need the permission to record the screen.
+  - Dead keys and input methods do not work, since they need a class of our own.
 
 ## Animation
 
