@@ -10,6 +10,13 @@ pub struct Launcher {
     /// What the open Actions panel can do, and which of it fits what was typed there.
     priv actions: Vec<Action> = []
     priv offered: Vec<u64> = []
+    priv page: Page = .Root
+    pub library: bloodcast.snippets.Library = bloodcast.snippets.Library {}
+    /// The action a yes to the open question stands for.
+    priv asked: str = ""
+    /// Seconds since 1970, and how many seconds local time is ahead of UTC.
+    pub now: u64 = 0
+    pub ahead: i64 = 0
     pub view: bloodcast.draw.View = bloodcast.draw.View {}
 }
 
@@ -30,12 +37,26 @@ pub enum Act {
     Copy(str)
     /// Fetch the clipboard and call `insert`.
     Paste
+    /// Write the library down, then say this.
+    Save(str)
+    /// Fill in a snippet, then paste or copy it.
+    Use { text: str, answers: Vec<(str, str)>, paste: bool }
+    /// Read snippets from a file.
+    Import(str)
+    Export(Vec<bloodcast.snippets.Snippet>)
 }
 
-pub fn Launcher.new() -> Launcher { Launcher {} }
+pub fn Launcher.new() -> Launcher {
+    let l = Launcher {}
+    l.show_root()
+    l
+}
 
 /// Start the next search empty.
-pub fn Launcher.clear(mut l: Launcher) { l.view.field.set("") }
+pub fn Launcher.clear(mut l: Launcher) {
+    l.view.field.set("")
+    l.show_root()
+}
 
 /// Search over `items`, for what was typed before unless `clear` was called; `weights` says how much each one is used.
 pub fn Launcher.open(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, move weights: Vec<u64>, favorites: Vec<str>) {
@@ -45,7 +66,11 @@ pub fn Launcher.open(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, m
     l.view.menu = .None
     l.view.toast = ""
     l.view.hover = .Nothing
-    l.search()
+    l.view.confirm = .None
+    // A form keeps what was typed; everything else is looked up again.
+    if l.view.form.is_none() {
+        l.search()
+    }
 }
 
 /// Favourites or use changed: sort again, but stay on the same item.
@@ -62,11 +87,13 @@ pub fn Launcher.refresh(mut l: Launcher, move weights: Vec<u64>, favorites: Vec<
     }
 }
 
-priv fn Launcher.search(mut l: Launcher) {
+pub fn Launcher.search(mut l: Launcher) {
     let want = l.view.field.text.trim().lower()
     l.found = []
     l.view.rows = []
-    if want.is_empty() {
+    if l.page is .Snippets {
+        l.search_snippets(want)
+    } else if want.is_empty() {
         l.overview()
     } else {
         let scores: Vec<(u64, u64)> = []
@@ -152,12 +179,7 @@ priv fn shown(rows: Vec<u64>, at: u64) -> bool {
 /// Show an item as the next row, starting `section` unless the last row was in it.
 priv fn Launcher.add(mut l: Launcher, at: u64, section: str) {
     let i = l.items[at].clone()
-    let last = ""
-    for r in l.view.rows {
-        if !r.heading.is_empty() {
-            last = r.heading.clone()
-        }
-    }
+    let last = l.last_heading()
     l.found.push(at)
     l.view.rows.push(bloodcast.draw.Row {
         heading: if last == section { "" } else { section.clone() }
@@ -168,11 +190,25 @@ priv fn Launcher.add(mut l: Launcher, at: u64, section: str) {
     })
 }
 
+pub fn Launcher.last_heading(l: Launcher) -> str {
+    let last = ""
+    for r in l.view.rows {
+        if !r.heading.is_empty() {
+            last = r.heading.clone()
+        }
+    }
+    last
+}
+
 /// Select a row and bring it into sight.
-priv fn Launcher.pick(mut l: Launcher, at: u64) {
+pub fn Launcher.pick(mut l: Launcher, at: u64) {
     l.view.selected = at
     l.view.reveal()
-    l.view.primary = if at < l.found.len() { l.items[l.found[at]].verb.clone() } else { "" }
+    let first = l.possible()
+    l.view.primary = if first.is_empty() { "" } else { first[0].title.clone() }
+    if l.page is .Snippets {
+        l.describe()
+    }
 }
 
 /// What a `Do` is about.
@@ -184,6 +220,8 @@ pub fn Launcher.item(l: Launcher, id: str) -> Option<bloodcast.sources.Item> {
     }
     .None
 }
+
+pub fn Launcher.at_root(l: Launcher) -> bool { l.page is .Root }
 
 pub fn Launcher.all(l: Launcher) -> Vec<bloodcast.sources.Item> { l.items.clone() }
 
@@ -230,6 +268,10 @@ priv fn Launcher.section(mut l: Launcher, down: bool) -> Act {
 
 /// Everything that can be done with the selected item.
 priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
+    if l.page is .Snippets {
+        let some = l.view.selected < l.found.len()
+        return snippet_actions(some, some && l.library.list[l.found[l.view.selected]].pinned)
+    }
     if l.view.selected >= l.found.len() {
         return []
     }
@@ -245,6 +287,9 @@ pub fn Launcher.enter(mut l: Launcher, nth: u64) -> Act {
 
 priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     l.view.menu = .None
+    if l.page is .Snippets {
+        return l.snippet_act(action, if l.view.selected < l.found.len() { l.found[l.view.selected] } else { u64.MAX })
+    }
     .Do { action: action.clone(), id: l.items[l.found[l.view.selected]].id.clone() }
 }
 
@@ -257,7 +302,7 @@ priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
     if l.actions.is_empty() {
         return .None
     }
-    l.view.menu = .Some(bloodcast.draw.Menu { title: l.items[l.found[l.view.selected]].title.clone() })
+    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else { "Snippets" } })
     l.filter()
     .Redraw
 }
@@ -342,7 +387,7 @@ priv const PAGE_UP: u32 = 0xff55
 priv const PAGE_DOWN: u32 = 0xff56
 
 /// Alt+B and Alt+F move the caret like the arrows.
-priv fn line_key(mut f: bloodcast.edit.Field, sym: u32, mods: u32, typed: str) -> bloodcast.edit.Edit {
+pub fn line_key(mut f: bloodcast.edit.Field, sym: u32, mods: u32, typed: str) -> bloodcast.edit.Edit {
     if mods & HELD == bloodcast.wayland.ALT && (sym == 'b' || sym == 'f') {
         return f.key(if sym == 'b' { LEFT } else { RIGHT }, 0, "")
     }
@@ -372,6 +417,12 @@ priv fn Launcher.look(mut l: Launcher) {
 
 /// What a `Paste` brought.
 pub fn Launcher.insert(mut l: Launcher, text: str) -> Act {
+    if l.view.form.clone() is .Some(f) {
+        let form = f
+        form.fields[form.focus].field.insert(text)
+        l.view.form = .Some(form)
+        return .Redraw
+    }
     if l.view.menu.clone() is .Some(m) {
         let menu = m
         menu.field.insert(text)
@@ -388,8 +439,36 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     let held = mods & HELD
     let ctrl = held == bloodcast.wayland.CTRL
     let alt = held == bloodcast.wayland.ALT
-    if (ctrl && sym == 'w') || (sym == ESCAPE && held == bloodcast.wayland.SHIFT) {
+    if l.view.confirm.clone() is .Some(c) {
+        let ask = c
+        match sym {
+            ESCAPE => l.view.confirm = .None
+            RETURN | KEYPAD_ENTER => {
+                if !ask.cancel {
+                    return l.confirmed()
+                }
+                l.view.confirm = .None
+            }
+            LEFT | RIGHT | TAB | BACK_TAB => {
+                ask.cancel = !ask.cancel
+                l.view.confirm = .Some(ask)
+            }
+            _ => return .None
+        }
+        return .Redraw
+    }
+    if ctrl && sym == 'w' {
         return .Hide
+    }
+    if sym == ESCAPE && held == bloodcast.wayland.SHIFT {
+        if l.page is .Root {
+            return .Hide
+        }
+        l.clear()
+        return .Redraw
+    }
+    if l.view.form.is_some() {
+        return l.form_key(sym, mods, typed)
     }
     if ctrl && sym == 'k' {
         return l.toggle_menu()
@@ -401,7 +480,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         // Escape clears first and closes second.
         ESCAPE => {
             if l.view.field.text.is_empty() {
-                return .Hide
+                return if l.page is .Root { .Hide } else { l.back() }
             }
             l.view.field.set("")
             l.search()
@@ -410,6 +489,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         RETURN | KEYPAD_ENTER => {
             return if held == 0 { l.enter(0) } else if ctrl { l.enter(1) } else if held == bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT { l.enter(2) } else { .None }
         }
+        0xff08 if l.view.field.text.is_empty() && !(l.page is .Root) => return l.back()
         UP | DOWN if held == 0 => return l.step(sym == DOWN, 1)
         UP | DOWN if ctrl => return l.section(sym == DOWN)
         UP | DOWN if alt => return l.step(sym == DOWN, PAGE)
@@ -475,7 +555,23 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
             l.pick(at)
             l.enter(0)
         }
-        .Primary => l.enter(0)
+        .Primary => if l.view.form.is_some() { l.submit() } else { l.enter(0) }
+        .Back => l.back()
+        .Field(at) => {
+            if l.view.form.clone() is .Some(f) {
+                let form = f
+                form.focus = at
+                l.view.form = .Some(form)
+            }
+            .Redraw
+        }
+        .Answer(yes) => {
+            if yes {
+                return l.confirmed()
+            }
+            l.view.confirm = .None
+            .Redraw
+        }
         .Actions => l.toggle_menu()
         .MenuRow(at) => {
             let _ = l.menu_pick(at, false)

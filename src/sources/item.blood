@@ -36,7 +36,13 @@ pub fn all() -> Vec<Item> needs { Disk } {
 
 /// What Bloodcast itself can do.
 priv fn commands() -> Vec<Item> {
-    [Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "application-exit" }]
+    [
+        Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
+        Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
+        Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
+        Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
+        Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "glyph:power" }
+    ]
 }
 
 /// Offered when nothing matches. `{query}` in `run` becomes what was typed.
@@ -47,7 +53,7 @@ priv fn fallbacks() -> Vec<Item> {
         kind: "Fallback"
         section: ""
         verb: "Search the Web"
-        icon: "web-browser"
+        icon: "glyph:globe"
         run: ["xdg-open", "https://www.google.com/search?q={query}"]
     }]
 }

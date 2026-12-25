@@ -110,11 +110,20 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
     }
     p.text(f.text[from..f.text.len()].clone(), x, cy, size, 400, TEXT, room + 1.0)
     if live && a == b {
-        let x0 = p.real(x + p.width(f.text[from..f.caret].clone(), size, 400))
-        let (y0, y1) = (p.at(cy - high), p.at(cy + high))
-        let wide = (1.5 * p.scale + 0.5).to_i32()
-        p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, TEXT)
+        let end = x + p.width(f.text[from..f.caret].clone(), size, 400)
+        p.caret(end, cy, high)
     }
+}
+
+pub fn Painter.caret(mut p: Painter, x: f32, cy: i32, high: i32) {
+    let (x0, y0, y1) = (p.real(x), p.at(cy - high), p.at(cy + high))
+    let wide = (1.5 * p.scale + 0.5).to_i32()
+    p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, TEXT)
+}
+
+/// Where each line of `text` starts and ends when it may be `room` wide; at most `most` lines.
+pub fn Painter.wrap(mut p: Painter, text: str, size: f32, room: f32, most: u64) -> Vec<(u64, u64)> needs { Disk } {
+    p.fonts.wrap(text, size * p.scale, room * p.scale, most)
 }
 
 priv fn Painter.real(p: Painter, x: f32) -> i32 { ((x + MARGIN.to_f32()) * p.scale).to_i32() }
@@ -146,13 +155,29 @@ pub fn Painter.rest(mut p: Painter) {
 /// Returns where the footer's buttons ended up.
 pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { Disk } {
     p.prepare(scale120)
-    p.glyph("mark", 18, HEADER / 2 - 12, 24, 0xffa2a2a9)
-    p.input(v.field, "Search for apps and commands...", 55.0, HEADER / 2, (WIDTH - 75).to_f32(), 20.0, v.menu.is_none())
-    p.rule(0, HEADER, WIDTH)
-    p.list(v)
+    let live = v.menu.is_none() && v.confirm.is_none()
+    if v.page.is_empty() {
+        p.glyph("mark", 18, HEADER / 2 - 12, 24, 0xffa2a2a9)
+    } else {
+        p.box(17, HEADER / 2 - 13, 26, 26, 7, if v.hover == .Back { 0xff4a494a } else { SELECTED })
+        p.glyph("back", 22, HEADER / 2 - 8, 16, TEXT)
+    }
+    if v.form is .Some(f) {
+        p.form(f, live)
+    } else {
+        p.input(v.field, v.hint, 55.0, HEADER / 2, (WIDTH - 75).to_f32(), 20.0, live)
+        p.rule(0, HEADER, WIDTH)
+        p.list(v)
+        if v.detail is .Some(d) {
+            p.detail(d)
+        }
+    }
     let buttons = p.footer(v)
     if v.menu is .Some(m) {
         p.menu(m)
+    }
+    if v.confirm is .Some(c) {
+        p.confirm(c)
     }
     buttons
 }
@@ -160,7 +185,7 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
 priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     if v.rows.is_empty() {
         let w = p.width("No Results", 14.0, 500)
-        p.text("No Results", (WIDTH.to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
+        p.text("No Results", (v.list_width().to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
         return
     }
     p.clip(HEADER, HEIGHT - FOOTER)
@@ -176,22 +201,22 @@ priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
             break
         }
         if top + ROW > HEADER {
-            p.row(v.rows[i], top, i == v.selected)
+            p.row(v.rows[i], top, i == v.selected, v.list_width())
         }
     }
     p.clip(0, 0)
 }
 
-priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool) needs { Disk } {
+priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32) needs { Disk } {
     let cy = top + ROW / 2
     if !r.heading.is_empty() {
-        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (WIDTH - 36).to_f32())
+        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (wide - 36).to_f32())
     }
     if selected {
-        p.box(INSET, top, WIDTH - 2 * INSET, ROW, 6, SELECTED)
+        p.box(INSET, top, wide - 2 * INSET, ROW, 6, SELECTED)
     }
     p.icon(r, 18, cy - 12)
-    let right = (WIDTH - 20).to_f32() - p.width(r.kind, 14.0, 400)
+    let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
     let title = p.width(r.title, 14.5, 500)
     let room = right - 24.0 - left
@@ -206,6 +231,11 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool) needs { Di
 priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     let (x0, y0) = (p.at(x), p.at(y))
     let size = (24.0 * p.scale + 0.5).to_i32()
+    if r.icon.starts_with("glyph:") {
+        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 0xffb3202f)
+        p.glyph(r.icon[6..r.icon.len()].clone(), x + 4, y + 4, 16, 0xffffffff)
+        return
+    }
     let picture = p.icons.get(r.icon, size.to_u64())
     if picture.w > 0 {
         p.canvas.picture(x0, y0, picture)
@@ -228,7 +258,14 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
         p.box(18, cy - 4, 8, 8, 4, GOOD)
         p.text(v.toast, 35.0, cy, 13.5, 500, TEXT, 360.0)
     }
+    if v.toast.is_empty() && !v.page.is_empty() {
+        p.text(v.page, 18.0, cy, 13.5, 500, MUTED, 360.0)
+    }
     if v.primary.is_empty() {
+        return spots
+    }
+    if v.form.is_some() {
+        spots.primary = p.button(v.primary, "Ctrl ↵", (WIDTH - 8).to_f32(), cy, v.hover == .Primary)
         return spots
     }
     spots.actions = p.button("Actions", "Ctrl K", (WIDTH - 8).to_f32(), cy, v.hover == .Actions || v.menu.is_some())

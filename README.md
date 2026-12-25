@@ -4,7 +4,9 @@
 
 A keyboard launcher for Hyprland, written entirely in [Blood](https://github.com/anomalyco/blood).
 
-It finds applications and recent VS Code projects, puts your favourites and what you use most first, and lists what you can do with each one under Ctrl+K. Think Piercing Blood, aimed at your apps. It is early: snippets, clipboard history and settings are still to come.
+It finds applications and recent VS Code projects, puts your favourites and what you use most first, and lists what you can do with each one under Ctrl+K. Think Piercing Blood, aimed at your apps. Snippets follow Raycast's: placeholders such as `{date}`, `{clipboard}`, `{cursor}` and `{argument}`, and the same JSON format, so an export from Raycast imports as it is.
+
+It is early: clipboard history, settings, and expanding snippets while you type are still to come.
 
 ## Build
 

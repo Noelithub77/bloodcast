@@ -37,6 +37,15 @@ pub struct View {
     pub primary: str = ""
     /// What just happened, or empty.
     pub toast: str = ""
+    /// Said in the empty search.
+    pub hint: str = ""
+    /// A screen inside the launcher, named at the bottom left; empty for the main one.
+    pub page: str = ""
+    /// Shown beside the list, which gets narrow.
+    pub detail: Option<Detail> = .None
+    /// Shown instead of the search and the list.
+    pub form: Option<Form> = .None
+    pub confirm: Option<Confirm> = .None
     /// The Actions panel, while it is open.
     pub menu: Option<Menu> = .None
     pub hover: Spot = .Nothing
@@ -57,7 +66,16 @@ pub enum Spot {
     MenuRow(u64)
     /// Elsewhere on the Actions panel.
     Menu
+    Back
+    Field(u64)
+    /// The two buttons of a question: go ahead, or cancel.
+    Answer(bool)
 }
+
+/// How wide the list is when something is shown beside it.
+priv const LIST_SPLIT: i32 = 314
+
+pub fn View.list_width(v: View) -> i32 { if v.detail.is_some() { LIST_SPLIT } else { WIDTH } }
 
 /// Where a row starts, counted from the top of the unscrolled list. Its heading is just above.
 pub fn View.row_top(v: View, at: u64) -> i32 {
@@ -99,6 +117,12 @@ pub fn scrolled(now: i32, from: i32, to: i32, high: i32) -> i32 {
 pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     let across = x - MARGIN.to_f32()
     let down = (y - MARGIN.to_f32()).to_i32()
+    if v.confirm.is_some() {
+        return match confirm_at(across.to_i32(), down) {
+            .Some(yes) => .Answer(yes)
+            .None => .Nothing
+        }
+    }
     if v.menu is .Some(m) {
         if m.spot(across.to_i32(), down) is .Some(found) {
             return found
@@ -107,7 +131,16 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     if down >= HEIGHT - FOOTER {
         return if across >= v.buttons.actions { .Actions } else if across >= v.buttons.primary { .Primary } else { .Nothing }
     }
-    if v.menu.is_some() || down < HEADER || across < INSET.to_f32() || across > (WIDTH - INSET).to_f32() {
+    if v.menu.is_none() && !v.page.is_empty() && down < HEADER && across > 0.0 && across < 50.0 {
+        return .Back
+    }
+    if v.form is .Some(f) {
+        return match f.at(across.to_i32(), down) {
+            .Some(i) => .Field(i)
+            .None => .Nothing
+        }
+    }
+    if v.menu.is_some() || down < HEADER || across < INSET.to_f32() || across > (v.list_width() - INSET).to_f32() {
         return .Nothing
     }
     let inside = down - HEADER + v.scroll

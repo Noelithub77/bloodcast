@@ -26,8 +26,9 @@ out/bloodcast quit; out/bloodcast show
 |---|---|
 | `src/sources/` | What can be found: one file for each source |
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
-| `src/edit/` | One line of text being edited |
-| `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), our line icons (`glyphs.blood`), text |
+| `src/snippets/` | The snippet file and its placeholders |
+| `src/edit/` | Text being edited |
+| `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
 | `src/wayland/` | The window, the keyboard and the Wayland protocol |
 | `src/sys/` | The control socket, and the only file that calls C |
 | `src/main.blood` | The command line and the event loop |
@@ -48,10 +49,27 @@ out/bloodcast quit; out/bloodcast show
 
 | File | Holds |
 |---|---|
+| `~/.config/bloodcast/snippets.json` | Snippets, see below |
 | `~/.config/bloodcast/favorites` | Item ids, one a line, in order |
 | `~/.local/state/bloodcast/usage` | Times opened, last time, id |
 
 `plan/launcher/raycast.md` has the sizes, colours and keys to follow.
+
+## Write or port snippets
+
+Edit `~/.config/bloodcast/snippets.json`; the launcher reads it on every opening, so nothing needs a restart. It is a JSON array, the same as a Raycast export:
+
+```json
+[{ "name": "Reply", "text": "Hi {argument name=\"who\" default=\"there\"},\n\n{cursor}", "keyword": "!re", "tags": ["mail"] }]
+```
+
+- Only `name` and `text` are required. Keep fields you do not know, keywords unique, and the file valid: the launcher refuses to save over a file it cannot read.
+- Placeholders: `{clipboard}`, `{selection}`, `{cursor}`, `{date}`, `{time}`, `{datetime}`, `{day}`, `{uuid}`, `{argument name="" default="" options="a,b"}`, `{snippet name=""}`.
+- Dates take `offset="+3h -1d"` (`m`, `h`, `d`, `M` months, `y`) and `format="yyyy-MM-dd"`.
+- Changes follow a bar: `{clipboard | trim | uppercase}`. There are `uppercase`, `lowercase`, `trim`, `percent-encode` and `json-stringify`.
+- To port from another program, convert its export to this shape and rewrite its placeholders. Show the person what could not be converted.
+
+A new placeholder goes into `answer` and `NAMES` in `src/snippets/placeholders.blood`.
 
 ## Rules
 

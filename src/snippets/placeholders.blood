@@ -1,0 +1,374 @@
+/// The `{...}` parts of a snippet, with Raycast's names, options and `|` changes. What is not a
+/// known placeholder stays as it was written.
+namespace bloodcast.snippets
+
+pub struct Argument {
+    pub name: str
+    pub default: str = ""
+    /// The only answers allowed, or empty for any.
+    pub options: Vec<str> = []
+}
+
+/// Everything a placeholder can ask for.
+pub struct Context {
+    /// The clipboard and what was on it before, newest first.
+    pub clipboard: Vec<str> = []
+    pub selection: str = ""
+    /// Nanoseconds since 1970, and how many seconds local time is ahead of UTC.
+    pub now: i64 = 0
+    pub ahead: i64 = 0
+    /// Different every time, for `{uuid}`.
+    pub seed: u64 = 0
+    /// Names and answers.
+    pub answers: Vec<(str, str)> = []
+    pub others: Vec<Snippet> = []
+}
+
+pub struct Filled {
+    pub text: str = ""
+    /// How many letters lie behind the place for the caret.
+    pub back: u64 = 0
+}
+
+priv struct Part {
+    name: str
+    options: Vec<(str, str)> = []
+    changes: Vec<str> = []
+    /// Where the text goes on.
+    end: u64
+}
+
+priv fn Part.option(p: Part, name: str) -> str {
+    for (k, v) in p.options {
+        if k == name {
+            return v.clone()
+        }
+    }
+    ""
+}
+
+priv const NAMES: str = "clipboard cursor date time datetime day uuid argument snippet selection"
+
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' }
+
+priv fn spaces(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) == ' ' { i += 1 }
+    i
+}
+
+priv fn word_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && letter(s.byte(i)) { i += 1 }
+    i
+}
+
+/// The placeholder that starts at the `{` at `at`.
+priv fn part(s: str, at: u64) -> Option<Part> {
+    let i = spaces(s, at + 1)
+    let stop = word_end(s, i)
+    let p = Part { name: s[i..stop].clone(), end: 0 }
+    let known = false
+    for n in NAMES.split(" ") {
+        known = known || n == p.name
+    }
+    if !known {
+        return .None
+    }
+    i = spaces(s, stop)
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '}' {
+            p.end = i + 1
+            return .Some(p)
+        }
+        let bar = c == '|'
+        if bar {
+            i = spaces(s, i + 1)
+        }
+        let to = word_end(s, i)
+        if to == i {
+            return .None
+        }
+        let name = s[i..to].clone()
+        i = to
+        if bar {
+            p.changes.push(name)
+        } else {
+            i = spaces(s, i)
+            if i >= s.len() || s.byte(i) != '=' {
+                return .None
+            }
+            i = spaces(s, i + 1)
+            let quoted = i < s.len() && s.byte(i) == '"'
+            if quoted {
+                i += 1
+            }
+            let from = i
+            while i < s.len() && (if quoted { s.byte(i) != '"' } else { s.byte(i) != ' ' && s.byte(i) != '}' && s.byte(i) != '|' }) {
+                i += 1
+            }
+            if quoted && i >= s.len() {
+                return .None
+            }
+            p.options.push((name, s[from..i].clone()))
+            if quoted {
+                i += 1
+            }
+        }
+        i = spaces(s, i)
+    }
+    .None
+}
+
+/// What has to be asked before the snippet can be used, each name once. At most three.
+pub fn arguments(text: str, others: Vec<Snippet>) -> Vec<Argument> {
+    let out: Vec<Argument> = []
+    gather(text, others, true, mut out)
+    out
+}
+
+priv fn gather(text: str, others: Vec<Snippet>, outer: bool, mut out: Vec<Argument>) {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '{' && part(text, i) is .Some(p) {
+            i = p.end
+            if p.name == "snippet" && outer {
+                gather(named(others, p.option("name")), others, false, mut out)
+            }
+            if p.name != "argument" {
+                continue
+            }
+            let name = p.option("name")
+            let known = false
+            for a in out {
+                known = known || a.name == name
+            }
+            if !known && out.len() < 3 {
+                let options: Vec<str> = []
+                for o in p.option("options").split(",") {
+                    if !o.trim().is_empty() {
+                        options.push(o.trim().clone())
+                    }
+                }
+                out.push(Argument { name, default: p.option("default"), options })
+            }
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn named(all: Vec<Snippet>, name: str) -> str {
+    for s in all {
+        if s.name == name {
+            return s.text.clone()
+        }
+    }
+    ""
+}
+
+/// The caret's place while text is still being put together. Nobody types it.
+priv const MARK: str = "\u{e000}caret\u{e000}"
+
+pub fn fill(text: str, c: Context) -> Filled {
+    let ids = std.rand.seeded(c.seed)
+    let whole = filled(text, c, true, mut ids)
+    let pieces: Vec<str> = whole.split(MARK)
+    let out = Filled { text: whole.replace(MARK, "") }
+    if pieces.len() > 1 {
+        let at: u64 = pieces[0].len()
+        while at < out.text.len() {
+            at += std.text.decode_char(out.text, at).len
+            out.back += 1
+        }
+    }
+    out
+}
+
+priv fn filled(text: str, c: Context, outer: bool, mut ids: std.rand.Rng) -> str {
+    let out = ""
+    let (i, plain): (u64, u64) = (0, 0)
+    while i < text.len() {
+        if text.byte(i) == '{' && part(text, i) is .Some(p) {
+            // A snippet inside a snippet may not bring in a third one.
+            if outer || p.name != "snippet" {
+                let value = changed_by(answer(p, c, mut ids), p.changes)
+                out = "$out${text[plain..i]}$value"
+                plain = p.end
+            }
+            i = p.end
+        } else {
+            i += 1
+        }
+    }
+    "$out${text[plain..text.len()]}"
+}
+
+priv fn answer(p: Part, c: Context, mut ids: std.rand.Rng) -> str {
+    match p.name {
+        "clipboard" => {
+            let back = whole_number(p.option("offset")).to_u64()
+            if back < c.clipboard.len() { c.clipboard[back].clone() } else { "" }
+        }
+        "selection" => c.selection.clone()
+        "cursor" => MARK.clone()
+        "uuid" => uuid(mut ids)
+        "snippet" => filled(named(c.others, p.option("name")), c, false, mut ids)
+        "argument" => {
+            for (name, said) in c.answers {
+                if name == p.option("name") {
+                    return if said.is_empty() { p.option("default") } else { said.clone() }
+                }
+            }
+            p.option("default")
+        }
+        _ => {
+            let usual = match p.name {
+                "date" => "MMM d, yyyy"
+                "time" => "h:mm a"
+                "day" => "EEEE"
+                _ => "MMM d, yyyy 'at' h:mm a"
+            }
+            let format = p.option("format")
+            dated(moved(c, p.option("offset")), if format.is_empty() { usual } else { format })
+        }
+    }
+}
+
+priv fn changed_by(value: str, changes: Vec<str>) -> str {
+    let v = value.clone()
+    for name in changes {
+        v = match name {
+            "uppercase" => v.upper()
+            "lowercase" => v.lower()
+            "trim" => v.trim().clone()
+            "percent-encode" => percent(v)
+            "json-stringify" => std.json.encode(v)
+            _ => v
+        }
+    }
+    v
+}
+
+/// Text as part of a web address.
+pub fn percent(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+            out = "$out${s[i..i + 1]}"
+        } else {
+            let (high, low) = ((c / 16).to_u64(), (c % 16).to_u64())
+            out = "$out%${hex[high..high + 1]}${hex[low..low + 1]}"
+        }
+    }
+    out
+}
+
+priv fn uuid(mut ids: std.rand.Rng) -> str {
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..32u64 {
+        let d = ids.below(16)
+        if i == 12 {
+            d = 4
+        } else if i == 16 {
+            d = 8 + d % 4
+        }
+        out = "$out${if i == 8 || i == 12 || i == 16 || i == 20 { "-" } else { "" }}${hex[d..d + 1]}"
+    }
+    out
+}
+
+/// "12" is 12; anything else ends the number.
+priv fn whole_number(s: str) -> i64 {
+    let v: i64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' || v > 100_000 {
+            break
+        }
+        v = v * 10 + (c - '0').to_i64()
+    }
+    v
+}
+
+/// The local time moved by an offset such as "+3h -30m": m minutes, h, d, M months, y.
+priv fn moved(c: Context, offset: str) -> std.time.DateTime {
+    let (seconds, months): (i64, i64) = (0, 0)
+    for step in offset.split(" ") {
+        if step.len() < 2 {
+            continue
+        }
+        let back = step.byte(0) == '-'
+        let from: u64 = if back || step.byte(0) == '+' { 1 } else { 0 }
+        let n = whole_number(step[from..step.len()].clone()) * (if back { -1 } else { 1 })
+        match step.byte(step.len() - 1) {
+            'm' => seconds += n * 60
+            'h' => seconds += n * 3600
+            'd' => seconds += n * 86400
+            'M' => months += n
+            'y' => months += n * 12
+            _ => {}
+        }
+    }
+    let t = std.time.at_offset(std.time.Timestamp { ns: c.now + seconds * 1_000_000_000 }, c.ahead)
+    t.date = std.time.add_months(t.date, months)
+    t
+}
+
+/// Write a time by a pattern such as "yyyy-MM-dd HH:mm". Words in '...' are kept.
+priv fn dated(t: std.time.DateTime, format: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < format.len() {
+        let c = format.byte(i)
+        let n = std.text.decode_char(format, i).len
+        if c == '\'' {
+            let to = i + 1
+            while to < format.len() && format.byte(to) != '\'' { to += 1 }
+            // Two in a row are one apostrophe.
+            out = if to == i + 1 { "$out'" } else { "$out${format[i + 1..to]}" }
+            i = if to < format.len() { to + 1 } else { to }
+            continue
+        }
+        if !letter(c) || c == '-' {
+            out = "$out${format[i..i + n]}"
+            i += n
+            continue
+        }
+        let to = i
+        while to < format.len() && format.byte(to) == c { to += 1 }
+        out = "$out${dated_part(t, c, to - i)}"
+        i = to
+    }
+    out
+}
+
+priv fn dated_part(t: std.time.DateTime, c: u8, wide: u64) -> str {
+    let hour = civil(t, "%H", 1)
+    match c {
+        'y' => if wide == 2 { civil(t, "%y", 2) } else { civil(t, "%Y", 2) }
+        'M' | 'L' => if wide > 3 { civil(t, "%B", 2) } else if wide == 3 { civil(t, "%b", 2) } else { civil(t, "%m", wide) }
+        'd' => civil(t, "%d", wide)
+        'E' | 'e' => if wide > 3 { civil(t, "%A", 2) } else { civil(t, "%a", 2) }
+        'H' => civil(t, "%H", wide)
+        'h' => {
+            let n = whole_number(hour) % 12
+            let shown = if n == 0 { 12 } else { n }
+            if wide > 1 && shown < 10 { "0$shown" } else { "$shown" }
+        }
+        'm' => civil(t, "%M", wide)
+        's' => civil(t, "%S", wide)
+        'a' => if whole_number(hour) < 12 { "AM" } else { "PM" }
+        _ => ""
+    }
+}
+
+/// `wide` 1 drops a leading zero.
+priv fn civil(t: std.time.DateTime, pattern: str, wide: u64) -> str {
+    let s = std.time.format_civil(t, pattern)
+    if wide == 1 && s.len() == 2 && s.byte(0) == '0' { s[1..2].clone() } else { s }
+}

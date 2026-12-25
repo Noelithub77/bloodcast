@@ -1,0 +1,60 @@
+/// Pressing keys in somebody else's window.
+namespace bloodcast.wayland
+
+priv const INSERT: u32 = 110
+priv const LEFT_KEY: u32 = 105
+
+/// Just the two keys we press, under the numbers real keyboards use.
+priv const SMALL_KEYMAP: str = "xkb_keymap {
+xkb_keycodes \"bloodcast\" { minimum = 8; maximum = 255; <LFSH> = 50; <LEFT> = 113; <INS> = 118; };
+xkb_types \"bloodcast\" { include \"complete\" };
+xkb_compatibility \"bloodcast\" { include \"complete\" };
+xkb_symbols \"bloodcast\" { key <LFSH> { [ Shift_L ] }; key <LEFT> { [ Left ] }; key <INS> { [ Insert ] }; modifier_map Shift { <LFSH> }; };
+};
+"
+
+/// Press Shift+Insert, which pastes in terminals and everywhere else, and then Left `back` times.
+/// `false` when the compositor does not let us.
+pub fn Window.press_paste(mut w: Window, back: u64) -> bool needs { System } {
+    if w.typists == 0 || w.seat == 0 {
+        return false
+    }
+    let size = SMALL_KEYMAP.len() + 1
+    let .Some(fd) = memory_file(size) else { return false }
+    let file = std.os.from_raw(fd)
+    let _ = std.sys.Fs.write_at(file, 0, std.bytes.of_str(SMALL_KEYMAP)) ?? 0
+    let raw = std.os.into_raw(move file)
+    let board = w.id()
+    w.socket.request(w.typists, 0, [.U(w.seat), .U(board)])
+    // 1: the format is xkb text.
+    w.socket.request(board, 0, [.U(1), .Fd(raw), .U(size.to_u32())])
+    let _ = w.socket.flush()
+    bloodcast.sys.close(raw)
+    w.socket.request(board, 2, [.U(1), .U(0), .U(0), .U(0)])
+    w.tap(board, INSERT)
+    w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
+    for _ in 0..back {
+        w.tap(board, LEFT_KEY)
+    }
+    let ok = w.settle()
+    w.socket.request(board, 3, [])
+    let _ = w.socket.flush()
+    ok
+}
+
+priv fn Window.tap(mut w: Window, board: u32, key: u32) needs { System } {
+    let now = (std.sys.Clock.now() / 1_000_000 % 1_000_000_000).to_u32()
+    w.socket.request(board, 1, [.U(now), .U(key), .U(1)])
+    w.socket.request(board, 1, [.U(now + 1), .U(key), .U(0)])
+}
+
+/// A file in memory that has no name once it is open.
+pub fn memory_file(size: u64) -> Option<i32> needs { System } {
+    let path = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/dev/shm"}/bloodcast-file-${std.sys.Clock.now()}"
+    try {
+        let file = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+        std.sys.Fs.remove(path) ?? ()
+        std.sys.Fs.truncate(file, size) ?? ()
+        .Some(std.os.into_raw(move file))
+    } catch { _ => .None }
+}

@@ -122,6 +122,43 @@ pub fn Fonts.width(mut f: Fonts, text: str, size: f32, weight: i32) -> f32 needs
     f.lay(text, size, weight, 0.0, mut line)
 }
 
+/// Where each line starts and ends when `text` may be `room` wide: at line breaks, else at spaces,
+/// else anywhere. At most `most` lines.
+pub fn Fonts.wrap(mut f: Fonts, text: str, size: f32, room: f32, most: u64) -> Vec<(u64, u64)> needs { Disk } {
+    let lines: Vec<(u64, u64)> = []
+    let (from, at, gap): (u64, u64, u64) = (0, 0, 0)
+    let wide: f32 = 0.0
+    while at < text.len() && lines.len() < most {
+        let n = std.text.decode_char(text, at).len
+        if text.byte(at) == '\n' {
+            lines.push((from, at))
+            from = at + 1
+            gap = from
+            wide = 0.0
+            at = from
+            continue
+        }
+        wide += f.width(text[at..at + n].clone(), size, 400)
+        if wide > room && at > from && text.byte(at) != ' ' {
+            let stop = if gap > from { gap } else { at }
+            lines.push((from, stop))
+            from = stop
+            gap = from
+            wide = 0.0
+            at = from
+            continue
+        }
+        at += n
+        if text.byte(at - n) == ' ' {
+            gap = at
+        }
+    }
+    if lines.len() < most {
+        lines.push((from, text.len()))
+    }
+    lines
+}
+
 /// Draw a glyph once and keep it. `quarter` shifts it right by quarters of a pixel.
 priv fn Fonts.render(mut f: Fonts, face: u64, glyph: u64, size: f32, quarter: u64) -> u64 {
     let size64 = (size * 64.0 + 0.5).to_u64() & 0xffff

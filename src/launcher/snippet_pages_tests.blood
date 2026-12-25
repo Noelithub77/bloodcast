@@ -1,0 +1,69 @@
+namespace bloodcast.launcher
+
+priv fn library(list: Vec<bloodcast.snippets.Snippet>) -> Launcher {
+    let l = Launcher.new()
+    l.library = bloodcast.snippets.Library { list: list.clone() }
+    l.now = 1000
+    l.show_snippets()
+    l
+}
+
+priv fn snip(name: str, text: str, keyword: str) -> bloodcast.snippets.Snippet {
+    bloodcast.snippets.Snippet { name: name.clone(), text: text.clone(), keyword: keyword.clone() }
+}
+
+test "saving a changed snippet keeps its place, its pin and when it was made" {
+    let old = snip("a", "one", "!a")
+    old.pinned = true
+    old.created = 5
+    let l = library([old, snip("b", "two", "!b")])
+    let _ = l.key('e', bloodcast.wayland.CTRL, "")
+    let _ = l.key(0, 0, "!")
+    assert l.key(RETURN, bloodcast.wayland.CTRL, "") == .Save("Snippet Updated")
+    let s = l.library.list[0].clone()
+    assert s.text == "one!" && s.pinned && s.created == 5 && s.modified == 1000
+    assert l.library.list.len() == 2
+}
+
+test "a form with a mistake stays open on the field that is wrong" {
+    let l = library([snip("a", "one", "!a")])
+    let _ = l.key('n', bloodcast.wayland.CTRL, "")
+    let _ = l.key(0, 0, "text")
+    let _ = l.key(TAB, 0, "")
+    let _ = l.key(0, 0, "name")
+    let _ = l.key(TAB, 0, "")
+    let _ = l.key(0, 0, "!a")
+    assert l.key(RETURN, bloodcast.wayland.CTRL, "") == .Redraw
+    assert l.library.list.len() == 1
+    let .Some(f) = l.view.form.clone() else { assert false; return }
+    assert f.focus == 2 && !f.fields[2].error.is_empty()
+}
+
+test "nothing is deleted before the question is answered with yes" {
+    let l = library([snip("a", "one", ""), snip("b", "two", "")])
+    let _ = l.key('d', bloodcast.wayland.CTRL, "")
+    let _ = l.key(ESCAPE, 0, "")
+    assert l.library.list.len() == 2
+    let _ = l.key('d', bloodcast.wayland.CTRL, "")
+    let _ = l.key(TAB, 0, "")
+    let _ = l.key(RETURN, 0, "")
+    assert l.library.list.len() == 2
+    let _ = l.key('d', bloodcast.wayland.CTRL, "")
+    assert l.key(RETURN, 0, "") == .Save("Snippet Deleted")
+    // The newest was on top.
+    assert l.library.list.len() == 1 && l.library.list[0].name == "a"
+}
+
+test "a snippet with arguments asks first and then pastes with the answers" {
+    let l = library([snip("a", "Hi {argument name=\"who\"}", "")])
+    assert l.key(RETURN, 0, "") == .Redraw
+    let _ = l.key(0, 0, "Ann")
+    assert l.key(RETURN, 0, "") == .Use { text: "Hi {argument name=\"who\"}", answers: [("who", "Ann")], paste: true }
+}
+
+test "actions on an empty list only offer to make snippets" {
+    let l = library([])
+    assert l.key('d', bloodcast.wayland.CTRL, "") == .None
+    assert l.key(RETURN, 0, "") == .Redraw
+    assert l.view.form.is_some()
+}

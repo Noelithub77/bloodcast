@@ -35,6 +35,27 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
     out
 }
 
+pub fn snippet_actions(some: bool, pinned: bool) -> Vec<Action> {
+    let make = Action { id: "snippet-new", title: "Create Snippet", icon: "plus", keys: "Ctrl N" }
+    let bring = Action { id: "snippets-import", title: "Import Snippets", icon: "import", keys: "Ctrl Shift I" }
+    if !some {
+        return [make, bring]
+    }
+    make.divider = true
+    [
+        Action { id: "snippet-paste", title: "Paste", icon: "paste", keys: "↵" },
+        Action { id: "snippet-copy", title: "Copy to Clipboard", icon: "copy", keys: "Ctrl ↵" },
+        Action { id: "snippet-pin", title: if pinned { "Unpin Snippet" } else { "Pin Snippet" }, icon: "pin", keys: "Ctrl .", divider: true },
+        Action { id: "snippet-edit", title: "Edit Snippet", icon: "pencil", keys: "Ctrl E" },
+        Action { id: "snippet-copy-of", title: "Duplicate Snippet", icon: "copy" },
+        make,
+        bring,
+        Action { id: "snippet-export", title: "Export Snippet", icon: "export", keys: "Ctrl Alt Shift S" },
+        Action { id: "snippet-delete", title: "Delete Snippet", icon: "trash", keys: "Ctrl D", divider: true, danger: true },
+        Action { id: "snippets-delete", title: "Delete All Snippets", icon: "trash", keys: "Ctrl Alt D", danger: true }
+    ]
+}
+
 /// The keys that change what another key does; locks do not count.
 priv const HELD: u32 = bloodcast.wayland.CTRL | bloodcast.wayland.SHIFT | bloodcast.wayland.ALT | bloodcast.wayland.SUPER
 

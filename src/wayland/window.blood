@@ -49,8 +49,6 @@ pub struct Window {
     priv poller: std.sys.Poller
     priv keys: Keys = Keys {}
     pub clipboard: Clipboard = Clipboard {}
-    /// The number of the last key or button press, which copying has to name.
-    priv serial: u32 = 0
     /// When to send `.Alarm`, in nanoseconds; 0 for never.
     priv alarm: u64 = 0
     priv events: Vec<Event> = []
@@ -65,6 +63,7 @@ pub struct Window {
     priv viewporter: u32 = 0
     priv scaler: u32 = 0
     priv cursors: u32 = 0
+    priv typists: u32 = 0
     priv keyboard: u32 = 0
     priv pointer: u32 = 0
     priv sync: u32 = 0
@@ -131,7 +130,7 @@ pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
 }
 
 /// Wait until the compositor has answered everything sent so far.
-priv fn Window.settle(mut w: Window) -> bool needs { System } {
+pub fn Window.settle(mut w: Window) -> bool needs { System } {
     let id = w.id()
     w.sync = id
     w.socket.request(1, 0, [.U(id)])
@@ -233,7 +232,10 @@ priv fn Window.global(mut w: Window, mut m: Message) {
     let want: u32 = match what {
         "wl_compositor" => 4
         "wl_shm" | "wp_viewporter" | "wp_fractional_scale_manager_v1" | "wp_cursor_shape_manager_v1" => 1
-        "wl_data_device_manager" => 3
+        // Two names for the same thing; the first is the newer one.
+        "ext_data_control_manager_v1" => if w.clipboard.manager == 0 { 1 } else { 0 }
+        "zwlr_data_control_manager_v1" => if w.clipboard.manager == 0 { 2 } else { 0 }
+        "zwp_virtual_keyboard_manager_v1" => 1
         "zwlr_layer_shell_v1" => 4
         "wl_seat" => if w.seat == 0 { 5 } else { 0 }
         _ => 0
@@ -250,7 +252,8 @@ priv fn Window.global(mut w: Window, mut m: Message) {
         "wp_fractional_scale_manager_v1" => w.scaler = id
         "wp_cursor_shape_manager_v1" => w.cursors = id
         "zwlr_layer_shell_v1" => w.layers = id
-        "wl_data_device_manager" => w.clipboard.manager = id
+        "ext_data_control_manager_v1" | "zwlr_data_control_manager_v1" => w.clipboard.manager = id
+        "zwp_virtual_keyboard_manager_v1" => w.typists = id
         _ => w.seat = id
     }
 }
@@ -297,7 +300,7 @@ priv fn Window.hear_keyboard(mut w: Window, mut m: Message) needs { System } {
         }
         2 => w.repeat_stop()
         3 => {
-            w.serial = m.u()
+            let _ = m.u()
             let _ = m.u()
             let key = m.u()
             if m.u() == 1 {
@@ -362,7 +365,7 @@ priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
             }
         }
         3 => {
-            w.serial = m.u()
+            let _ = m.u()
             let _ = m.u()
             let button = m.u()
             if m.u() != 1 || w.under == 0 {
@@ -469,17 +472,10 @@ pub fn Window.hide(mut w: Window) needs { System } {
     let _ = w.socket.flush()
 }
 
-/// A file in memory that has no name once it is open, shared with the compositor.
+/// Memory shared with the compositor.
 priv fn Window.buffer(mut w: Window, wide: i32, high: i32) -> Option<Buffer> needs { System } {
     let size = wide * high * 4
-    let path = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/dev/shm"}/bloodcast-frame-${std.sys.Clock.now()}"
-    let made: Option<i32> = try {
-        let file = std.sys.Fs.open(path, .ReadWriteCreateNew)?
-        std.sys.Fs.remove(path) ?? ()
-        std.sys.Fs.truncate(file, size.to_u64()) ?? ()
-        .Some(std.os.into_raw(move file))
-    } catch { _ => .None }
-    let .Some(fd) = made else { return .None }
+    let .Some(fd) = memory_file(size.to_u64()) else { return .None }
     let pool = w.id()
     let id = w.id()
     w.socket.request(w.shm, 0, [.U(pool), .Fd(fd), .I(size)])

@@ -43,6 +43,8 @@ priv struct App {
     open: bool = false
     /// When it closed, in nanoseconds.
     closed: u64 = 0
+    /// What was on the clipboard before we pasted something, to be put back.
+    before: str = ""
     dirty: bool = false
     quit: bool = false
 }
@@ -108,6 +110,9 @@ priv fn App.show(mut a: App) needs { Host } {
     if std.sys.Clock.now() - a.closed > KEEP {
         a.launcher.clear()
     }
+    a.launcher.library = bloodcast.snippets.Library.load()
+    a.launcher.ahead = seconds_ahead()
+    a.launcher.now = now_ns().to_u64() / 1_000_000_000
     a.favorites = bloodcast.launcher.Favorites.load()
     let weights = a.weigh(items)
     a.launcher.open(move items, move weights, a.favorites.ids)
@@ -146,13 +151,14 @@ priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
             'q' => a.quit = true
             _ => {}
         }
-        _ if !a.open => {}
-        .Dismiss => a.hide()
-        .Redraw => a.dirty = true
         .Alarm => {
+            a.put_back()
             a.launcher.view.toast = ""
             a.dirty = true
         }
+        _ if !a.open => {}
+        .Dismiss => a.hide()
+        .Redraw => a.dirty = true
         .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
         .Move { x, y } => a.act(a.launcher.hover(x, y))
         .Click { x, y } => a.act(a.launcher.click(x, y))
@@ -170,12 +176,16 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.dirty = true
         }
         .Paste => {
-            let text = a.window.paste()
+            let text = a.window.copied_text()
             if !text.is_empty() {
                 a.act(a.launcher.insert(text))
             }
         }
         .Do { action, id } => a.carry(action, id)
+        .Save(said) => a.tell(if a.launcher.library.save() { said } else { UNREADABLE })
+        .Use { text, answers, paste } => a.use_snippet(text, answers, paste)
+        .Import(path) => a.import_from(path)
+        .Export(list) => a.export(list)
     }
 }
 
@@ -205,11 +215,11 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
         }
         _ => {}
     }
-    if a.open {
+    if a.open && a.launcher.at_root() {
         let weights = a.weigh(a.launcher.all())
         a.launcher.refresh(move weights, a.favorites.ids)
-        a.dirty = true
     }
+    a.dirty = true
 }
 
 priv fn App.copy_text(mut a: App, text: str) needs { Host } {
@@ -235,7 +245,19 @@ priv fn folder_of(path: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
-    let query = percent(a.launcher.view.field.text.trim())
+    if item.id.starts_with("snippet") {
+        a.usage.add(item.id, seconds())
+        a.launcher.now = seconds()
+        match item.id {
+            "snippets" => a.launcher.show_snippets()
+            "snippets-export" => a.export(a.launcher.library.list)
+            _ => {
+                let _ = a.launcher.snippet_act(item.id, 0)
+            }
+        }
+        return
+    }
+    let query = bloodcast.snippets.percent(a.launcher.view.field.text.trim())
     a.launcher.clear()
     a.hide()
     a.usage.add(item.id, seconds())
@@ -246,21 +268,99 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     }
 }
 
-/// Text as part of a web address.
-priv fn percent(s: str) -> str {
-    let hex = "0123456789ABCDEF"
-    let out = ""
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~'
-        if plain {
-            out = "$out${s[i..i + 1]}"
-        } else {
-            let (high, low) = ((c / 16).to_u64(), (c % 16).to_u64())
-            out = "$out%${hex[high..high + 1]}${hex[low..low + 1]}"
+// ---- snippets
+
+priv const UNREADABLE: str = "snippets.json has a mistake in it, so nothing was saved"
+
+/// Fill in a snippet and hand it over.
+priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: bool) needs { Host } {
+    let old = a.window.copied_text()
+    let c = bloodcast.snippets.Context {
+        clipboard: [old.clone()]
+        selection: a.window.marked_text()
+        now: now_ns()
+        ahead: a.launcher.ahead
+        seed: random()
+        answers: answers.clone()
+        others: a.launcher.library.list.clone()
+    }
+    let done = bloodcast.snippets.fill(text, c)
+    a.launcher.clear()
+    a.hide()
+    a.window.set_clipboard(done.text)
+    if !paste {
+        return
+    }
+    a.window.set_marked(done.text)
+    // The window below needs a moment to get the keyboard back.
+    let _ = a.window.settle()
+    std.sys.Clock.sleep(std.time.millis(60))
+    if a.window.press_paste(done.back) {
+        a.before = old
+        a.window.wake_in(700)
+    }
+}
+
+/// Give the clipboard back what our paste pushed off it.
+priv fn App.put_back(mut a: App) needs { Host } {
+    if !a.before.is_empty() && a.window.holding() {
+        a.window.set_clipboard(a.before)
+    }
+    a.before = ""
+}
+
+priv fn App.import_from(mut a: App, path: str) needs { Host } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
+    let text = (try std.sys.Fs.read_text(file)).ok()
+    let .Some(json) = text else {
+        a.tell("There is no such file")
+        return
+    }
+    let .Some(list) = bloodcast.snippets.read_snippets(json) else {
+        a.tell("This file has no snippets in it")
+        return
+    }
+    let added = a.launcher.library.merge(list)
+    a.launcher.show_snippets()
+    a.tell(if !a.launcher.library.save() { UNREADABLE } else if added == 1 { "1 Snippet Imported" } else { "$added Snippets Imported" })
+}
+
+priv fn App.export(mut a: App, list: Vec<bloodcast.snippets.Snippet>) needs { Host } {
+    let c = bloodcast.snippets.Context { now: now_ns(), ahead: a.launcher.ahead }
+    let name = bloodcast.snippets.fill("Snippets {date format=\"yyyy-MM-dd HH.mm.ss\"}.json", c).text
+    bloodcast.launcher.replace_file("${std.sys.Env.var("HOME") ?? ""}/Downloads", name, bloodcast.snippets.write_snippets(list))
+    a.tell("Exported to Downloads")
+}
+
+priv fn now_ns() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns }
+
+/// How far local time is ahead of UTC.
+priv fn seconds_ahead() -> i64 needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: now_ns() }
+    let here = std.time.local(t) ?? std.time.utc(t)
+    let there = std.time.utc(t)
+    let days = std.time.days_from_civil(here.date) - std.time.days_from_civil(there.date)
+    let hours = here.time.hour.to_i64() - there.time.hour.to_i64()
+    let minutes = here.time.minute.to_i64() - there.time.minute.to_i64()
+    days * 86400 + hours * 3600 + minutes * 60
+}
+
+priv fn random() -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let v = std.sys.Clock.now()
+    let got = std.bytes.Bytes.new()
+    let done = try {
+        let file = std.sys.Fs.open("/dev/urandom", .Read)?
+        let n = std.sys.Fs.read_at(file, 0, 8, mut got) ?? 0
+        std.sys.Fs.close(move file) ?? ()
+        n
+    } catch { _ => 0 }
+    if done == 8 {
+        for b in (move got).into_vec() {
+            v = (v << 8) ^ (v >> 56) ^ b.to_u64()
         }
     }
-    out
+    v
 }
 
 /// Start a program that outlives us. `setsid -f` leaves at once, so nothing is left to clean up.

@@ -1,0 +1,50 @@
+namespace bloodcast.snippets
+
+/// 2026-01-31 23:05:09 UTC, a Saturday.
+priv fn context() -> Context { Context { now: 1769900709_000_000_000, clipboard: ["now", "before"], selection: " Picked " } }
+
+test "dates move across months and days, and end where the shorter month ends" {
+    let c = context()
+    assert fill("{date} {time} {day}", c).text == "Jan 31, 2026 11:05 PM Saturday"
+    assert fill("{date offset=\"+1M\" format=\"yyyy-MM-dd\"}", c).text == "2026-02-28"
+    assert fill("{date offset=\"+1h -10m\" format=\"d/M/yy HH:mm\"}", c).text == "31/1/26 23:55"
+    assert fill("{date offset=1d format=\"d 'of' MMMM\"}", c).text == "1 of February"
+}
+
+test "what is not a placeholder stays untouched" {
+    let c = context()
+    for text in ["{", "{}", "{ \"a\": 1 }", "fn a() { date }x{date", "{date format=\"", "{nope}", "{date | }"] {
+        let want = if text == "fn a() { date }x{date" { "fn a() Jan 31, 2026x{date" } else { text.clone() }
+        assert fill(text, c).text == want
+    }
+}
+
+test "changes follow each other from left to right" {
+    assert fill("{selection | trim | uppercase}", context()).text == "PICKED"
+    assert fill("{selection|percent-encode}", context()).text == "%20Picked%20"
+    assert fill("{clipboard offset=1 | json-stringify}", context()).text == "\"before\""
+}
+
+test "the caret is counted in letters from the end" {
+    let f = fill("<b>{cursor}</b> é", context())
+    assert f.text == "<b></b> é"
+    assert f.back == 6
+}
+
+test "a snippet inside a snippet brings its arguments but never a third snippet" {
+    let c = context()
+    c.others = [
+        Snippet { name: "a", text: "A {snippet name=\"b\"} {argument name=\"who\" default=\"you\"}" },
+        Snippet { name: "loop", text: "{snippet name=\"loop\"}" }
+    ]
+    assert arguments("{argument name=who} {snippet name=\"a\"}", c.others).len() == 1
+    assert fill("{snippet name=\"a\"}", c).text == "A {snippet name=\"b\"} you"
+    assert fill("{snippet name=\"loop\"}", c).text == "{snippet name=\"loop\"}"
+}
+
+test "a file from Raycast is read, and one with mistakes is refused rather than emptied" {
+    let list = read_snippets("[{\"name\":\"n\",\"text\":\"t\",\"keyword\":\"!k\"},{\"name\":\"m\",\"text\":\"\"}]") ?? []
+    assert list.len() == 2 && list[0].keyword == "!k"
+    assert read_snippets("[{\"name\":\"n\"") is .None
+    assert read_snippets(write_snippets(list)).is_some()
+}

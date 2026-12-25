@@ -34,12 +34,21 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 1. Window, text, keyboard and `toggle`, sharp at 1.25x (done)
 2. App search and launch, icons, VS Code recent projects (done)
 3. Actions panel, favourites, fallback search, copy and paste (done)
-4. Snippets: list, form, placeholders, import and export
-5. Clipboard history, then pasting into the previous window
+4. Snippets: list, form, placeholders, pasting, import and export (done)
+5. Clipboard history
 6. Settings, aliases and hotkeys
 7. Calculator, emoji, quicklinks and window switching
 8. Snippet expansion while typing
 9. Files, system commands, tray and media
+
+## Snippets, still different from Raycast
+
+- Arguments are asked for in a form, not beside the search text.
+- `{calculator}` and `{browser-tab}` stay as written, `{clipboard offset=1}` is empty until there is a clipboard history, and dates ignore `locale`.
+- No tag filter in the header; searching finds tags instead.
+- `{selection}` is the highlighted text Wayland calls the primary selection. Some programs do not set it.
+
+Pasting puts the text on the clipboard, presses Shift+Insert through a virtual keyboard, and puts the old text back after 0.7 seconds. A picture that was on the clipboard cannot be put back yet.
 
 ## Trap
 
