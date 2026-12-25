@@ -32,7 +32,7 @@ Set up Bloodcast from https://github.com/Noelithub77/bloodcast and read its skil
 | Compared | **1×** | 5× | 14× | 38× |
 | Size on disk | **4.3 MB** | needs GTK and WebKit | 303 MB | 562 MB |
 | Processes | **1** | 4 | 4 | 10 |
-| Clean build on GitHub | **23 s** | nothing to build | 47 to 155 s | closed source |
+| Clean build on GitHub | **25 s** | nothing to build | 47 to 155 s | closed source |
 | Made with | Blood | Python, GTK | C++, Qt | WebView2, Node |
 
 It starts in 6 to 16 ms and opens in 3 to 13 ms on a Linux desktop. After a change, a new build takes about a second. The only library it loads is libc.
