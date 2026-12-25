@@ -53,9 +53,11 @@ keys 'key code 53'; keys 'key code 53'; sleep 1; check 'it is closed again' "$(s
 before=$(used); sleep 10; echo "hidden: $(($(used) - before)) ms of processor time in 10 s, memory $(memory)"
 vmmap --summary "$pid" 2>/dev/null | awk '/^REGION TYPE|^MALLOC|^CG|^CoreAnimation|^IOSurface|^IOAccel|^TOTAL|^VM_ALLOC|^__DATA/' > "$out/memory.txt"
 mkdir -p ~/.config/bloodcast; echo '{ "material": "glass" }' > ~/.config/bloodcast/settings.json
-screencapture -v -V 4 -x "$out/moving.mov" & sleep 1.5
+echo "less transparency: $(defaults read com.apple.universalaccess reduceTransparency 2>&1)"
+defaults write com.apple.universalaccess reduceTransparency -bool false; killall Dock; sleep 1.5
 "$exe" toggle; sleep 0.6; osascript -e 'tell application "System Events"' -e 'repeat 8 times' -e 'key code 125' -e 'delay 0.05' -e 'end repeat' -e 'end tell'
-picture 10-glass; keys 'key code 53'; wait %2
+picture 10-glass; keys 'key code 53'
+"$exe" toggle emoji; picture 11-emoji; keys 'key code 53'; keys 'key code 53'
 rm ~/.config/bloodcast/settings.json
 osascript -l JavaScript "$(dirname "$0")/times.js" "$exe"
 echo "on disk: $(du -k "$exe" | cut -f1) KB"

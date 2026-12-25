@@ -1,0 +1,35 @@
+/// Shows a moving picture and says how evenly its frames came. Not part of the launcher.
+namespace bloodcast.mac.pace
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio, std.sys.Unix, std.sys.Fs } {
+    provide { bloodcast.mac.Mac } {
+        if std.os.target() is .MacOs {
+            let control = match (try std.sys.Unix.listen_with_mode("/tmp/pace.sock", 1, 0o600)).ok() { .Some(fd) => std.os.into_raw(move fd), .None => 0 }
+            let p = bloodcast.mac.Panel.open(control)
+            for (w, h) in [(921i32, 616i32), (1842, 1232)] {
+                let _ = p.show(921, 616)
+                let gaps: Vec<u64> = []
+                let costs: Vec<u64> = []
+                let before: u64 = 0
+                for n in 0u32..121 {
+                    let px: Vec<u32> = Vec.filled((w * h).to_u64(), 0xff000000 | (n * 2))
+                    let from = std.sys.Clock.now()
+                    p.present(px, w, h)
+                    costs.push((std.sys.Clock.now() - from) / 1000)
+                    let came = false
+                    while !came && std.sys.Clock.now() - from < 1_000_000_000 {
+                        p.wait(.Some(50_000_000))
+                        for e in std.mem.take(mut p.news) { came = came || e is .Frame }
+                    }
+                    let now = std.sys.Clock.now()
+                    if n > 1 { gaps.push((now - before) / 1000) }
+                    before = now
+                }
+                p.hide()
+                gaps.sort()
+                costs.sort()
+                std.sys.Stdio.eprintln("$w x $h: gaps us least ${gaps[0]} median ${gaps[59]} 95% ${gaps[112]} most ${gaps[118]}; present us median ${costs[60]} most ${costs[120]}")
+            }
+        }
+    }
+}

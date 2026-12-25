@@ -480,7 +480,9 @@ priv fn App.tick(mut a: App) needs { Host } {
         bloodcast.sources.dress(mut list, a.launcher.all())
         if std.os.target() is .MacOs {
             for i in 0..list.len() {
-                if list[i].icon.is_empty() && !list[i].command.is_empty() { list[i].icon = "own:${list[i].command[0]}" }
+                // A program inside an application has the icon of that; the others have none.
+                let path = if list[i].command.is_empty() { "" } else { list[i].command[0].clone() }
+                if list[i].icon.is_empty() && (try path.find(".app/")).ok() is .Some(at) { list[i].icon = "own:${path[0..at + 4]}" }
             }
         }
         if std.os.target() is .Windows {

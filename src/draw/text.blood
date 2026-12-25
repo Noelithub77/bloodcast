@@ -11,11 +11,15 @@ priv struct Face {
     /// Empty for the main font.
     path: str
     weight: i32
-    font: Font
+    /// Which of the opened fonts it is.
+    font: u64
     /// How high small and capital letters are, in font units.
     small: f32
     capital: f32
 }
+
+/// All weights of a variable font share it, since the file can be several megabytes.
+priv struct Opened { path: str, font: Font }
 
 @derive(Copy)
 priv struct Placed { face: u64, glyph: u64, x: f32, advance: f32 }
@@ -25,6 +29,7 @@ priv struct Line { placed: Vec<Placed>, end: f32 }
 pub struct Fonts {
     priv files: FontFiles = FontFiles {}
     pub emoji: EmojiFont = EmojiFont {}
+    priv opened: Vec<Opened> = []
     priv faces: Vec<Face> = []
     /// The face for each letter the main font lacks.
     priv others: Map<u32, u64> = Map.new()
@@ -46,11 +51,24 @@ priv fn top_of(f: Font, letter: u32) -> f32 {
 }
 
 priv fn Fonts.load(mut f: Fonts, path: str, weight: i32, main: bool) -> Option<u64> needs { Disk } {
-    let data = std.sys.Fs.read(path) ?? []
-    let .Some(font) = Font.open(move data, weight) else { return .None }
-    let (small, capital) = (top_of(font, 'x'), top_of(font, 'H'))
-    f.faces.push(Face { small, capital, path: if main { "" } else { path.clone() }, weight, font: move font })
+    let k: u64 = 0
+    while k < f.opened.len() && f.opened[k].path != path { k += 1 }
+    if k == f.opened.len() {
+        let data = std.sys.Fs.read(path) ?? []
+        let .Some(font) = Font.open(move data, weight) else { return .None }
+        f.opened.push(Opened { path: path.clone(), font: move font })
+    }
+    f.opened[k].font.turn(weight)
+    let (small, capital) = (top_of(f.opened[k].font, 'x'), top_of(f.opened[k].font, 'H'))
+    f.faces.push(Face { small, capital, path: if main { "" } else { path.clone() }, weight, font: k })
     .Some(f.faces.len() - 1)
+}
+
+/// The shape of a letter in the weight of a face.
+priv fn Fonts.outline(mut f: Fonts, face: u64, glyph: u64) -> Outline {
+    let k = f.faces[face].font
+    f.opened[k].font.turn(f.faces[face].weight)
+    f.opened[k].font.outline(glyph)
 }
 
 priv fn Fonts.main(mut f: Fonts, weight: i32) -> Option<u64> needs { Disk } {
@@ -139,7 +157,7 @@ priv fn Fonts.advance(mut f: Fonts, face: u64, glyph: u64) -> f32 {
     if (try f.advances.get(key)).ok() is .Some(known) {
         return known
     }
-    let a = f.faces[face].font.outline(glyph).advance
+    let a = f.outline(face, glyph).advance
     f.advances.insert(key, a)
     a
 }
@@ -170,14 +188,14 @@ priv fn Fonts.lay(mut f: Fonts, text: str, size: f32, weight: i32, x: f32, mut l
             continue
         }
         let face = main
-        let glyph = f.faces[main].font.glyph(letter)
+        let glyph = f.opened[f.faces[main].font].font.glyph(letter)
         if glyph == 0 {
             face = f.other(letter, main)
-            glyph = f.faces[face].font.glyph(letter)
+            glyph = f.opened[f.faces[face].font].font.glyph(letter)
         }
-        let scale = size / f.faces[face].font.units
+        let scale = size / f.opened[f.faces[face].font].font.units
         if before is .Some((last_face, last)) && last_face == face {
-            end += f.faces[face].font.kern(last, glyph) * scale
+            end += f.opened[f.faces[face].font].font.kern(last, glyph) * scale
         }
         let advance = f.advance(face, glyph) * scale
         line.push(Placed { face, glyph, x: end, advance })
@@ -266,9 +284,9 @@ priv fn Fonts.render(mut f: Fonts, face: u64, glyph: u64, size: f32, quarter: u6
         if f.shapes.len() > 2000 {
             f.shapes = Map.new()
         }
-        let outline = f.faces[face].font.outline(glyph)
-        let sharp = snapped(outline.points, size / f.faces[face].font.units, f.faces[face].small, f.faces[face].capital)
-        f.shapes.insert(key, rasterise(sharp, size / f.faces[face].font.units, quarter.to_f32() / 4.0))
+        let outline = f.outline(face, glyph)
+        let sharp = snapped(outline.points, size / f.opened[f.faces[face].font].font.units, f.faces[face].small, f.faces[face].capital)
+        f.shapes.insert(key, rasterise(sharp, size / f.opened[f.faces[face].font].font.units, quarter.to_f32() / 4.0))
     }
     key
 }
@@ -314,7 +332,7 @@ pub fn Fonts.sign(mut f: Fonts, mut c: Canvas, text: str, name: str, x: f32, y: 
         return
     }
     let .Some(face) = f.sign_face(name) else { return }
-    let glyph = f.faces[face].font.glyph(std.text.scalar_at(text, 0))
+    let glyph = f.opened[f.faces[face].font].font.glyph(std.text.scalar_at(text, 0))
     if glyph == 0 {
         return
     }

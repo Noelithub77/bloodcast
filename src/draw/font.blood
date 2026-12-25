@@ -33,7 +33,8 @@ pub struct Font {
     priv long_loca: bool
     priv glyphs: u64
     priv metrics: u64
-    /// Where this copy sits on each axis of a variable font, -1 to 1.
+    /// The weight outlines are given in, and where that is on each axis of a variable font, -1 to 1.
+    priv weight: i32 = 0
     priv at: Vec<f32> = []
     /// The `GPOS` subtables that move pairs of letters together.
     priv pairs: Vec<u64> = []
@@ -160,9 +161,17 @@ pub fn Font.open(move data: Vec<u8>, weight: i32) -> Option<Font> {
     let gvar = table(data, "gvar").0
     let gpos = table(data, "GPOS").0
     let f = Font { data: move data, units: units.to_f32(), glyf, loca, hmtx, gvar, gpos, letters, long_loca, glyphs, metrics }
-    f.at = f.place(weight)
+    f.turn(weight)
     f.pairs = f.kerning()
     .Some(move f)
+}
+
+/// Give outlines in this weight from now on.
+pub fn Font.turn(mut f: Font, weight: i32) {
+    if f.weight != weight {
+        f.weight = weight
+        f.at = f.place(weight)
+    }
 }
 
 /// Turn a weight into a position on the font's axes; the other axes stay where the font likes them.
