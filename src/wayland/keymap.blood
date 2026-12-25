@@ -1,0 +1,357 @@
+/// Reads the keyboard layout the compositor sends (the XKB text format) and answers what a key means.
+/// Anything it does not understand is skipped.
+namespace bloodcast.wayland
+
+/// How modifiers choose a level of a key.
+priv struct KeyType {
+    name: str
+    mods: u32 = 0
+    /// Exact modifiers, then the level they choose.
+    levels: Vec<(u32, u64)> = []
+}
+
+/// What a key types in one layout, level by level.
+priv struct Group {
+    /// The key type it names, or empty to go by its symbols.
+    kind: str = ""
+    symbols: Vec<Symbol> = []
+}
+
+pub struct Keymap {
+    priv types: Vec<KeyType> = []
+    priv keys: Map<u32, Vec<Group>> = Map.new()
+    pub alt: u32 = 8
+    pub logo: u32 = 64
+}
+
+pub const SHIFT_BIT: u32 = 1
+pub const CONTROL_BIT: u32 = 4
+
+// ---- words
+
+pub struct Reader {
+    pub text: Vec<u8>
+    pub at: u64 = 0
+}
+
+/// The next word: a name, a number, `"text`, `<KEY`, or one sign. Empty at the end.
+pub fn Reader.word(mut r: Reader) -> str {
+    while r.at < r.text.len() && r.text[r.at] <= ' ' {
+        r.at += 1
+    }
+    if r.at >= r.text.len() {
+        return ""
+    }
+    let from = r.at
+    let c = r.text[from]
+    r.at += 1
+    if c == '"' || c == '<' {
+        let end = if c == '"' { c } else { '>' }
+        while r.at < r.text.len() && r.text[r.at] != end {
+            r.at += 1
+        }
+        let word = std.text.from_utf8_slice(r.text[from..r.at]) ?? "?"
+        r.at += 1
+        return word
+    }
+    if wordy(c) {
+        while r.at < r.text.len() && wordy(r.text[r.at]) {
+            r.at += 1
+        }
+    }
+    std.text.from_utf8_slice(r.text[from..r.at]) ?? "?"
+}
+
+priv fn wordy(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// Everything up to the `;` that ends a statement, whatever it nests.
+pub fn Reader.statement(mut r: Reader) -> Vec<str> {
+    let words: Vec<str> = []
+    let depth: u64 = 0
+    loop {
+        let w = r.word()
+        if w == "{" || w == "[" || w == "(" {
+            depth += 1
+        } else if w == "}" || w == "]" || w == ")" {
+            if depth == 0 {
+                return move words
+            }
+            depth -= 1
+        }
+        if w.is_empty() || (w == ";" && depth == 0) {
+            return move words
+        }
+        words.push(w)
+    }
+}
+
+// ---- the layout
+
+priv struct Draft {
+    map: Keymap = Keymap {}
+    codes: Map<str, u32> = Map.new()
+    virtual: Map<str, u32> = Map.new()
+    /// Key symbols that make their key set a virtual modifier.
+    setters: Map<u32, str> = Map.new()
+}
+
+priv fn number(s: str) -> u32 {
+    if s.starts_with("0x") {
+        return hex(s[2..s.len()].clone()) ?? 0
+    }
+    let v: u32 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' || v > 100_000_000 {
+            return 0
+        }
+        v = v * 10 + (c - '0').to_u32()
+    }
+    v
+}
+
+priv fn Draft.modifier(d: Draft, name: str) -> u32 {
+    match name {
+        "Shift" => 1
+        "Lock" => 2
+        "Control" => 4
+        "Mod1" => 8
+        "Mod2" => 16
+        "Mod3" => 32
+        "Mod4" => 64
+        "Mod5" => 128
+        _ => d.virtual.get(name) ?? 0
+    }
+}
+
+pub fn Keymap.read(text: Vec<u8>, symbols: Symbols) -> Keymap {
+    // Types are written in terms of virtual modifiers, which only get their meaning at the end.
+    let d = Draft {}
+    let types: Vec<Vec<str>> = []
+    let modifier_maps: Vec<Vec<str>> = []
+    let r = Reader { text: text.clone() }
+    let _ = r.word()
+    let _ = r.word()
+    loop {
+        let section = r.word()
+        if section.is_empty() || section == "}" {
+            break
+        }
+        // An optional name, then the bracket.
+        while r.at < r.text.len() && r.word() != "{" {}
+        loop {
+            let s = r.statement()
+            if s.is_empty() {
+                break
+            }
+            if section == "xkb_keycodes" && s[0].starts_with("<") && s.len() > 2 {
+                d.codes.insert(s[0].clone(), number(s[2]))
+            } else if s[0] == "virtual_modifiers" {
+                for i in 1..s.len() {
+                    if s[i] == "=" && i + 1 < s.len() {
+                        d.virtual.insert(s[i - 1].clone(), number(s[i + 1]))
+                    }
+                }
+            } else if s[0] == "type" {
+                types.push(s)
+            } else if s[0] == "interpret" && s.len() > 1 {
+                for i in 2..s.len() {
+                    if s[i] == "virtualModifier" && i + 2 < s.len() {
+                        d.setters.insert(symbols.find(s[1]).code, s[i + 2].clone())
+                    }
+                }
+            } else if s[0] == "key" && section == "xkb_symbols" {
+                d.key(s, symbols)
+            } else if s[0] == "modifier_map" {
+                modifier_maps.push(s)
+            }
+        }
+        // The `;` after the section.
+        let _ = r.word()
+    }
+    for s in modifier_maps {
+        d.modifier_keys(s)
+    }
+    for s in types {
+        d.key_type(s)
+    }
+    d.map.alt = d.virtual.get("Alt") ?? 8
+    d.map.logo = d.virtual.get("Super") ?? 64
+    move d.map
+}
+
+/// `type "NAME" { modifiers = A+B; map[A+B] = 2; ... }`
+priv fn Draft.key_type(mut d: Draft, s: Vec<str>) {
+    if s.len() < 3 {
+        return
+    }
+    let t = KeyType { name: s[1].clone() }
+    let i: u64 = 3
+    while i < s.len() {
+        if s[i] == "modifiers" {
+            i += 2
+            while i < s.len() && s[i] != ";" {
+                t.mods |= d.modifier(s[i])
+                i += 1
+            }
+        } else if s[i] == "map" {
+            let mods: u32 = 0
+            // A modifier no key sets never matches.
+            let known = true
+            while i < s.len() && s[i] != "]" {
+                let bit = d.modifier(s[i])
+                mods |= bit
+                if bit == 0 && s[i] != "map" && s[i] != "[" && s[i] != "+" && s[i] != "none" {
+                    known = false
+                }
+                i += 1
+            }
+            if known && i + 2 < s.len() {
+                let level = number(s[i + 2]).to_u64()
+                if level > 0 {
+                    t.levels.push((mods, level - 1))
+                }
+            }
+        }
+        i += 1
+    }
+    d.map.types.push(t)
+}
+
+/// `key <AD01> { [ q, Q ] }`, or with `type = "NAME"` and `symbols[1] = [ q, Q ]` for each layout.
+priv fn Draft.key(mut d: Draft, s: Vec<str>, symbols: Symbols) {
+    let code = if s.len() > 1 { d.codes.get(s[1]) ?? 0 } else { 0 }
+    if code == 0 {
+        return
+    }
+    let groups: Vec<Group> = []
+    let kind = ""
+    let kinds: Map<u64, str> = Map.new()
+    let i: u64 = 3
+    // The setting being read, and the layout it is for; 0 stands for all of them.
+    let what = "symbols"
+    let which: u64 = 0
+    while i < s.len() {
+        let w = s[i].clone()
+        i += 1
+        if w == "type" || w == "symbols" || w == "actions" || w == "repeat" || w == "vmods" {
+            what = w
+            which = 0
+            if i + 2 < s.len() && s[i] == "[" && s[i + 2] == "]" {
+                which = number(s[i + 1].replace("group", "").replace("Group", "")).to_u64()
+                i += 3
+            }
+        } else if w.starts_with("\"") && what == "type" {
+            let name = w.clone()
+            if which == 0 { kind = name } else { kinds.insert(which - 1, name) }
+        } else if w == "[" {
+            let list: Vec<Symbol> = []
+            let depth: u64 = 0
+            // A level may hold several symbols in braces; the first one counts.
+            let first = true
+            while i < s.len() && s[i] != "]" {
+                match s[i] {
+                    "{" | "(" => {
+                        depth += 1
+                        first = true
+                    }
+                    "}" | ")" => depth = if depth > 0 { depth - 1 } else { 0 }
+                    "," => if depth == 0 { first = true }
+                    _ => {
+                        if first && what == "symbols" {
+                            list.push(symbols.find(s[i]))
+                        }
+                        first = false
+                    }
+                }
+                i += 1
+            }
+            if what == "symbols" && groups.len() < 4 {
+                groups.push(Group { symbols: list })
+            }
+        }
+    }
+    for g in 0..groups.len() {
+        groups[g].kind = kinds.get(g) ?? kind.clone()
+    }
+    d.map.keys.insert(code, groups)
+}
+
+/// `modifier_map Mod1 { <LALT>, <RALT> }`: gives each virtual modifier its real one.
+priv fn Draft.modifier_keys(mut d: Draft, s: Vec<str>) {
+    if s.len() < 2 {
+        return
+    }
+    let real = d.modifier(s[1])
+    for w in s {
+        let code = if w.starts_with("<") { d.codes.get(w) ?? 0 } else { 0 }
+        if d.map.keys.get_view(code) is .Some(groups) {
+            for g in 0..groups.len() {
+                for symbol in groups[g].symbols {
+                    if (try d.setters.get(symbol.code)).ok() is .Some(name) {
+                        d.virtual.insert(name.clone(), (d.virtual.get(name) ?? 0) | real)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- answers
+
+priv fn lower(letter: u32) -> str { std.text.from_scalar(letter).lower() }
+
+/// Whether a small and a capital form of one letter start at `at`.
+priv fn pair(s: Vec<Symbol>, at: u64) -> bool {
+    if at + 1 >= s.len() || s[at].letter == 0 || s[at].letter == s[at + 1].letter {
+        return false
+    }
+    lower(s[at + 1].letter) == lower(s[at].letter)
+}
+
+/// Whether a symbol of the number pad is at `at`.
+priv fn pad(s: Vec<Symbol>, at: u64) -> bool { at < s.len() && s[at].code >= 0xff80 && s[at].code <= 0xffbd }
+
+/// The type of a key that names none, as every XKB reader derives it.
+priv fn guess(s: Vec<Symbol>) -> str {
+    let n = s.len()
+    if n <= 1 {
+        "\"ONE_LEVEL"
+    } else if n == 2 {
+        if pair(s, 0) { "\"ALPHABETIC" } else if pad(s, 0) || pad(s, 1) { "\"KEYPAD" } else { "\"TWO_LEVEL" }
+    } else if n <= 4 {
+        if pair(s, 0) {
+            if pair(s, 2) { "\"FOUR_LEVEL_ALPHABETIC" } else { "\"FOUR_LEVEL_SEMIALPHABETIC" }
+        } else if pad(s, 0) || pad(s, 1) {
+            "\"FOUR_LEVEL_KEYPAD"
+        } else {
+            "\"FOUR_LEVEL"
+        }
+    } else {
+        ""
+    }
+}
+
+/// What a key means while `mods` are held, in layout `group`.
+pub fn Keymap.meaning(m: Keymap, code: u32, mods: u32, group: u32) -> Symbol {
+    let .Some(groups) = m.keys.get_view(code) else { return Symbol {} }
+    if groups.is_empty() {
+        return Symbol {}
+    }
+    let g = group.to_u64() % groups.len()
+    let symbols = groups[g].symbols.clone()
+    let kind = if groups[g].kind.is_empty() { guess(symbols) } else { groups[g].kind.clone() }
+    let level: u64 = 0
+    for t in m.types {
+        if t.name == kind {
+            for (want, gives) in t.levels {
+                if want == mods & t.mods {
+                    level = gives
+                }
+            }
+        }
+    }
+    if level < symbols.len() { symbols[level] } else { Symbol {} }
+}

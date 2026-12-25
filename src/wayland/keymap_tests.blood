@@ -1,0 +1,50 @@
+namespace bloodcast.wayland
+
+priv const LAYOUT: str = "xkb_keymap {
+xkb_keycodes \"x\" { <AD01> = 24; <AE01> = 10; <CAPS> = 66; <LVL3> = 92; <KP7> = 79; indicator 1 = \"Caps Lock\"; };
+xkb_types \"x\" {
+    virtual_modifiers LevelThree,NumLock;
+    type \"ALPHABETIC\" { modifiers= Shift+Lock; map[Shift]= 2; map[Lock]= 2; level_name[1]= \"Base\"; };
+    type \"TWO_LEVEL\" { modifiers= Shift; map[Shift]= 2; };
+    type \"FOUR_LEVEL\" { modifiers= Shift+LevelThree; map[Shift]= 2; map[LevelThree]= 3; map[Shift+LevelThree]= 4; };
+};
+xkb_compatibility \"x\" {
+    interpret ISO_Level3_Shift+AnyOf(all) { virtualModifier= LevelThree; action= SetMods(modifiers=LevelThree,clearLocks); };
+};
+xkb_symbols \"x\" {
+    key <AD01> { symbols[1]= [ q, Q ], symbols[2]= [ Cyrillic_shorti, Cyrillic_SHORTI ] };
+    key <AE01> { type= \"FOUR_LEVEL\", symbols[1]= [ 1, exclam, onesuperior, U20AC ], actions[1]= [ NoAction(), NoAction() ] };
+    key <LVL3> { [ ISO_Level3_Shift ] };
+    modifier_map Mod5 { <LVL3> };
+};
+};"
+
+priv fn typed(m: Keymap, code: u32, mods: u32, group: u32) -> str { std.text.from_scalar(m.meaning(code, mods, group).letter) }
+
+test "caps lock and shift cancel out on letters but not on digits" {
+    let m = Keymap.read(std.bytes.of_str(LAYOUT), Symbols.new())
+    assert typed(m, 24, 0, 0) == "q"
+    assert typed(m, 24, 2, 0) == "Q"
+    assert typed(m, 24, 3, 0) == "q"
+    assert typed(m, 10, 2, 0) == "1"
+}
+
+test "the third level works through its virtual modifier" {
+    let m = Keymap.read(std.bytes.of_str(LAYOUT), Symbols.new())
+    assert typed(m, 10, 128, 0) == "¹"
+    assert typed(m, 10, 129, 0) == "€"
+}
+
+test "keys without a second layout keep their first one" {
+    let m = Keymap.read(std.bytes.of_str(LAYOUT), Symbols.new())
+    assert typed(m, 24, 0, 1) == "й"
+    assert typed(m, 10, 0, 1) == "1"
+}
+
+test "a layout cut off anywhere is read without trapping" {
+    let whole = std.bytes.of_str(LAYOUT)
+    let symbols = Symbols.new()
+    for n in 0..whole.len() {
+        let _ = Keymap.read(whole.slice(0, n), symbols).meaning(24, 0, 0)
+    }
+}

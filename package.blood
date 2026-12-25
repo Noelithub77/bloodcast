@@ -1,0 +1,9 @@
+/// The `bloodcast` launcher: all Blood, no C libraries beyond libc.
+Package {
+    name: "bloodcast"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    entry: "bloodcast.main"
+    // Only `src/sys/descriptors.blood` uses these.
+    ffi: Ffi { symbols: ["malloc", "memcpy", "sendmsg", "recvmsg"] }
+}

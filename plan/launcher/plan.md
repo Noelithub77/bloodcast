@@ -5,24 +5,39 @@ A keyboard launcher for Hyprland, written in Blood, with Raycast's layout and be
 ## Decided
 
 - **Own code, GPL-3.0-only.** Do not copy code from other launchers. Third-party packages keep their own licence notices.
-- **Raycast layout.** Use our own name, mark and icons, not Raycast's.
+- **Full Raycast parity** in layout, behaviour and shortcuts, with our own name, mark and icons. Raycast is the design, so new screens follow it rather than a mockup round.
 - **Blood 0.0.23, pinned.** Blood is pre-alpha and makes no compatibility promise.
+- **All Blood, no unsafe code.** No C files, no C libraries beyond libc, no `std.Unsafe`. We read keyboard layouts and fonts ourselves, with every read bounds-checked.
+- **No extension marketplace or runtime.** Anyone's agent extends or forks the source directly, guided by a skill in this repository.
+- **Snippets are plain, portable data** that agents can write, import and convert, with all of Raycast's placeholders.
+- **VS Code recent projects** are a source in the main search.
+
+## The one trusted file
+
+Wayland hands over keyboard layouts and pictures as open files beside the bytes of a socket. `std` has no call for that, so `src/sys/descriptors.blood` declares four libc functions: `malloc`, `memcpy`, `sendmsg` and `recvmsg`. The compiler cannot check those four signatures. Everything else goes through `std.sys` services. Replace the file if `std` gains such a call.
+
+## Limits of our own text drawing
+
+- Arabic, Malayalam and other scripts that join or reorder letters come out unjoined. HarfBuzz solves this, at the cost of a C library.
+- Fonts with PostScript outlines are skipped, which includes Noto CJK. Colour emoji are skipped too.
 
 ## Proposed, not confirmed
 
-- Draw on the CPU into shared memory. Blood's `ui` package only scales by whole numbers on Wayland, and needs a GPU library to start.
+- Draw on the CPU into shared memory. Blood's `ui` package brings its own C host and needs a GPU library to start.
 - Open the launcher with a Hyprland bind that runs `bloodcast toggle`. Blood's hotkey call does nothing on Linux.
+- One file for each source of results under `src/sources/`, so that adding one is a small, separate change.
 
 ## Order
 
-1. Window, text, keyboard and `toggle`, sharp at 1.25x
-2. App search and launch
+1. Window, text, keyboard and `toggle`, sharp at 1.25x (done)
+2. App search and launch, icons, VS Code recent projects
 3. Actions panel, settings and shortcuts
-4. Clipboard history, then pasting into the previous window
-5. Window switching
-6. Snippets, first picked from a list, then expanded while typing
-7. Files, calculator, emoji, tray and media
+4. The skill for agents, once sources and actions have settled
+5. Clipboard history, then pasting into the previous window
+6. Window switching
+7. Snippets, first picked from a list, then expanded while typing
+8. Files, calculator, emoji, tray and media
 
 ## Trap
 
-Hyprland can release a shared-memory buffer straight after a commit, so the same buffer may be reused for the next frame. Compare a new frame with the last one sent, never with the contents of "the other" buffer.
+Hyprland can release a shared-memory buffer straight after a commit, so the same buffer may be reused for the next frame. Send every frame whole, and never compare it with the contents of "the other" buffer.

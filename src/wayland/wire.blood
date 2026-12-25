@@ -1,0 +1,134 @@
+/// Wayland's wire format: requests out, events in, and file descriptors beside both.
+namespace bloodcast.wayland
+
+pub enum Arg {
+    U(u32)
+    I(i32)
+    S(str)
+    Fd(i32)
+}
+
+/// One event, still packed.
+pub struct Message {
+    pub object: u32
+    pub code: u32
+    priv body: Vec<u8>
+    priv at: u64 = 0
+}
+
+pub fn Message.u(mut m: Message) -> u32 {
+    if m.at + 4 > m.body.len() {
+        return 0
+    }
+    let v = word(m.body, m.at)
+    m.at += 4
+    v
+}
+
+pub fn Message.i(mut m: Message) -> i32 { m.u().to_i32() }
+
+/// Wayland's 24.8 fixed point.
+pub fn Message.fixed(mut m: Message) -> f32 { m.i().to_f32() / 256.0 }
+
+pub fn Message.s(mut m: Message) -> str {
+    let n = m.u().to_u64()
+    let from = m.at
+    if n == 0 || from + n > m.body.len() {
+        return ""
+    }
+    m.at = from + (n + 3) / 4 * 4
+    std.text.from_utf8_slice(m.body[from..from + n - 1]) ?? ""
+}
+
+priv fn word(b: Vec<u8>, at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+priv fn put(mut b: Vec<u8>, v: u32) {
+    for shift in [0u32, 8, 16, 24] {
+        b.push(((v >> shift) & 255).to_u8())
+    }
+}
+
+/// Pack one request. Descriptors travel beside the bytes, so they go to `fds`.
+pub fn pack(mut out: Vec<u8>, mut fds: Vec<i32>, object: u32, code: u32, args: Vec<Arg>) {
+    let body: Vec<u8> = []
+    for a in args {
+        match a {
+            .U(v) => put(mut body, v)
+            .I(v) => put(mut body, v.to_u32())
+            .S(s) => {
+                put(mut body, s.len().to_u32() + 1)
+                for i in 0..s.len() {
+                    body.push(s.byte(i))
+                }
+                body.push(0)
+                while body.len() % 4 != 0 {
+                    body.push(0)
+                }
+            }
+            .Fd(fd) => fds.push(fd)
+        }
+    }
+    put(mut out, object)
+    put(mut out, ((body.len().to_u32() + 8) << 16) | code)
+    for b in body {
+        out.push(b)
+    }
+}
+
+/// Take the first whole event off `buffer`.
+pub fn unpack(mut buffer: Vec<u8>) -> Option<Message> {
+    if buffer.len() < 8 {
+        return .None
+    }
+    let head = word(buffer, 4)
+    let size = (head >> 16).to_u64()
+    if size < 8 || buffer.len() < size {
+        return .None
+    }
+    let m = Message { object: word(buffer, 0), code: head & 0xffff, body: buffer.slice(8, size) }
+    buffer = buffer.slice(size, buffer.len())
+    .Some(move m)
+}
+
+pub struct Socket {
+    pub fd: i32
+    priv courier: bloodcast.sys.Courier
+    priv out: Vec<u8> = []
+    priv out_files: Vec<i32> = []
+    priv got: Vec<u8> = []
+    /// Open files that came in, oldest first.
+    pub got_files: Vec<i32> = []
+}
+
+pub fn Socket.open(path: str) -> Option<Socket> needs { bloodcast.sys.Descriptors, std.sys.Unix } {
+    match bloodcast.sys.connect(path) {
+        .Some(fd) => .Some(Socket { fd, courier: bloodcast.sys.Courier.new() })
+        .None => .None
+    }
+}
+
+pub fn Socket.request(mut s: Socket, object: u32, code: u32, args: Vec<Arg>) {
+    pack(mut s.out, mut s.out_files, object, code, args)
+}
+
+/// Send what `request` gathered. `false` when the compositor is gone.
+pub fn Socket.flush(mut s: Socket) -> bool needs { bloodcast.sys.Descriptors } {
+    while !s.out.is_empty() {
+        let sent = s.courier.send(s.fd, s.out, s.out_files)
+        if sent == 0 {
+            return false
+        }
+        s.out_files.clear()
+        s.out = s.out.slice(sent, s.out.len())
+    }
+    true
+}
+
+/// Wait for bytes from the compositor and keep them. `false` when it is gone.
+pub fn Socket.receive(mut s: Socket) -> bool needs { bloodcast.sys.Descriptors } {
+    s.courier.receive(s.fd, mut s.got, mut s.got_files)
+}
+
+pub fn Socket.next(mut s: Socket) -> Option<Message> { unpack(mut s.got) }

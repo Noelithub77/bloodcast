@@ -1,0 +1,107 @@
+/// Sending and receiving open files over a socket, which Wayland depends on and `std` does not offer.
+///
+/// This is the only place that calls C. The kernel wants a message whose parts point at each other,
+/// so the message lives in one C block that never moves or goes away. We fill and read a typed copy
+/// of it, and only whole copies cross over.
+namespace bloodcast.sys
+
+priv const ROOM: u64 = 4096
+priv const MOST_FILES: u64 = 28
+
+/// `struct msghdr`, its one `struct iovec`, a `struct cmsghdr` with its descriptors, then the bytes.
+@repr(C) @derive(Copy)
+priv struct Packet {
+    name: u64 = 0
+    name_len: u64 = 0
+    parts: u64 = 0
+    part_count: u64 = 1
+    control: u64 = 0
+    control_len: u64 = 0
+    flags: u64 = 0
+    data: u64 = 0
+    data_len: u64 = 0
+    files_len: u64 = 0
+    files_level: u32 = 1
+    files_kind: u32 = 1
+    files: [i32; 28] = [0; 28]
+    bytes: [u8; 4096] = [0; 4096]
+}
+
+// Where the parts start inside a `Packet`.
+priv const PARTS: u64 = 56
+priv const CONTROL: u64 = 72
+priv const CONTROL_HEAD: u64 = 16
+priv const BYTES: u64 = 200
+priv const SIZE: u64 = 4296
+
+pub extern service Descriptors {
+    priv fn block(size: u64) -> u64 = "malloc";
+    priv fn put(block: u64, packet: Packet, size: u64) -> u64 = "memcpy";
+    priv fn take(mut packet: Packet, block: u64, size: u64) -> u64 = "memcpy";
+    priv fn send(socket: i32, block: u64, flags: i32) -> i64 = "sendmsg";
+    priv fn receive(socket: i32, block: u64, flags: i32) -> i64 = "recvmsg";
+}
+
+/// The C block. Its address stays private, so nothing else can reach it.
+pub struct Courier {
+    priv block: u64
+}
+
+pub fn Courier.new() -> Courier needs { Descriptors } {
+    assert std.mem.size_of<Packet>() == SIZE
+    let block = Descriptors.block(SIZE)
+    assert block != 0
+    Courier { block }
+}
+
+priv fn Courier.packet(c: Courier) -> Packet {
+    Packet { parts: c.block + PARTS, data: c.block + BYTES }
+}
+
+/// Send some of `bytes`, with all of `files` beside them. How many bytes went, or 0 when the other
+/// side is gone.
+pub fn Courier.send(c: Courier, socket: i32, bytes: Vec<u8>, files: Vec<i32>) -> u64 needs { Descriptors } {
+    assert files.len() <= MOST_FILES
+    let p = c.packet()
+    p.data_len = if bytes.len() > ROOM { ROOM } else { bytes.len() }
+    for i in 0..p.data_len {
+        p.bytes[i] = bytes[i]
+    }
+    if !files.is_empty() {
+        p.control = c.block + CONTROL
+        p.files_len = CONTROL_HEAD + files.len() * 4
+        p.control_len = (p.files_len + 7) / 8 * 8
+        for i in 0..files.len() {
+            p.files[i] = files[i]
+        }
+    }
+    let _ = Descriptors.put(c.block, p, SIZE)
+    // MSG_NOSIGNAL
+    let sent = Descriptors.send(socket, c.block, 0x4000)
+    if sent > 0 { sent.to_u64() } else { 0 }
+}
+
+/// Wait for bytes and add them to `bytes`, and any open files to `files`. `false` when the other
+/// side is gone.
+pub fn Courier.receive(c: Courier, socket: i32, mut bytes: Vec<u8>, mut files: Vec<i32>) -> bool needs { Descriptors } {
+    let p = c.packet()
+    p.data_len = ROOM
+    p.control = c.block + CONTROL
+    p.control_len = BYTES - CONTROL
+    let _ = Descriptors.put(c.block, p, SIZE)
+    // MSG_CMSG_CLOEXEC
+    let got = Descriptors.receive(socket, c.block, 0x40000000)
+    if got <= 0 {
+        return false
+    }
+    let _ = Descriptors.take(mut p, c.block, SIZE)
+    for i in 0..got.to_u64() {
+        bytes.push(p.bytes[i])
+    }
+    if p.control_len >= CONTROL_HEAD && p.files_level == 1 && p.files_kind == 1 && p.files_len > CONTROL_HEAD {
+        for i in 0..(p.files_len - CONTROL_HEAD) / 4 {
+            files.push(p.files[i])
+        }
+    }
+    true
+}

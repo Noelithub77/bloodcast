@@ -1,0 +1,160 @@
+/// Lines of text, with another font wherever the main one lacks a letter. Sizes and positions are
+/// real pixels.
+///
+/// Letters are placed one after another with kerning. Scripts that join or reorder their letters,
+/// such as Arabic and Malayalam, need more than that and come out unjoined.
+namespace bloodcast.draw
+
+pub bundle Disk = { std.sys.Fs, std.sys.Env }
+
+priv struct Face {
+    /// Empty for the main font.
+    path: str
+    weight: i32
+    font: Font
+}
+
+@derive(Copy)
+priv struct Placed { face: u64, glyph: u64, x: f32, advance: f32 }
+
+pub struct Fonts {
+    priv files: FontFiles = FontFiles {}
+    priv faces: Vec<Face> = []
+    /// The face for each letter the main font lacks.
+    priv others: Map<u32, u64> = Map.new()
+    priv advances: Map<u64, f32> = Map.new()
+    priv shapes: Map<u64, Shape> = Map.new()
+}
+
+priv fn Fonts.load(mut f: Fonts, path: str, weight: i32, main: bool) -> Option<u64> needs { Disk } {
+    let data = std.sys.Fs.read(path) ?? []
+    let .Some(font) = Font.open(move data, weight) else { return .None }
+    f.faces.push(Face { path: if main { "" } else { path.clone() }, weight, font: move font })
+    .Some(f.faces.len() - 1)
+}
+
+priv fn Fonts.main(mut f: Fonts, weight: i32) -> Option<u64> needs { Disk } {
+    for i in 0..f.faces.len() {
+        if f.faces[i].path.is_empty() && f.faces[i].weight == weight {
+            return .Some(i)
+        }
+    }
+    for path in f.files.all() {
+        for other in heavier(path, weight) {
+            if other != path && f.load(other, weight, true) is .Some(i) {
+                return .Some(i)
+            }
+        }
+        if f.load(path, weight, true) is .Some(i) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The first other font that has `letter`, or `main` when none does.
+priv fn Fonts.other(mut f: Fonts, letter: u32, main: u64) -> u64 needs { Disk } {
+    if (try f.others.get(letter)).ok() is .Some(known) {
+        return known
+    }
+    let found = main
+    for path in f.files.all() {
+        if file_has(path, letter) {
+            for i in 0..f.faces.len() {
+                if f.faces[i].path == path {
+                    found = i
+                }
+            }
+            if found == main {
+                found = f.load(path, 400, false) ?? main
+            }
+            break
+        }
+    }
+    f.others.insert(letter, found)
+    found
+}
+
+priv fn Fonts.advance(mut f: Fonts, face: u64, glyph: u64) -> f32 {
+    let key = (face << 32) | glyph
+    if (try f.advances.get(key)).ok() is .Some(known) {
+        return known
+    }
+    let a = f.faces[face].font.outline(glyph).advance
+    f.advances.insert(key, a)
+    a
+}
+
+/// Place `text` from `x` on. Returns where it ends.
+priv fn Fonts.lay(mut f: Fonts, text: str, size: f32, weight: i32, x: f32, mut line: Vec<Placed>) -> f32 needs { Disk } {
+    let .Some(main) = f.main(weight) else { return x }
+    let at: u64 = 0
+    let end = x
+    let before: Option<(u64, u64)> = .None
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        at += d.len
+        let letter: u32 = std.text.scalar_at(text, at - d.len)
+        // Joiners and variation selectors have no shape of their own.
+        if letter == 0x200d || (letter >= 0xfe00 && letter <= 0xfe0f) {
+            continue
+        }
+        let face = main
+        let glyph = f.faces[main].font.glyph(letter)
+        if glyph == 0 {
+            face = f.other(letter, main)
+            glyph = f.faces[face].font.glyph(letter)
+        }
+        let scale = size / f.faces[face].font.units
+        if before is .Some((last_face, last)) && last_face == face {
+            end += f.faces[face].font.kern(last, glyph) * scale
+        }
+        let advance = f.advance(face, glyph) * scale
+        line.push(Placed { face, glyph, x: end, advance })
+        end += advance
+        before = .Some((face, glyph))
+    }
+    end
+}
+
+pub fn Fonts.width(mut f: Fonts, text: str, size: f32, weight: i32) -> f32 needs { Disk } {
+    let line: Vec<Placed> = []
+    f.lay(text, size, weight, 0.0, mut line)
+}
+
+/// Draw a glyph once and keep it. `quarter` shifts it right by quarters of a pixel.
+priv fn Fonts.render(mut f: Fonts, face: u64, glyph: u64, size: f32, quarter: u64) -> u64 {
+    let size64 = (size * 64.0 + 0.5).to_u64() & 0xffff
+    let key = (face << 48) | (glyph << 24) | (size64 << 2) | quarter
+    if !f.shapes.contains(key) {
+        if f.shapes.len() > 2000 {
+            f.shapes = Map.new()
+        }
+        let outline = f.faces[face].font.outline(glyph)
+        f.shapes.insert(key, rasterise(outline.points, size / f.faces[face].font.units, quarter.to_f32() / 4.0))
+    }
+    key
+}
+
+/// One line with its baseline at `y`. Longer than `most` (0: no limit), it ends in an ellipsis.
+pub fn Fonts.draw(mut f: Fonts, mut c: Canvas, text: str, x: f32, y: f32, size: f32, weight: i32, color: u32, most: f32) needs { Disk } {
+    let line: Vec<Placed> = []
+    let end = f.lay(text, size, weight, 0.0, mut line)
+    if most > 0.0 && end > most {
+        let room = most - f.width("…", size, weight)
+        while !line.is_empty() && line[line.len() - 1].x + line[line.len() - 1].advance > room {
+            let _ = try line.pop()
+        }
+        let from = if line.is_empty() { 0.0 } else { line[line.len() - 1].x + line[line.len() - 1].advance }
+        let _ = f.lay("…", size, weight, from, mut line)
+    }
+    let base = (y + 0.5).to_i32()
+    for g in line {
+        let at = x + g.x
+        let whole = std.f32.floor(at)
+        let key = f.render(g.face, g.glyph, size, ((at - whole) * 4.0).to_u64())
+        if f.shapes.get_view(key) is .Some(s) {
+            c.stamp(whole.to_i32() + s.left, base - s.top, s.w, s.h, s.cover, color)
+        }
+    }
+}

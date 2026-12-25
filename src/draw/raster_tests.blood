@@ -1,0 +1,20 @@
+namespace bloodcast.draw
+
+priv fn corner(x: f32, y: f32, last: bool) -> Point { Point { x, y, on: true, last } }
+
+test "partly covered pixels get exactly their share" {
+    // From 0.5 to 2 across and 0 to 1 up.
+    let s = rasterise([corner(0.5, 0.0, false), corner(2.0, 0.0, false), corner(2.0, 1.0, false), corner(0.5, 1.0, true)], 1.0, 0.0)
+    assert s.left == 0 && s.top == 1
+    assert s.cover[0] == 128 && s.cover[1] == 255 && s.cover[2] == 0
+}
+
+test "a slanted edge across several pixels adds up to its area" {
+    let s = rasterise([corner(0.0, 0.0, false), corner(4.0, 0.0, false), corner(4.0, 1.0, true)], 1.0, 0.0)
+    assert s.cover[0] == 32 && s.cover[1] == 96 && s.cover[2] == 159 && s.cover[3] == 223
+}
+
+test "a contour of only curve controls is still a closed shape" {
+    let s = rasterise([Point { x: 0.0, y: 0.0, on: false, last: false }, Point { x: 8.0, y: 0.0, on: false, last: false }, Point { x: 8.0, y: 8.0, on: false, last: false }, Point { x: 0.0, y: 8.0, on: false, last: true }], 1.0, 0.0)
+    assert s.cover[3 * s.w + 4] == 255 && s.cover[0] < 40
+}

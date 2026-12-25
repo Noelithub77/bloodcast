@@ -1,0 +1,141 @@
+/// The command line and the event loop.
+namespace bloodcast
+
+priv const HELP: str = "bloodcast: a launcher for Hyprland
+
+  bloodcast          start and stay hidden
+  bloodcast toggle   open or close it, starting it if needed
+  bloodcast show     open it, starting it if needed
+  bloodcast hide     close it
+  bloodcast quit     stop it
+"
+
+pub fn main() -> u8 needs { bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    provide { bloodcast.sys.Descriptors } {
+        let word = std.sys.Env.arg(0) ?? "start"
+        match word {
+            "start" => serve(false)
+            "toggle" | "show" => if bloodcast.sys.control_send(word.byte(0)) { 0 } else { serve(true) }
+            "hide" | "quit" => {
+                if bloodcast.sys.control_send(word.byte(0)) {
+                    0
+                } else {
+                    std.sys.Stdio.eprintln("bloodcast: not running")
+                    1
+                }
+            }
+            _ => {
+                std.sys.Stdio.eprintln(HELP)
+                2
+            }
+        }
+    }
+}
+
+priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk }
+
+priv struct App {
+    window: bloodcast.wayland.Window
+    launcher: bloodcast.launcher.Launcher
+    painter: bloodcast.draw.Painter
+    open: bool = false
+    dirty: bool = false
+    quit: bool = false
+}
+
+/// Stay and answer until told to quit.
+priv fn serve(open: bool) -> u8 needs { Host, std.sys.Stdio } {
+    let control = match bloodcast.sys.control_listen() {
+        .Yes(fd) => fd
+        .AlreadyRunning => {
+            std.sys.Stdio.eprintln("bloodcast: already running")
+            return 1
+        }
+        .Failed => {
+            std.sys.Stdio.eprintln("bloodcast: cannot make the control socket in XDG_RUNTIME_DIR")
+            return 1
+        }
+    }
+    defer bloodcast.sys.control_close(control)
+    let window = match bloodcast.wayland.Window.open(control) {
+        .Ok(w) => w
+        .Err(why) => {
+            std.sys.Stdio.eprintln("bloodcast: $why")
+            return 1
+        }
+    }
+    let a = App {
+        window: move window
+        launcher: bloodcast.launcher.Launcher.new([
+            bloodcast.launcher.Item { id: "quit", title: "Quit Bloodcast", kind: "Command", verb: "Quit" }
+        ])
+        painter: bloodcast.draw.Painter.new()
+    }
+    if open {
+        a.show()
+    }
+    while !a.quit {
+        if a.open && a.dirty {
+            a.paint()
+        }
+        let .Some(events) = a.window.wait() else {
+            std.sys.Stdio.eprintln("bloodcast: the compositor went away")
+            return 1
+        }
+        for e in events {
+            a.take(e)
+        }
+    }
+    a.hide()
+    0
+}
+
+priv fn App.show(mut a: App) needs { Host } {
+    if a.open {
+        return
+    }
+    let m = bloodcast.draw.MARGIN
+    a.launcher.reset()
+    a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
+    a.dirty = true
+}
+
+priv fn App.hide(mut a: App) needs { Host } {
+    a.window.hide()
+    a.painter.rest()
+    a.open = false
+}
+
+priv fn App.paint(mut a: App) needs { Host } {
+    a.dirty = false
+    a.painter.paint(a.launcher.view, a.window.scale120)
+    a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
+}
+
+priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
+    match e {
+        .Command(c) => match c {
+            't' => if a.open { a.hide() } else { a.show() }
+            's' => a.show()
+            'h' => a.hide()
+            'q' => a.quit = true
+            _ => {}
+        }
+        _ if !a.open => {}
+        .Dismiss => a.hide()
+        .Redraw => a.dirty = true
+        .Key { sym, mods, typed } => a.act(a.launcher.key(sym, mods, typed))
+        .Move { x, y } => a.act(a.launcher.hover(x, y))
+        .Click { x, y } => a.act(a.launcher.click(x, y))
+        .Scroll(_) => {}
+    }
+}
+
+priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
+    match act {
+        .None => {}
+        .Redraw => a.dirty = true
+        .Hide => a.hide()
+        .Run(id) => if id == "quit" { a.quit = true }
+    }
+}

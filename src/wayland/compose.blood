@@ -1,0 +1,88 @@
+/// Dead keys and the compose key: several presses that make one letter.
+namespace bloodcast.wayland
+
+/// Sequences by the key symbols they consist of. Beginnings of a sequence map to an empty text.
+pub struct Compose {
+    priv known: Map<str, str> = Map.new()
+    priv ready: bool = false
+    priv typed: str = ""
+}
+
+pub enum Composed {
+    /// An ordinary key.
+    No
+    /// Halfway, or a sequence that leads nowhere.
+    Wait
+    Text(str)
+}
+
+/// `<dead_acute> <a> : "á" aacute`
+priv fn Compose.line(mut c: Compose, line: str, symbols: Symbols) {
+    if !line.starts_with("<") {
+        return
+    }
+    let path = ""
+    let r = Reader { text: std.bytes.of_str(line) }
+    loop {
+        let w = r.word()
+        if w.starts_with("<") {
+            if !path.is_empty() && !c.known.contains(path) {
+                c.known.insert(path.clone(), "")
+            }
+            path = "$path ${symbols.find(w[1..w.len()].clone()).code}"
+        } else {
+            if w == ":" {
+                let text = r.word()
+                // The escapes stand for quotes and control characters, which nobody composes here.
+                if text.len() > 1 && !text.contains("\\") {
+                    c.known.insert(path, text[1..text.len()].clone())
+                }
+            }
+            return
+        }
+    }
+}
+
+/// The table is large and most people never need it, so it waits for the first dead key.
+priv fn Compose.load(mut c: Compose) needs { std.sys.Fs, std.sys.Env } {
+    c.ready = true
+    let symbols = Symbols.new()
+    let home = std.sys.Env.var("HOME") ?? ""
+    for path in ["/usr/share/X11/locale/en_US.UTF-8/Compose", "$home/.XCompose"] {
+        let text = std.sys.Fs.read_text(path) ?? ""
+        for line in text.split("\n") {
+            c.line(line, symbols)
+        }
+    }
+}
+
+pub fn Compose.press(mut c: Compose, s: Symbol) -> Composed needs { std.sys.Fs, std.sys.Env } {
+    let starts = (s.code >= 0xfe50 && s.code <= 0xfe93) || s.code == 0xff20
+    if c.typed.is_empty() && !starts {
+        return .No
+    }
+    // Shift and its like do not take part.
+    if (s.code >= 0xffe1 && s.code <= 0xffee) || (s.code >= 0xfe01 && s.code <= 0xfe34) || s.code == 0 {
+        return .No
+    }
+    if !c.ready {
+        c.load()
+    }
+    let now = "${c.typed} ${s.code}"
+    match (try c.known.get(now)).ok() {
+        .Some(text) if text.is_empty() => {
+            c.typed = now
+            .Wait
+        }
+        .Some(text) => {
+            c.typed = ""
+            .Text(text)
+        }
+        .None => {
+            c.typed = ""
+            .Wait
+        }
+    }
+}
+
+pub fn Compose.reset(mut c: Compose) { c.typed = "" }

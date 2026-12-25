@@ -1,0 +1,181 @@
+/// What the launcher holds and how keys change it. No drawing and no system access.
+namespace bloodcast.launcher
+
+pub struct Item {
+    pub id: str
+    pub title: str
+    pub kind: str
+    /// What Enter does, as the footer says it.
+    pub verb: str
+}
+
+pub struct Launcher {
+    priv items: Vec<Item>
+    priv found: Vec<u64>
+    pub view: bloodcast.draw.View
+}
+
+@derive(Eq, Show)
+pub enum Act {
+    None
+    Redraw
+    Hide
+    Run(str)
+}
+
+pub fn Launcher.new(move items: Vec<Item>) -> Launcher {
+    let l = Launcher { items: move items, found: [], view: bloodcast.draw.View {} }
+    l.search()
+    l
+}
+
+/// Back to an empty search, as every opening starts.
+pub fn Launcher.reset(mut l: Launcher) {
+    l.view.query = ""
+    l.view.caret = 0
+    l.search()
+}
+
+priv fn Launcher.search(mut l: Launcher) {
+    let want = l.view.query.trim().lower()
+    l.found = []
+    l.view.rows = []
+    for i in 0..l.items.len() {
+        if l.items[i].title.lower().contains(want) {
+            l.found.push(i)
+            l.view.rows.push(bloodcast.draw.Row { title: l.items[i].title.clone(), kind: l.items[i].kind.clone() })
+        }
+    }
+    l.view.heading = if want.is_empty() { "Commands" } else { "Results" }
+    l.view.first = 0
+    l.pick(0)
+}
+
+/// Select a row and bring it into sight.
+priv fn Launcher.pick(mut l: Launcher, at: u64) {
+    l.view.selected = at
+    if at < l.view.first {
+        l.view.first = at
+    } else if at >= l.view.first + bloodcast.draw.FIT {
+        l.view.first = at + 1 - bloodcast.draw.FIT
+    }
+    l.view.primary = if at < l.found.len() { l.items[l.found[at]].verb.clone() } else { "" }
+}
+
+/// Replace `from..to` of the search text, leaving the caret after `with`.
+priv fn Launcher.edit(mut l: Launcher, from: u64, to: u64, with: str) -> Act {
+    let q = l.view.query.clone()
+    l.view.query = "${q[0..from]}$with${q[to..q.len()]}"
+    l.view.caret = from + with.len()
+    l.search()
+    .Redraw
+}
+
+/// The start of the letter before `at`.
+priv fn before(s: str, at: u64) -> u64 {
+    if at == 0 { 0 } else { s.floor_char_boundary(at - 1) }
+}
+
+priv fn after(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() {
+        i += 1
+        if s.is_char_boundary(i) {
+            break
+        }
+    }
+    i
+}
+
+/// The start of the word before `at`.
+priv fn word_before(s: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && s.byte(i - 1) == ' ' {
+        i -= 1
+    }
+    while i > 0 && s.byte(i - 1) != ' ' {
+        i -= 1
+    }
+    i
+}
+
+priv fn Launcher.move_to(mut l: Launcher, caret: u64) -> Act {
+    l.view.caret = caret
+    .Redraw
+}
+
+pub fn Launcher.enter(l: Launcher) -> Act {
+    if l.view.selected < l.found.len() { .Run(l.items[l.found[l.view.selected]].id.clone()) } else { .None }
+}
+
+/// Move the selection by one, round the ends.
+priv fn Launcher.step(mut l: Launcher, down: bool) -> Act {
+    let n = l.found.len()
+    if n == 0 {
+        return .None
+    }
+    let at = l.view.selected
+    l.pick(if down { (at + 1) % n } else { (at + n - 1) % n })
+    .Redraw
+}
+
+/// `sym` is an xkb keysym; `typed` is the text the key stands for.
+pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
+    let ctrl = mods & bloodcast.wayland.CTRL != 0
+    let at = l.view.caret
+    let end = l.view.query.len()
+    match sym {
+        // Escape clears first and closes second.
+        0xff1b => if end > 0 { l.edit(0, end, "") } else { .Hide }
+        0xff0d | 0xff8d => l.enter()
+        0xff52 => l.step(false)
+        0xff54 => l.step(true)
+        0xff08 if at > 0 => {
+            let from = if ctrl { word_before(l.view.query, at) } else { before(l.view.query, at) }
+            l.edit(from, at, "")
+        }
+        0xffff if at < end => {
+            let to = after(l.view.query, at)
+            l.edit(at, to, "")
+        }
+        0xff51 => {
+            let to = if ctrl { word_before(l.view.query, at) } else { before(l.view.query, at) }
+            l.move_to(to)
+        }
+        0xff53 => {
+            let to = after(l.view.query, at)
+            l.move_to(to)
+        }
+        0xff50 => l.move_to(0)
+        0xff57 => l.move_to(end)
+        _ => {
+            if ctrl && (sym == 'n' || sym == 'p') {
+                l.step(sym == 'n')
+            } else if typed.is_empty() || mods & (bloodcast.wayland.CTRL | bloodcast.wayland.ALT | bloodcast.wayland.SUPER) != 0 {
+                .None
+            } else {
+                l.edit(at, at, typed)
+            }
+        }
+    }
+}
+
+/// The pointer moved over a row.
+pub fn Launcher.hover(mut l: Launcher, x: f32, y: f32) -> Act {
+    match bloodcast.draw.row_at(l.view, x, y) {
+        .Some(at) if at != l.view.selected => {
+            l.pick(at)
+            .Redraw
+        }
+        _ => .None
+    }
+}
+
+pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
+    if bloodcast.draw.row_at(l.view, x, y) is .Some(at) {
+        l.pick(at)
+        l.enter()
+    } else {
+        .None
+    }
+}

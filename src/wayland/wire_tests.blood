@@ -1,0 +1,33 @@
+namespace bloodcast.wayland
+
+test "text is padded to whole words and comes back unchanged" {
+    for s in ["abc", "abcd", ""] {
+        let bytes: Vec<u8> = []
+        let fds: Vec<i32> = []
+        pack(mut bytes, mut fds, 7, 3, [.S(s.clone()), .I(-5), .Fd(9)])
+        assert bytes.len() % 4 == 0 && fds == [9]
+        let .Some(m) = unpack(mut bytes) else { assert false; return }
+        assert m.object == 7 && m.code == 3
+        assert m.s() == s
+        assert m.i() == -5
+        assert bytes.is_empty()
+    }
+}
+
+test "half an event waits for the rest" {
+    let bytes: Vec<u8> = []
+    let fds: Vec<i32> = []
+    pack(mut bytes, mut fds, 1, 0, [.U(42)])
+    let first = bytes.slice(0, 10)
+    assert unpack(mut first) is .None
+    assert first.len() == 10
+}
+
+test "an event shorter than it claims reads as zero, not past its end" {
+    let bytes: Vec<u8> = []
+    let fds: Vec<i32> = []
+    pack(mut bytes, mut fds, 1, 0, [.U(400)])
+    let .Some(m) = unpack(mut bytes) else { assert false; return }
+    assert m.s() == ""
+    assert m.u() == 0
+}

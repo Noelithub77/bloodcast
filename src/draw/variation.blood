@@ -1,0 +1,198 @@
+/// Moves the points of a glyph for the chosen weight (the `gvar` table).
+namespace bloodcast.draw
+
+/// How strongly one set of changes applies at the font's position, 0 to 1. `peak` is where the
+/// set's position starts; `range` is where its limits start, or 0 for the usual ones.
+priv fn Font.strength(f: Font, peak: u64, range: u64) -> f32 {
+    let b = f.data
+    let n = f.at.len()
+    let out: f32 = 1.0
+    for i in 0..n {
+        let v = f.at[i]
+        let top = f2_at(b, peak + i * 2)
+        if top == 0.0 || v == top {
+            continue
+        }
+        let low = if range != 0 { f2_at(b, range + i * 2) } else if top < 0.0 { top } else { 0.0 }
+        let high = if range != 0 { f2_at(b, range + (n + i) * 2) } else if top > 0.0 { top } else { 0.0 }
+        if v <= low || v >= high {
+            return 0.0
+        }
+        out *= if v < top { (v - low) / (top - low) } else { (high - v) / (high - top) }
+    }
+    out
+}
+
+/// The points a set of changes is for, and where the data goes on. Empty means all of them.
+priv fn listed(b: Vec<u8>, from: u64) -> (Vec<u64>, u64) {
+    let p = from
+    let n = u8_at(b, p)
+    p += 1
+    if n & 0x80 != 0 {
+        n = ((n & 0x7f) << 8) | u8_at(b, p)
+        p += 1
+    }
+    let out: Vec<u64> = []
+    let last: u64 = 0
+    while out.len() < n {
+        let run = u8_at(b, p)
+        p += 1
+        for _ in 0..(run & 0x7f) + 1 {
+            if run & 0x80 != 0 {
+                last += u16_at(b, p)
+                p += 2
+            } else {
+                last += u8_at(b, p)
+                p += 1
+            }
+            out.push(last)
+        }
+    }
+    (out, p)
+}
+
+/// `n` distances, and where the data goes on.
+priv fn distances(b: Vec<u8>, from: u64, n: u64) -> (Vec<f32>, u64) {
+    let p = from
+    let out: Vec<f32> = []
+    while out.len() < n {
+        let run = u8_at(b, p)
+        p += 1
+        for _ in 0..(run & 0x3f) + 1 {
+            if run & 0x80 != 0 {
+                out.push(0.0)
+            } else if run & 0x40 != 0 {
+                out.push(i16_at(b, p).to_f32())
+                p += 2
+            } else {
+                out.push(i8_at(b, p).to_f32())
+                p += 1
+            }
+        }
+    }
+    (out, p)
+}
+
+pub fn Font.vary(f: Font, glyph: u64, mut points: Vec<Point>, contours: bool) {
+    let b = f.data
+    let axes = u16_at(b, f.gvar + 4)
+    if axes != f.at.len() || glyph >= u16_at(b, f.gvar + 12) {
+        return
+    }
+    let shared = f.gvar + u32_at(b, f.gvar + 8)
+    let base = f.gvar + u32_at(b, f.gvar + 16)
+    let (from, to) = if u16_at(b, f.gvar + 14) & 1 != 0 {
+        (u32_at(b, f.gvar + 20 + glyph * 4), u32_at(b, f.gvar + 24 + glyph * 4))
+    } else {
+        (u16_at(b, f.gvar + 20 + glyph * 2) * 2, u16_at(b, f.gvar + 22 + glyph * 2) * 2)
+    }
+    if to <= from {
+        return
+    }
+    let start = base + from
+    let count = u16_at(b, start)
+    let data = start + u16_at(b, start + 2)
+    let everyone: Vec<u64> = []
+    if count & 0x8000 != 0 {
+        let (them, after) = listed(b, data)
+        everyone = them
+        data = after
+    }
+    let original = points.clone()
+    let head = start + 4
+    for _ in 0..count & 0xfff {
+        let size = u16_at(b, head)
+        let kind = u16_at(b, head + 2)
+        head += 4
+        let peak = shared + (kind & 0xfff) * axes * 2
+        if kind & 0x8000 != 0 {
+            peak = head
+            head += axes * 2
+        }
+        let range: u64 = 0
+        if kind & 0x4000 != 0 {
+            range = head
+            head += axes * 4
+        }
+        let strength = f.strength(peak, range)
+        if strength > 0.0 {
+            let p = data
+            let chosen = everyone.clone()
+            if kind & 0x2000 != 0 {
+                let (them, after) = listed(b, p)
+                chosen = them
+                p = after
+            }
+            let n = if chosen.is_empty() { points.len() } else { chosen.len() }
+            let (dx, more) = distances(b, p, n)
+            let (dy, _) = distances(b, more, n)
+            if chosen.is_empty() {
+                for i in 0..points.len() {
+                    points[i].x += dx[i] * strength
+                    points[i].y += dy[i] * strength
+                }
+            } else {
+                spread(original, chosen, dx, dy, strength, contours, mut points)
+            }
+        }
+        data += size
+    }
+}
+
+/// Apply changes to some points and carry their neighbours along.
+priv fn spread(original: Vec<Point>, chosen: Vec<u64>, dx: Vec<f32>, dy: Vec<f32>, strength: f32, contours: bool, mut points: Vec<Point>) {
+    let n = points.len()
+    let moved: Vec<bool> = Vec.filled(n, false)
+    let (mx, my): (Vec<f32>, Vec<f32>) = (Vec.filled(n, 0.0f32), Vec.filled(n, 0.0f32))
+    for i in 0..chosen.len() {
+        if chosen[i] < n {
+            moved[chosen[i]] = true
+            mx[chosen[i]] = dx[i]
+            my[chosen[i]] = dy[i]
+        }
+    }
+    if contours {
+        let first: u64 = 0
+        // The last four points are metrics, not outline.
+        for end in 0..n - 4 {
+            if original[end].last {
+                let size = end - first + 1
+                let fixed: Vec<u64> = []
+                for i in first..end + 1 {
+                    if moved[i] {
+                        fixed.push(i)
+                    }
+                }
+                for k in 0..fixed.len() {
+                    let (a, z) = (fixed[k], fixed[(k + 1) % fixed.len()])
+                    let i = first + (a - first + 1) % size
+                    while i != z && !moved[i] {
+                        mx[i] = between(original[i].x, original[a].x, original[z].x, mx[a], mx[z])
+                        my[i] = between(original[i].y, original[a].y, original[z].y, my[a], my[z])
+                        i = first + (i - first + 1) % size
+                    }
+                }
+                first = end + 1
+            }
+        }
+    }
+    for i in 0..n {
+        points[i].x += mx[i] * strength
+        points[i].y += my[i] * strength
+    }
+}
+
+/// How far `v` moves when `a` moves by `da` and `z` by `dz`.
+priv fn between(v: f32, a: f32, z: f32, da: f32, dz: f32) -> f32 {
+    if a == z {
+        return if da == dz { da } else { 0.0 }
+    }
+    let (low, high, d_low, d_high) = if a < z { (a, z, da, dz) } else { (z, a, dz, da) }
+    if v <= low {
+        d_low
+    } else if v >= high {
+        d_high
+    } else {
+        d_low + (d_high - d_low) * (v - low) / (high - low)
+    }
+}

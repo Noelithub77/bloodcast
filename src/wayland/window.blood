@@ -1,0 +1,588 @@
+/// The panel's window: an overlay surface, an invisible one behind it that notices clicks elsewhere,
+/// and everything the compositor tells us about them.
+namespace bloodcast.wayland
+
+pub enum Event {
+    /// `sym` is an xkb keysym; `typed` is the text the key stands for, if any.
+    Key { sym: u32, mods: u32, typed: str }
+    Move { x: f32, y: f32 }
+    Click { x: f32, y: f32 }
+    Scroll(f32)
+    /// A click outside the panel, or the compositor took the panel away.
+    Dismiss
+    /// The scale changed, or a buffer is free again.
+    Redraw
+    /// The first letter of `toggle`, `show`, `hide` or `quit`.
+    Command(u8)
+}
+
+pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock }
+
+/// One memory file the compositor reads pixels from.
+priv struct Buffer {
+    id: u32
+    fd: i32
+    w: i32
+    h: i32
+    busy: bool = false
+}
+
+@derive(Copy)
+priv struct Layer {
+    surface: u32 = 0
+    role: u32 = 0
+    viewport: u32 = 0
+    configured: bool = false
+}
+
+priv const POINTER_CURSOR: u32 = 1
+priv const OVERLAY: u32 = 3
+priv const KEYBOARD_EXCLUSIVE: u32 = 1
+
+pub struct Window {
+    priv socket: Socket
+    priv control: i32
+    /// Somebody connected to `control` who has not said anything yet, or -1.
+    priv caller: i32 = -1
+    priv poller: std.sys.Poller
+    priv keys: Keys = Keys {}
+    priv events: Vec<Event> = []
+
+    priv last_id: u32 = 2
+    priv free_ids: Vec<u32> = []
+    // Globals; 0 while missing.
+    priv compositor: u32 = 0
+    priv shm: u32 = 0
+    priv seat: u32 = 0
+    priv layers: u32 = 0
+    priv viewporter: u32 = 0
+    priv scaler: u32 = 0
+    priv cursors: u32 = 0
+    priv keyboard: u32 = 0
+    priv pointer: u32 = 0
+    priv sync: u32 = 0
+
+    priv panel: Layer = Layer {}
+    priv outside: Layer = Layer {}
+    priv panel_scale: u32 = 0
+    priv buffers: Vec<Buffer> = []
+    /// One transparent pixel, stretched over the screen.
+    priv clear: u32 = 0
+    priv starved: bool = false
+    pub scale120: u32 = 120
+
+    priv under: u32 = 0
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv repeat_rate: i32 = 25
+    priv repeat_delay: i32 = 400
+    priv repeat_key: u32 = 0
+    /// When it repeats next, in nanoseconds; 0 for never.
+    priv repeat_at: u64 = 0
+}
+
+priv const REGISTRY: u32 = 2
+
+// What woke us.
+priv const COMPOSITOR: std.sys.Token = std.sys.Token { raw: 1 }
+priv const CONTROL: std.sys.Token = std.sys.Token { raw: 2 }
+priv const CALLER: std.sys.Token = std.sys.Token { raw: 3 }
+
+priv fn Window.id(mut w: Window) -> u32 {
+    if w.free_ids.is_empty() {
+        w.last_id += 1
+        return w.last_id
+    }
+    w.free_ids.pop() ?? 0
+}
+
+/// `Err` says what is missing.
+pub fn Window.open(control: i32) -> Result<Window, str> needs { System } {
+    let name = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-0"
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let .Some(socket) = Socket.open(if name.starts_with("/") { name } else { "$dir/$name" }) else {
+        return .Err("no Wayland display")
+    }
+    let made: Option<std.sys.Poller> = try {
+        let p = std.sys.Poll.open()?
+        std.sys.Poll.register(mut p, socket.fd, COMPOSITOR, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.register(mut p, control, CONTROL, std.sys.Interest.of(.Readable))?
+        .Some(move p)
+    } catch { _ => .None }
+    let .Some(poller) = move made else { return .Err("the kernel refused to watch for events") }
+    let w = Window { socket: move socket, control, poller: move poller }
+    w.socket.request(1, 1, [.U(REGISTRY)])
+    // The first answer lists the globals; the second brings the keyboard and pointer.
+    if !w.settle() || !w.settle() {
+        return .Err("the compositor hung up")
+    }
+    if w.compositor == 0 || w.shm == 0 || w.seat == 0 || w.layers == 0 || w.viewporter == 0 {
+        return .Err("this compositor has no layer-shell support")
+    }
+    .Ok(move w)
+}
+
+/// Wait until the compositor has answered everything sent so far.
+priv fn Window.settle(mut w: Window) -> bool needs { System } {
+    let id = w.id()
+    w.sync = id
+    w.socket.request(1, 0, [.U(id)])
+    while w.sync != 0 {
+        if !w.listen() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn Window.listen(mut w: Window) -> bool needs { System } {
+    if !w.socket.flush() || !w.socket.receive() {
+        return false
+    }
+    w.dispatch()
+}
+
+priv fn Window.dispatch(mut w: Window) -> bool needs { System } {
+    while w.socket.next() is .Some(m) {
+        let message = m
+        if !w.hear(mut message) {
+            return false
+        }
+    }
+    true
+}
+
+/// Act on one event. `false` after a protocol error, which ends the connection.
+priv fn Window.hear(mut w: Window, mut m: Message) -> bool needs { System } {
+    let from = m.object
+    if from == 1 {
+        if m.code == 0 {
+            let object = m.u()
+            let code = m.u()
+            dbg("wayland error $code on object $object: ${m.s()}")
+            return false
+        }
+        w.free_ids.push(m.u())
+    } else if from == REGISTRY {
+        if m.code == 0 {
+            w.global(mut m)
+        }
+    } else if from == w.sync {
+        w.sync = 0
+    } else if from == w.seat {
+        if m.code == 0 {
+            w.devices(m.u())
+        }
+    } else if from == w.keyboard {
+        w.hear_keyboard(mut m)
+    } else if from == w.pointer {
+        w.hear_pointer(mut m)
+    } else if from == w.panel_scale {
+        let scale = m.u()
+        if scale != 0 && scale != w.scale120 {
+            w.scale120 = scale
+            w.events.push(.Redraw)
+        }
+    } else if from == w.panel.role {
+        if m.code == 0 {
+            let serial = m.u()
+            w.socket.request(from, 6, [.U(serial)])
+            w.panel.configured = true
+        } else {
+            w.events.push(.Dismiss)
+        }
+    } else if from == w.outside.role {
+        if m.code == 0 {
+            let serial = m.u()
+            let (wide, high) = (m.i(), m.i())
+            w.socket.request(from, 6, [.U(serial)])
+            if wide > 0 && high > 0 {
+                w.socket.request(w.outside.viewport, 2, [.I(wide), .I(high)])
+            }
+            w.outside.configured = true
+        }
+    } else {
+        for i in 0..w.buffers.len() {
+            if w.buffers[i].id == from {
+                w.buffers[i].busy = false
+                if w.starved {
+                    w.starved = false
+                    w.events.push(.Redraw)
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn Window.global(mut w: Window, mut m: Message) {
+    let name = m.u()
+    let what = m.s()
+    let version = m.u()
+    let want: u32 = match what {
+        "wl_compositor" => 4
+        "wl_shm" | "wp_viewporter" | "wp_fractional_scale_manager_v1" | "wp_cursor_shape_manager_v1" => 1
+        "zwlr_layer_shell_v1" => 4
+        "wl_seat" => if w.seat == 0 { 5 } else { 0 }
+        _ => 0
+    }
+    if want == 0 {
+        return
+    }
+    let id = w.id()
+    w.socket.request(REGISTRY, 0, [.U(name), .S(what.clone()), .U(if version < want { version } else { want }), .U(id)])
+    match what {
+        "wl_compositor" => w.compositor = id
+        "wl_shm" => w.shm = id
+        "wp_viewporter" => w.viewporter = id
+        "wp_fractional_scale_manager_v1" => w.scaler = id
+        "wp_cursor_shape_manager_v1" => w.cursors = id
+        "zwlr_layer_shell_v1" => w.layers = id
+        _ => w.seat = id
+    }
+}
+
+priv fn Window.devices(mut w: Window, has: u32) needs { System } {
+    if has & 1 != 0 && w.pointer == 0 {
+        w.pointer = w.id()
+        w.socket.request(w.seat, 0, [.U(w.pointer)])
+    } else if has & 1 == 0 && w.pointer != 0 {
+        w.socket.request(w.pointer, 1, [])
+        w.pointer = 0
+        w.under = 0
+    }
+    if has & 2 != 0 && w.keyboard == 0 {
+        w.keyboard = w.id()
+        w.socket.request(w.seat, 1, [.U(w.keyboard)])
+    } else if has & 2 == 0 && w.keyboard != 0 {
+        w.socket.request(w.keyboard, 0, [])
+        w.keyboard = 0
+        w.repeat_stop()
+    }
+}
+
+// ---- input
+
+priv fn Window.hear_keyboard(mut w: Window, mut m: Message) needs { System } {
+    match m.code {
+        0 => {
+            let format = m.u()
+            let size = m.u().to_u64()
+            if w.socket.got_files.is_empty() {
+                return
+            }
+            let file = std.os.from_raw(w.socket.got_files.remove(0) ?? -1)
+            if format == 1 && size > 1 && size < 1 << 24 {
+                let text = std.bytes.Bytes.new()
+                let n = std.sys.Fs.read_at(file, 0, size, mut text) ?? 0
+                if n > 0 {
+                    w.repeat_stop()
+                    w.keys.load((move text).into_vec())
+                }
+            }
+            std.sys.Fs.close(move file) ?? ()
+        }
+        2 => w.repeat_stop()
+        3 => {
+            let _ = m.u()
+            let _ = m.u()
+            let key = m.u()
+            if m.u() == 1 {
+                w.press(key)
+                if w.keys.repeats(key) {
+                    w.repeat_start(key)
+                }
+            } else if key == w.repeat_key {
+                w.repeat_stop()
+            }
+        }
+        4 => {
+            let _ = m.u()
+            let (down, latched, locked, group) = (m.u(), m.u(), m.u(), m.u())
+            w.keys.hold(down | latched | locked, group)
+        }
+        5 => {
+            w.repeat_rate = m.i()
+            w.repeat_delay = m.i()
+        }
+        _ => {}
+    }
+}
+
+priv fn Window.press(mut w: Window, key: u32) needs { System } {
+    if w.keys.press(key) is .Some(e) {
+        w.events.push(e)
+    }
+}
+
+priv fn Window.repeat_start(mut w: Window, key: u32) needs { System } {
+    if w.repeat_rate <= 0 || w.repeat_delay < 0 {
+        return
+    }
+    w.repeat_key = key
+    w.repeat_at = std.sys.Clock.now() + w.repeat_delay.to_u64() * 1_000_000
+}
+
+priv fn Window.repeat_stop(mut w: Window) { w.repeat_at = 0 }
+
+priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
+    match m.code {
+        0 => {
+            let serial = m.u()
+            w.under = m.u()
+            w.x = m.fixed()
+            w.y = m.fixed()
+            if w.cursors != 0 {
+                let shape = w.id()
+                w.socket.request(w.cursors, 1, [.U(shape), .U(w.pointer)])
+                w.socket.request(shape, 1, [.U(serial), .U(POINTER_CURSOR)])
+                w.socket.request(shape, 0, [])
+            }
+        }
+        1 => w.under = 0
+        2 => {
+            let _ = m.u()
+            w.x = m.fixed()
+            w.y = m.fixed()
+            if w.under != 0 && w.under == w.panel.surface {
+                w.events.push(.Move { x: w.x, y: w.y })
+            }
+        }
+        3 => {
+            let _ = m.u()
+            let _ = m.u()
+            let button = m.u()
+            if m.u() != 1 || w.under == 0 {
+                return
+            }
+            if w.under == w.outside.surface {
+                w.events.push(.Dismiss)
+            } else if button == 0x110 {
+                w.events.push(.Click { x: w.x, y: w.y })
+            }
+        }
+        4 => {
+            let _ = m.u()
+            if m.u() == 0 && w.under != 0 && w.under == w.panel.surface {
+                w.events.push(.Scroll(m.fixed()))
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- the panel
+
+priv fn Window.layer(mut w: Window, name: str) -> Layer {
+    let l = Layer { surface: w.id(), role: w.id(), viewport: w.id() }
+    w.socket.request(w.compositor, 0, [.U(l.surface)])
+    w.socket.request(w.layers, 0, [.U(l.role), .U(l.surface), .U(0), .U(OVERLAY), .S(name.clone())])
+    w.socket.request(w.viewporter, 1, [.U(l.viewport), .U(l.surface)])
+    // Ignore the space bars reserve.
+    w.socket.request(l.role, 2, [.I(-1)])
+    l
+}
+
+priv fn Window.layer_drop(mut w: Window, l: Layer) {
+    if l.surface != 0 {
+        w.socket.request(l.viewport, 0, [])
+        w.socket.request(l.role, 7, [])
+        w.socket.request(l.surface, 0, [])
+    }
+}
+
+priv fn Window.commit(mut w: Window, l: Layer, buffer: u32, wide: i32, high: i32) {
+    w.socket.request(l.surface, 1, [.U(buffer), .I(0), .I(0)])
+    w.socket.request(l.surface, 9, [.I(0), .I(0), .I(wide), .I(high)])
+    w.socket.request(l.surface, 6, [])
+}
+
+/// Put up both surfaces, `wide` by `high` logical units. `margin` on each side belongs to the
+/// shadow and lets clicks through. Nothing shows until `present`. `false` if refused.
+pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool needs { System } {
+    w.outside = w.layer("bloodcast-outside")
+    w.socket.request(w.outside.role, 1, [.U(15)])
+    w.socket.request(w.outside.surface, 6, [])
+
+    w.panel = w.layer("bloodcast")
+    w.socket.request(w.panel.role, 0, [.U(wide.to_u32()), .U(high.to_u32())])
+    w.socket.request(w.panel.role, 4, [.U(KEYBOARD_EXCLUSIVE)])
+    w.socket.request(w.panel.viewport, 2, [.I(wide), .I(high)])
+    let solid = w.id()
+    w.socket.request(w.compositor, 1, [.U(solid)])
+    w.socket.request(solid, 1, [.I(margin), .I(margin), .I(wide - 2 * margin), .I(high - 2 * margin)])
+    w.socket.request(w.panel.surface, 5, [.U(solid)])
+    w.socket.request(solid, 0, [])
+    if w.scaler != 0 {
+        w.panel_scale = w.id()
+        w.socket.request(w.scaler, 1, [.U(w.panel_scale), .U(w.panel.surface)])
+    }
+    w.socket.request(w.panel.surface, 6, [])
+    if !w.settle() || !w.panel.configured {
+        w.hide()
+        return false
+    }
+    if w.clear == 0 && w.buffer(1, 1) is .Some(b) {
+        w.clear = b.id
+        bloodcast.sys.close(b.fd)
+    }
+    if w.outside.configured && w.clear != 0 {
+        w.commit(w.outside, w.clear, 1, 1)
+    }
+    true
+}
+
+pub fn Window.hide(mut w: Window) needs { System } {
+    if w.panel.surface == 0 {
+        return
+    }
+    w.repeat_stop()
+    w.keys.reset()
+    if w.panel_scale != 0 {
+        w.socket.request(w.panel_scale, 0, [])
+    }
+    w.layer_drop(w.panel)
+    w.layer_drop(w.outside)
+    for b in w.buffers {
+        w.socket.request(b.id, 0, [])
+        bloodcast.sys.close(b.fd)
+    }
+    w.buffers.clear()
+    w.panel = Layer {}
+    w.outside = Layer {}
+    w.panel_scale = 0
+    w.under = 0
+    w.starved = false
+    let _ = w.socket.flush()
+}
+
+/// A file in memory that has no name once it is open, shared with the compositor.
+priv fn Window.buffer(mut w: Window, wide: i32, high: i32) -> Option<Buffer> needs { System } {
+    let size = wide * high * 4
+    let path = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/dev/shm"}/bloodcast-frame-${std.sys.Clock.now()}"
+    let made: Option<i32> = try {
+        let file = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+        std.sys.Fs.remove(path) ?? ()
+        std.sys.Fs.truncate(file, size.to_u64()) ?? ()
+        .Some(std.os.into_raw(move file))
+    } catch { _ => .None }
+    let .Some(fd) = made else { return .None }
+    let pool = w.id()
+    let id = w.id()
+    w.socket.request(w.shm, 0, [.U(pool), .Fd(fd), .I(size)])
+    // Format 0: premultiplied ARGB.
+    w.socket.request(pool, 0, [.U(id), .I(0), .I(wide), .I(high), .I(wide * 4), .U(0)])
+    w.socket.request(pool, 1, [])
+    // Sent now, because the caller may close `fd`.
+    let _ = w.socket.flush()
+    .Some(Buffer { id, fd, w: wide, h: high })
+}
+
+/// Show a finished frame. When no buffer is free, `.Redraw` follows as soon as one is.
+///
+/// Every frame is sent whole: compositors give buffers back at different times, so what a buffer
+/// still holds says nothing about what is on screen.
+pub fn Window.present(mut w: Window, pixels: Vec<u32>, wide: i32, high: i32) needs { System } {
+    if w.panel.surface == 0 {
+        return
+    }
+    let at = w.buffers.len()
+    for i in 0..w.buffers.len() {
+        if !w.buffers[i].busy {
+            at = i
+            break
+        }
+    }
+    if at == w.buffers.len() {
+        if at == 3 {
+            w.starved = true
+            return
+        }
+        let .Some(b) = w.buffer(wide, high) else { return }
+        w.buffers.push(b)
+    } else if w.buffers[at].w != wide || w.buffers[at].h != high {
+        w.socket.request(w.buffers[at].id, 0, [])
+        bloodcast.sys.close(w.buffers[at].fd)
+        let .Some(b) = w.buffer(wide, high) else {
+            let _ = try w.buffers.remove(at)
+            return
+        }
+        w.buffers[at] = b
+    }
+    let bytes = std.bytes.Bytes.with_capacity(pixels.len() * 4)
+    for p in pixels {
+        bytes.push_u32_le(p)
+    }
+    let file = std.os.from_raw(w.buffers[at].fd)
+    let done: u64 = 0
+    while done < bytes.len() {
+        let n = std.sys.Fs.write_at(file, done, bytes.view_range(done, bytes.len())) ?? 0
+        if n == 0 {
+            break
+        }
+        done += n
+    }
+    let _ = std.os.into_raw(move file)
+    w.buffers[at].busy = true
+    let id = w.buffers[at].id
+    w.commit(w.panel, id, wide, high)
+    let _ = w.socket.flush()
+}
+
+// ---- waiting
+
+/// Sleep until something happens and hand it over; nothing runs while idle. `.None` when the
+/// compositor is gone.
+pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
+    if w.events.is_empty() {
+        if !w.socket.flush() {
+            return .None
+        }
+        let now = std.sys.Clock.now()
+        let limit: Option<u64> = if w.repeat_at == 0 { .None } else if w.repeat_at > now { .Some(w.repeat_at - now) } else { .Some(0) }
+        let ready: Vec<std.sys.PollEvent> = []
+        // A signal ends the wait early, which does no harm.
+        let _ = std.sys.Poll.wait(mut w.poller, mut ready, limit) ?? 0
+        for e in ready {
+            if e.token == COMPOSITOR {
+                if !w.listen() {
+                    return .None
+                }
+            } else if e.token == CONTROL {
+                w.answer()
+            } else if e.token == CALLER {
+                w.hear_caller()
+            }
+        }
+        if w.repeat_at != 0 && std.sys.Clock.now() >= w.repeat_at {
+            w.repeat_at = std.sys.Clock.now() + 1_000_000_000 / w.repeat_rate.to_u64()
+            let key = w.repeat_key
+            w.press(key)
+        }
+    }
+    .Some(std.mem.take(mut w.events))
+}
+
+/// Somebody connected. They may take their time, so we wait for their letter with everything else.
+priv fn Window.answer(mut w: Window) needs { System } {
+    if bloodcast.sys.control_accept(w.control) is .Some(fd) {
+        if w.caller >= 0 {
+            std.sys.Poll.deregister(mut w.poller, w.caller) ?? ()
+            bloodcast.sys.close(w.caller)
+        }
+        w.caller = fd
+        std.sys.Poll.register(mut w.poller, fd, CALLER, std.sys.Interest.of(.Readable)) ?? ()
+    }
+}
+
+priv fn Window.hear_caller(mut w: Window) needs { System } {
+    if w.caller < 0 {
+        return
+    }
+    std.sys.Poll.deregister(mut w.poller, w.caller) ?? ()
+    let said = bloodcast.sys.control_read(w.caller)
+    w.caller = -1
+    if said is .Some(letter) {
+        w.events.push(.Command(letter))
+    }
+}

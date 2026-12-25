@@ -1,0 +1,382 @@
+/// Reads TrueType fonts, including variable ones, and gives glyph outlines in font units.
+///
+/// Fonts are files from anywhere, so every read goes through helpers that answer 0 past the end: a
+/// damaged font draws wrong shapes at worst.
+namespace bloodcast.draw
+
+@derive(Copy)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+    /// On the outline, rather than pulling a curve towards it.
+    pub on: bool
+    /// The last point of its contour.
+    pub last: bool
+}
+
+pub struct Outline {
+    pub points: Vec<Point> = []
+    pub advance: f32 = 0.0
+}
+
+pub struct Font {
+    priv data: Vec<u8>
+    /// Units per em.
+    pub units: f32
+    /// Where each table starts; 0 for a missing one.
+    priv glyf: u64
+    priv loca: u64
+    priv hmtx: u64
+    priv gvar: u64
+    priv gpos: u64
+    priv letters: u64
+    priv long_loca: bool
+    priv glyphs: u64
+    priv metrics: u64
+    /// Where this copy sits on each axis of a variable font, -1 to 1.
+    priv at: Vec<f32> = []
+    /// The `GPOS` subtables that move pairs of letters together.
+    priv pairs: Vec<u64> = []
+}
+
+priv fn u8_at(b: Vec<u8>, at: u64) -> u64 { if at < b.len() { b[at].to_u64() } else { 0 } }
+priv fn u16_at(b: Vec<u8>, at: u64) -> u64 { (u8_at(b, at) << 8) | u8_at(b, at + 1) }
+priv fn u32_at(b: Vec<u8>, at: u64) -> u64 { (u16_at(b, at) << 16) | u16_at(b, at + 2) }
+priv fn i8_at(b: Vec<u8>, at: u64) -> i32 {
+    let v = u8_at(b, at).to_i32()
+    if v >= 0x80 { v - 0x100 } else { v }
+}
+priv fn i16_at(b: Vec<u8>, at: u64) -> i32 {
+    let v = u16_at(b, at).to_i32()
+    if v >= 0x8000 { v - 0x10000 } else { v }
+}
+/// A signed number with 14 bits after the point.
+priv fn f2_at(b: Vec<u8>, at: u64) -> f32 { i16_at(b, at).to_f32() / 16384.0 }
+
+/// The number a table's four letter name reads as.
+priv fn tag(name: str) -> u64 {
+    (name.byte(0).to_u64() << 24) | (name.byte(1).to_u64() << 16) | (name.byte(2).to_u64() << 8) | name.byte(3).to_u64()
+}
+
+/// Where a font starts: collections hold several, and the first one will do.
+pub fn font_start(b: Vec<u8>) -> u64 { if u32_at(b, 0) == tag("ttcf") { u32_at(b, 12) } else { 0 } }
+
+/// Position and length of a table, or zeros.
+pub fn table(b: Vec<u8>, name: str) -> (u64, u64) {
+    let start = font_start(b)
+    let want = tag(name)
+    for i in 0..u16_at(b, start + 4) {
+        let entry = start + 12 + i * 16
+        if u32_at(b, entry) == want {
+            return (u32_at(b, entry + 8), u32_at(b, entry + 12))
+        }
+    }
+    (0, 0)
+}
+
+// ---- letters
+
+/// The best Unicode part of a `cmap` table, or 0.
+pub fn letters_in(b: Vec<u8>, cmap: u64) -> u64 {
+    let found: u64 = 0
+    for i in 0..u16_at(b, cmap + 2) {
+        let entry = cmap + 4 + i * 8
+        let platform = u16_at(b, entry)
+        let kind = u16_at(b, entry + 2)
+        let part = cmap + u32_at(b, entry + 4)
+        let format = u16_at(b, part)
+        if platform == 0 || (platform == 3 && (kind == 1 || kind == 10)) {
+            if format == 12 {
+                return part
+            }
+            if format == 4 {
+                found = part
+            }
+        }
+    }
+    found
+}
+
+/// The glyph for a letter, or 0.
+pub fn glyph_in(b: Vec<u8>, part: u64, letter: u32) -> u64 {
+    let c = letter.to_u64()
+    if part == 0 {
+        return 0
+    }
+    if u16_at(b, part) == 12 {
+        let (low, high) = (0u64, u32_at(b, part + 12))
+        while low < high {
+            let middle = (low + high) / 2
+            let run = part + 16 + middle * 12
+            if c < u32_at(b, run) {
+                high = middle
+            } else if c > u32_at(b, run + 4) {
+                low = middle + 1
+            } else {
+                return u32_at(b, run + 8) + c - u32_at(b, run)
+            }
+        }
+        return 0
+    }
+    if c > 0xffff {
+        return 0
+    }
+    let size = u16_at(b, part + 6)
+    let ends = part + 14
+    let (low, high) = (0u64, size / 2)
+    while low < high {
+        let middle = (low + high) / 2
+        if u16_at(b, ends + middle * 2) < c { low = middle + 1 } else { high = middle }
+    }
+    let start = ends + size + 2 + low * 2
+    if low >= size / 2 || c < u16_at(b, start) {
+        return 0
+    }
+    let shift = u16_at(b, start + size)
+    let range = u16_at(b, start + size * 2)
+    if range == 0 {
+        return (c + shift) & 0xffff
+    }
+    let glyph = u16_at(b, start + size * 2 + range + (c - u16_at(b, start)) * 2)
+    if glyph == 0 { 0 } else { (glyph + shift) & 0xffff }
+}
+
+// ---- opening
+
+/// `.None` for anything but TrueType outlines.
+pub fn Font.open(move data: Vec<u8>, weight: i32) -> Option<Font> {
+    let head = table(data, "head").0
+    let glyf = table(data, "glyf").0
+    let loca = table(data, "loca").0
+    let hmtx = table(data, "hmtx").0
+    let letters = letters_in(data, table(data, "cmap").0)
+    let units = u16_at(data, head + 18)
+    if head == 0 || glyf == 0 || loca == 0 || hmtx == 0 || letters == 0 || units == 0 {
+        return .None
+    }
+    let long_loca = u16_at(data, head + 50) != 0
+    let glyphs = u16_at(data, table(data, "maxp").0 + 4)
+    let metrics = u16_at(data, table(data, "hhea").0 + 34)
+    let gvar = table(data, "gvar").0
+    let gpos = table(data, "GPOS").0
+    let f = Font { data: move data, units: units.to_f32(), glyf, loca, hmtx, gvar, gpos, letters, long_loca, glyphs, metrics }
+    f.at = f.place(weight)
+    f.pairs = f.kerning()
+    .Some(move f)
+}
+
+/// Turn a weight into a position on the font's axes; the other axes stay where the font likes them.
+priv fn Font.place(f: Font, weight: i32) -> Vec<f32> {
+    let b = f.data
+    let fvar = table(b, "fvar").0
+    let out: Vec<f32> = []
+    if fvar == 0 {
+        return out
+    }
+    let avar = table(b, "avar").0
+    let map = avar + 8
+    for i in 0..u16_at(b, fvar + 8) {
+        let axis = fvar + u16_at(b, fvar + 4) + i * u16_at(b, fvar + 10)
+        // 16.16 fixed point; whole numbers are enough here.
+        let (least, usual, most) = (i16_at(b, axis + 4), i16_at(b, axis + 8), i16_at(b, axis + 12))
+        let v: f32 = 0.0
+        if u32_at(b, axis) == tag("wght") {
+            if weight < usual && least < usual {
+                v = (if weight < least { least } else { weight } - usual).to_f32() / (usual - least).to_f32()
+            } else if weight > usual && most > usual {
+                v = (if weight > most { most } else { weight } - usual).to_f32() / (most - usual).to_f32()
+            }
+        }
+        if avar != 0 {
+            let n = u16_at(b, map)
+            let bent = v
+            for k in 1..n {
+                let (from, to) = (map + 2 + (k - 1) * 4, map + 2 + k * 4)
+                let (x0, x1) = (f2_at(b, from), f2_at(b, to))
+                if v >= x0 && v <= x1 && x1 > x0 {
+                    let (y0, y1) = (f2_at(b, from + 2), f2_at(b, to + 2))
+                    bent = y0 + (y1 - y0) * (v - x0) / (x1 - x0)
+                }
+            }
+            v = bent
+            map += 2 + n * 4
+        }
+        out.push(v)
+    }
+    out
+}
+
+pub fn Font.glyph(f: Font, letter: u32) -> u64 { glyph_in(f.data, f.letters, letter) }
+
+// ---- outlines
+
+/// The shape of a glyph, with its left edge and advance already adjusted for the weight.
+pub fn Font.outline(f: Font, glyph: u64) -> Outline { f.shape(glyph, 0) }
+
+priv fn Font.shape(f: Font, glyph: u64, depth: u64) -> Outline {
+    if glyph >= f.glyphs || depth > 5 {
+        return Outline {}
+    }
+    let b = f.data
+    let known = if glyph < f.metrics || f.metrics == 0 { glyph } else { f.metrics - 1 }
+    let advance = u16_at(b, f.hmtx + known * 4).to_f32()
+    let bearing = if glyph < f.metrics { i16_at(b, f.hmtx + glyph * 4 + 2) } else { i16_at(b, f.hmtx + f.metrics * 4 + (glyph - f.metrics) * 2) }
+    let (from, to) = if f.long_loca {
+        (u32_at(b, f.loca + glyph * 4), u32_at(b, f.loca + glyph * 4 + 4))
+    } else {
+        (u16_at(b, f.loca + glyph * 2) * 2, u16_at(b, f.loca + glyph * 2 + 2) * 2)
+    }
+    let g = f.glyf + from
+    let empty = to <= from
+    let contours = if empty { 0 } else { i16_at(b, g) }
+    let points: Vec<Point> = []
+    let parts: Vec<Part> = []
+    if contours > 0 {
+        points = simple(b, g, contours.to_u64())
+    } else if contours < 0 {
+        parts = composite(b, g)
+        for p in parts {
+            points.push(Point { x: p.x, y: p.y, on: true, last: false })
+        }
+    }
+    let real = points.len()
+    let left = if empty { 0.0 } else { (i16_at(b, g + 2) - bearing).to_f32() }
+    // Four extra points carry the metrics, so that weights can move those too.
+    points.push(Point { x: left, y: 0.0, on: true, last: true })
+    points.push(Point { x: left + advance, y: 0.0, on: true, last: true })
+    points.push(Point { x: 0.0, y: 0.0, on: true, last: true })
+    points.push(Point { x: 0.0, y: 0.0, on: true, last: true })
+    if f.gvar != 0 && f.at.any(|v| v != 0.0) {
+        f.vary(glyph, mut points, contours > 0)
+    }
+    let start = points[real].x
+    let out = Outline { advance: points[real + 1].x - start }
+    if contours > 0 {
+        for i in 0..real {
+            out.points.push(Point { x: points[i].x - start, ..points[i] })
+        }
+    }
+    for i in 0..parts.len() {
+        let p = parts[i]
+        // The part's own left edge does not count; only its outline is borrowed.
+        let inner = f.shape(p.glyph, depth + 1)
+        let own = f.edge(p.glyph)
+        for q in inner.points {
+            let x = q.x + own
+            out.points.push(Point {
+                x: x * p.xx + q.y * p.yx + points[i].x - start
+                y: x * p.xy + q.y * p.yy + points[i].y
+                on: q.on
+                last: q.last
+            })
+        }
+    }
+    out
+}
+
+/// How far the outline of a glyph was moved to put its left edge where the metrics want it. Only
+/// fonts whose outlines and metrics disagree have any.
+priv fn Font.edge(f: Font, glyph: u64) -> f32 {
+    let b = f.data
+    let from = if f.long_loca { u32_at(b, f.loca + glyph * 4) } else { u16_at(b, f.loca + glyph * 2) * 2 }
+    let bearing = if glyph < f.metrics { i16_at(b, f.hmtx + glyph * 4 + 2) } else { i16_at(b, f.hmtx + f.metrics * 4 + (glyph - f.metrics) * 2) }
+    (i16_at(b, f.glyf + from + 2) - bearing).to_f32()
+}
+
+priv fn simple(b: Vec<u8>, g: u64, contours: u64) -> Vec<Point> {
+    let n = u16_at(b, g + 10 + (contours - 1) * 2) + 1
+    let p = g + 10 + contours * 2
+    p += 2 + u16_at(b, p)
+    let flags: Vec<u64> = []
+    while flags.len() < n {
+        let flag = u8_at(b, p)
+        p += 1
+        flags.push(flag)
+        if flag & 8 != 0 {
+            for _ in 0..u8_at(b, p) {
+                flags.push(flag)
+            }
+            p += 1
+        }
+    }
+    let points: Vec<Point> = []
+    let v: i32 = 0
+    for i in 0..n {
+        if flags[i] & 2 != 0 {
+            let d = u8_at(b, p).to_i32()
+            p += 1
+            v += if flags[i] & 16 != 0 { d } else { 0 - d }
+        } else if flags[i] & 16 == 0 {
+            v += i16_at(b, p)
+            p += 2
+        }
+        points.push(Point { x: v.to_f32(), y: 0.0, on: flags[i] & 1 != 0, last: false })
+    }
+    v = 0
+    for i in 0..n {
+        if flags[i] & 4 != 0 {
+            let d = u8_at(b, p).to_i32()
+            p += 1
+            v += if flags[i] & 32 != 0 { d } else { 0 - d }
+        } else if flags[i] & 32 == 0 {
+            v += i16_at(b, p)
+            p += 2
+        }
+        points[i].y = v.to_f32()
+    }
+    for i in 0..contours {
+        let end = u16_at(b, g + 10 + i * 2)
+        if end < n {
+            points[end].last = true
+        }
+    }
+    points
+}
+
+/// Another glyph used inside this one.
+@derive(Copy)
+priv struct Part { glyph: u64, x: f32, y: f32, xx: f32 = 1.0, xy: f32 = 0.0, yx: f32 = 0.0, yy: f32 = 1.0 }
+
+priv fn composite(b: Vec<u8>, g: u64) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    let p = g + 10
+    while parts.len() < 64 {
+        let flags = u16_at(b, p)
+        let part = Part { glyph: u16_at(b, p + 2), x: 0.0, y: 0.0 }
+        p += 4
+        let offsets = flags & 2 != 0
+        if flags & 1 != 0 {
+            if offsets {
+                part.x = i16_at(b, p).to_f32()
+                part.y = i16_at(b, p + 2).to_f32()
+            }
+            p += 4
+        } else {
+            if offsets {
+                part.x = i8_at(b, p).to_f32()
+                part.y = i8_at(b, p + 1).to_f32()
+            }
+            p += 2
+        }
+        if flags & 8 != 0 {
+            part.xx = f2_at(b, p)
+            part.yy = part.xx
+            p += 2
+        } else if flags & 0x40 != 0 {
+            part.xx = f2_at(b, p)
+            part.yy = f2_at(b, p + 2)
+            p += 4
+        } else if flags & 0x80 != 0 {
+            part.xx = f2_at(b, p)
+            part.xy = f2_at(b, p + 2)
+            part.yx = f2_at(b, p + 4)
+            part.yy = f2_at(b, p + 6)
+            p += 8
+        }
+        parts.push(part)
+        if flags & 0x20 == 0 {
+            break
+        }
+    }
+    parts
+}

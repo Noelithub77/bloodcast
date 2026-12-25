@@ -1,0 +1,114 @@
+/// Moves pairs such as "Av" together (the `kern` feature of the `GPOS` table).
+namespace bloodcast.draw
+
+/// The subtables that adjust pairs.
+pub fn Font.kerning(f: Font) -> Vec<u64> {
+    let b = f.data
+    let out: Vec<u64> = []
+    if f.gpos == 0 {
+        return out
+    }
+    let features = f.gpos + u16_at(b, f.gpos + 6)
+    let lookups = f.gpos + u16_at(b, f.gpos + 8)
+    for i in 0..u16_at(b, features) {
+        if u32_at(b, features + 2 + i * 6) != tag("kern") {
+            continue
+        }
+        let feature = features + u16_at(b, features + 6 + i * 6)
+        for k in 0..u16_at(b, feature + 2) {
+            let lookup = lookups + u16_at(b, lookups + 2 + u16_at(b, feature + 4 + k * 2) * 2)
+            for j in 0..u16_at(b, lookup + 4) {
+                let sub = lookup + u16_at(b, lookup + 6 + j * 2)
+                let kind = u16_at(b, lookup)
+                if kind == 9 {
+                    kind = u16_at(b, sub + 2)
+                    sub += u32_at(b, sub + 4)
+                }
+                if kind == 2 {
+                    out.push(sub)
+                }
+            }
+        }
+        // Every script lists the same feature again.
+        return out
+    }
+    out
+}
+
+priv fn covered(b: Vec<u8>, at: u64, glyph: u64) -> Option<u64> {
+    let ranges = u16_at(b, at) == 2
+    let (low, high) = (0u64, u16_at(b, at + 2))
+    while low < high {
+        let middle = (low + high) / 2
+        let entry = at + 4 + middle * (if ranges { 6 } else { 2 })
+        let (first, last) = (u16_at(b, entry), u16_at(b, if ranges { entry + 2 } else { entry }))
+        if glyph < first {
+            high = middle
+        } else if glyph > last {
+            low = middle + 1
+        } else {
+            return .Some(if ranges { u16_at(b, entry + 4) + glyph - first } else { middle })
+        }
+    }
+    .None
+}
+
+priv fn class_of(b: Vec<u8>, at: u64, glyph: u64) -> u64 {
+    if u16_at(b, at) == 1 {
+        let first = u16_at(b, at + 2)
+        return if glyph >= first && glyph - first < u16_at(b, at + 4) { u16_at(b, at + 6 + (glyph - first) * 2) } else { 0 }
+    }
+    let (low, high) = (0u64, u16_at(b, at + 2))
+    while low < high {
+        let middle = (low + high) / 2
+        let entry = at + 4 + middle * 6
+        if glyph < u16_at(b, entry) {
+            high = middle
+        } else if glyph > u16_at(b, entry + 2) {
+            low = middle + 1
+        } else {
+            return u16_at(b, entry + 4)
+        }
+    }
+    0
+}
+
+/// How many bytes of a value record the bits in `kinds` stand for.
+priv fn value_size(kinds: u64) -> u64 {
+    let n: u64 = 0
+    for bit in 0..8u64 {
+        n += ((kinds >> bit) & 1) * 2
+    }
+    n
+}
+
+/// How much closer `right` goes to `left`, in font units; mostly negative.
+pub fn Font.kern(f: Font, left: u64, right: u64) -> f32 {
+    let b = f.data
+    for s in f.pairs {
+        let .Some(index) = covered(b, s + u16_at(b, s + 2), left) else { continue }
+        let (kinds, others) = (u16_at(b, s + 4), u16_at(b, s + 6))
+        let step = value_size(kinds) + value_size(others)
+        // The advance comes after the two placements.
+        let skip = value_size(kinds & 3)
+        if u16_at(b, s) == 1 {
+            let set = s + u16_at(b, s + 10 + index * 2)
+            let (low, high) = (0u64, u16_at(b, set))
+            while low < high {
+                let middle = (low + high) / 2
+                let entry = set + 2 + middle * (step + 2)
+                let glyph = u16_at(b, entry)
+                if glyph == right {
+                    return if kinds & 4 != 0 { i16_at(b, entry + 2 + skip).to_f32() } else { 0.0 }
+                }
+                if glyph < right { low = middle + 1 } else { high = middle }
+            }
+        } else {
+            let row = class_of(b, s + u16_at(b, s + 8), left)
+            let column = class_of(b, s + u16_at(b, s + 10), right)
+            let entry = s + 16 + (row * u16_at(b, s + 14) + column) * step
+            return if kinds & 4 != 0 { i16_at(b, entry + skip).to_f32() } else { 0.0 }
+        }
+    }
+    0.0
+}

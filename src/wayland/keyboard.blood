@@ -1,0 +1,58 @@
+/// The keyboard as it is right now: the layout, the modifiers held, and a letter being composed.
+namespace bloodcast.wayland
+
+pub const CTRL: u32 = 1
+pub const ALT: u32 = 2
+pub const SHIFT: u32 = 4
+pub const SUPER: u32 = 8
+
+pub struct Keys {
+    priv map: Keymap = Keymap {}
+    priv compose: Compose = Compose {}
+    priv mods: u32 = 0
+    priv group: u32 = 0
+}
+
+pub fn Keys.load(mut k: Keys, layout: Vec<u8>) {
+    k.map = Keymap.read(layout, Symbols.new())
+}
+
+pub fn Keys.hold(mut k: Keys, mods: u32, group: u32) {
+    k.mods = mods
+    k.group = group
+}
+
+pub fn Keys.reset(mut k: Keys) { k.compose.reset() }
+
+// Layouts number keys 8 higher than the kernel does.
+priv fn Keys.symbol(k: Keys, key: u32) -> Symbol { k.map.meaning(key + 8, k.mods, k.group) }
+
+/// Everything repeats except modifiers and dead keys.
+pub fn Keys.repeats(k: Keys, key: u32) -> bool {
+    let code = k.symbol(key).code
+    code != 0 && !(code >= 0xffe1 && code <= 0xffee) && !(code >= 0xfe00 && code <= 0xfe93) && code != 0xff7f && code != 0xff20
+}
+
+/// What pressing `key` means, or `.None` halfway through a composed letter.
+pub fn Keys.press(mut k: Keys, key: u32) -> Option<Event> needs { std.sys.Fs, std.sys.Env } {
+    let s = k.symbol(key)
+    if s.code == 0 {
+        return .None
+    }
+    let mods: u32 = 0
+    if k.mods & CONTROL_BIT != 0 { mods |= CTRL }
+    if k.mods & k.map.alt != 0 { mods |= ALT }
+    if k.mods & SHIFT_BIT != 0 { mods |= SHIFT }
+    if k.mods & k.map.logo != 0 { mods |= SUPER }
+    match k.compose.press(s) {
+        .Wait => .None
+        .Text(typed) => .Some(.Key { sym: 0, mods, typed })
+        .No => {
+            let typed = ""
+            if s.letter >= 32 && mods & (CTRL | SUPER) == 0 {
+                typed = std.text.from_scalar(s.letter)
+            }
+            .Some(.Key { sym: s.code, mods, typed })
+        }
+    }
+}

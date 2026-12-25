@@ -1,0 +1,63 @@
+namespace bloodcast.launcher
+
+priv const BACKSPACE: u32 = 0xff08
+priv const LEFT: u32 = 0xff51
+priv const UP: u32 = 0xff52
+priv const DOWN: u32 = 0xff54
+priv const ESCAPE: u32 = 0xff1b
+
+priv fn with(titles: Vec<str>) -> Launcher {
+    let items: Vec<Item> = []
+    for t in titles {
+        items.push(Item { id: t.clone(), title: t.clone(), kind: "Command", verb: "Run" })
+    }
+    Launcher.new(move items)
+}
+
+test "deleting removes whole letters, not bytes" {
+    let l = with(["Café"])
+    let _ = l.key(0, 0, "caf")
+    let _ = l.key(0, 0, "é")
+    let _ = l.key(0, 0, "x")
+    let _ = l.key(LEFT, 0, "")
+    let _ = l.key(BACKSPACE, 0, "")
+    assert l.view.query == "cafx"
+    assert l.view.caret == 3
+}
+
+test "ctrl and backspace deletes one word and the spaces after it" {
+    let l = with(["A"])
+    let _ = l.key(0, 0, "one two  ")
+    let _ = l.key(BACKSPACE, bloodcast.wayland.CTRL, "")
+    assert l.view.query == "one "
+}
+
+test "escape clears the search before it closes" {
+    let l = with(["A"])
+    let _ = l.key(0, 0, "zzz")
+    assert l.key(ESCAPE, 0, "") == .Redraw
+    assert l.view.query.is_empty() && l.view.rows.len() == 1
+    assert l.key(ESCAPE, 0, "") == .Hide
+}
+
+test "enter does nothing when nothing matches" {
+    let l = with(["A"])
+    let _ = l.key(0, 0, "zzz")
+    assert l.enter() == .None
+    assert l.key(DOWN, 0, "") == .None
+}
+
+test "the selection goes round the ends and stays in sight" {
+    let l = with(["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"])
+    let _ = l.key(UP, 0, "")
+    assert l.view.selected == 9 && l.view.first == 2
+    let _ = l.key(DOWN, 0, "")
+    assert l.view.selected == 0 && l.view.first == 0
+}
+
+test "shortcuts with ctrl or super type nothing" {
+    let l = with(["A"])
+    assert l.key('k', bloodcast.wayland.CTRL, "k") == .None
+    assert l.key('k', bloodcast.wayland.SUPER, "k") == .None
+    assert l.view.query.is_empty()
+}

@@ -1,0 +1,65 @@
+/// `bloodcast toggle` and friends: one letter to the copy that is already running.
+namespace bloodcast.sys
+
+pub bundle Files = { std.sys.Fs, std.sys.Net }
+pub bundle Sockets = { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env }
+
+priv fn control_path() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/bloodcast.sock"
+}
+
+/// A connected socket, which the caller closes with `close`.
+pub fn connect(path: str) -> Option<i32> needs { std.sys.Unix } {
+    try { .Some(std.os.into_raw(std.sys.Unix.connect(path)?)) } catch { _ => .None }
+}
+
+pub fn close(fd: i32) needs { std.sys.Net } {
+    std.sys.Net.close(std.os.from_raw(fd)) ?? ()
+}
+
+/// Whether a running copy took the command.
+pub fn control_send(command: u8) -> bool needs { Sockets } {
+    let .Some(raw) = connect(control_path()) else { return false }
+    let fd = std.os.from_raw(raw)
+    let sent = try {
+        std.sys.Net.send(fd, [command])?
+        true
+    } catch { _ => false }
+    std.sys.Net.close(move fd) ?? ()
+    sent
+}
+
+pub enum Listening { Yes(i32), AlreadyRunning, Failed }
+
+pub fn control_listen() -> Listening needs { Sockets } {
+    let path = control_path()
+    if connect(path) is .Some(fd) {
+        close(fd)
+        return .AlreadyRunning
+    }
+    // A crash leaves the file behind.
+    std.sys.Fs.remove(path) ?? ()
+    try { .Yes(std.os.into_raw(std.sys.Unix.listen_with_mode(path, 8, 0o600)?)) } catch { _ => .Failed }
+}
+
+/// Somebody who wants to say something.
+pub fn control_accept(listener: i32) -> Option<i32> needs { std.sys.Unix } {
+    let fd = std.os.from_raw(listener)
+    let got: Option<i32> = try { .Some(std.os.into_raw(std.sys.Unix.accept(fd)?)) } catch { _ => .None }
+    let _ = std.os.into_raw(move fd)
+    got
+}
+
+/// Their letter. Closes the connection.
+pub fn control_read(caller: i32) -> Option<u8> needs { std.sys.Net } {
+    let fd = std.os.from_raw(caller)
+    let said = std.bytes.Bytes.new()
+    let n = std.sys.Net.recv_upto(fd, mut said, 1) ?? 0
+    std.sys.Net.close(move fd) ?? ()
+    if n == 1 { .Some(said.byte(0)) } else { .None }
+}
+
+pub fn control_close(listener: i32) needs { Sockets } {
+    close(listener)
+    std.sys.Fs.remove(control_path()) ?? ()
+}

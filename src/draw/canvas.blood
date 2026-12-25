@@ -1,0 +1,141 @@
+/// Shapes on premultiplied ARGB pixels. Colours passed in are straight ARGB.
+namespace bloodcast.draw
+
+pub struct Canvas {
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub px: Vec<u32> = []
+}
+
+pub fn Canvas.new(w: i32, h: i32) -> Canvas {
+    Canvas { w, h, px: Vec.filled((w * h).to_u64(), 0u32) }
+}
+
+/// Lay `color` over `below`; `cover` is 0 to 255.
+pub fn over(below: u32, color: u32, cover: u32) -> u32 {
+    let a = (color >> 24) * cover / 255
+    if a == 255 {
+        return color
+    }
+    let keep = 255 - a
+    let r = (((color >> 16) & 255) * a + ((below >> 16) & 255) * keep + 127) / 255
+    let g = (((color >> 8) & 255) * a + ((below >> 8) & 255) * keep + 127) / 255
+    let b = ((color & 255) * a + (below & 255) * keep + 127) / 255
+    let t = (255 * a + (below >> 24) * keep + 127) / 255
+    (t << 24) | (r << 16) | (g << 8) | b
+}
+
+/// Distance from the edge of a rounded box to a pixel centre; negative inside.
+priv fn round_box(x: i32, y: i32, x0: i32, y0: i32, x1: i32, y1: i32, r: f32) -> f32 {
+    let half_w = (x1 - x0).to_f32() / 2.0
+    let half_h = (y1 - y0).to_f32() / 2.0
+    let dx = std.f32.abs(x.to_f32() + 0.5 - x0.to_f32() - half_w) - half_w + r
+    let dy = std.f32.abs(y.to_f32() + 0.5 - y0.to_f32() - half_h) - half_h + r
+    let ox = if dx > 0.0 { dx } else { 0.0 }
+    let oy = if dy > 0.0 { dy } else { 0.0 }
+    let most = if dx > dy { dx } else { dy }
+    std.f32.sqrt(ox * ox + oy * oy) + (if most < 0.0 { most } else { 0.0 }) - r
+}
+
+/// How much of a pixel lies inside an edge at `distance`, 0 to 255.
+priv fn coverage(distance: f32) -> u32 {
+    let part = 0.5 - distance
+    if part <= 0.0 { 0 } else if part >= 1.0 { 255 } else { (part * 255.0).to_u32() }
+}
+
+priv fn within(v: i32, most: i32) -> i32 {
+    if v < 0 { 0 } else if v > most { most } else { v }
+}
+
+/// A filled box from `x0`, `y0` up to but not including `x1`, `y1`.
+pub fn Canvas.fill(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, color: u32) {
+    for y in within(y0, c.h)..within(y1, c.h) {
+        let row = (y * c.w).to_u64()
+        for x in within(x0, c.w)..within(x1, c.w) {
+            let cover = if r > 0.0 { coverage(round_box(x, y, x0, y0, x1, y1, r)) } else { 255 }
+            if cover > 0 {
+                let i = row + x.to_u64()
+                c.px[i] = over(c.px[i], color, cover)
+            }
+        }
+    }
+}
+
+/// A line `t` pixels wide just inside the box.
+pub fn Canvas.outline(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, t: f32, color: u32) {
+    for y in within(y0, c.h)..within(y1, c.h) {
+        let row = (y * c.w).to_u64()
+        for x in within(x0, c.w)..within(x1, c.w) {
+            let d = round_box(x, y, x0, y0, x1, y1, r)
+            if d > 0.0 - t - 0.5 {
+                let cover = coverage(d) - coverage(d + t)
+                let i = row + x.to_u64()
+                c.px[i] = over(c.px[i], color, cover)
+            }
+        }
+    }
+}
+
+/// A soft shadow around the box, fading out over `blur` pixels.
+pub fn Canvas.shadow(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, blur: f32, strength: f32) {
+    for y in 0..c.h {
+        let row = (y * c.w).to_u64()
+        for x in 0..c.w {
+            let left = 1.0 - round_box(x, y, x0, y0, x1, y1, r) / blur
+            if left > 0.0 {
+                let near = if left > 1.0 { 1.0 } else { left }
+                c.px[row + x.to_u64()] = (near * near * strength * 255.0).to_u32() << 24
+            }
+        }
+    }
+}
+
+/// Lay `color` over the pixels a glyph covers.
+pub fn Canvas.stamp(mut c: Canvas, x0: i32, y0: i32, w: u64, h: u64, cover: Vec<u8>, color: u32) {
+    for row in 0..h {
+        let y = y0 + row.to_i32()
+        if y < 0 || y >= c.h {
+            continue
+        }
+        for col in 0..w {
+            let x = x0 + col.to_i32()
+            let part = cover[row * w + col].to_u32()
+            if part > 0 && x >= 0 && x < c.w {
+                let i = (y * c.w + x).to_u64()
+                c.px[i] = over(c.px[i], color, part)
+            }
+        }
+    }
+}
+
+/// Our mark, a drop, in a box of `size` pixels.
+pub fn Canvas.drop(mut c: Canvas, x0: i32, y0: i32, size: i32, color: u32) {
+    let s = size.to_f32()
+    let r = s * 0.34
+    let middle = s * 0.62
+    for y in 0..size {
+        for x in 0..size {
+            let hits: u32 = 0
+            for j in 0..4i32 {
+                let py = y.to_f32() + j.to_f32() * 0.25 + 0.125
+                let half = if py > middle {
+                    let d = py - middle
+                    if d < r { std.f32.sqrt(r * r - d * d) } else { 0.0 }
+                } else {
+                    let t = py / middle
+                    r * t * (1.5 - 0.5 * t * t)
+                }
+                for k in 0..4i32 {
+                    if std.f32.abs(x.to_f32() + k.to_f32() * 0.25 + 0.125 - s / 2.0) < half {
+                        hits += 1
+                    }
+                }
+            }
+            let (px, py) = (x0 + x, y0 + y)
+            if hits > 0 && px >= 0 && py >= 0 && px < c.w && py < c.h {
+                let i = (py * c.w + px).to_u64()
+                c.px[i] = over(c.px[i], color, hits * 255 / 16)
+            }
+        }
+    }
+}
