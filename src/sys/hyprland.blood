@@ -86,3 +86,24 @@ pub fn close_window(address: str) needs { Sockets } {
     }
     let _ = hyprland("dispatch hl.dsp.window.close({ window = 'address:$address' })")
 }
+
+/// Let Hyprland blur what is behind the panel and press our hotkeys. A reload of its settings
+/// forgets both, so this is asked on every opening and does nothing where it is still known.
+/// Each hotkey is the keys, such as "Super Shift E", and the id of an item.
+pub fn dress_desktop(program: str, hotkeys: Vec<(str, str)>) needs { Sockets } {
+    let binds = ""
+    let known = ""
+    for (keys, id) in hotkeys {
+        // Whatever could end the quotes around it stays out.
+        if id.contains("'") || id.contains("\"") || id.contains("\\") || id.contains("$") || id.contains("`") || id.contains("\n") {
+            continue
+        }
+        let combination = keys.upper().replace(" ", " + ")
+        binds = "$binds hl.bind('$combination', hl.dsp.exec_cmd('$program run \"$id\"'), { description = 'Bloodcast' }),"
+        known = "$known$keys=$id;"
+    }
+    let _ = hyprland("eval if not _G.bloodcast_blur then _G.bloodcast_blur = true; hl.layer_rule({ match = { namespace = '^bloodcast$' }, blur = true, ignore_alpha = 0.5 }) end; if (_G.bloodcast_keys or '') ~= '$known' then for _, b in ipairs(_G.bloodcast_binds or {}) do b:set_enabled(false) end; _G.bloodcast_binds = {$binds }; _G.bloodcast_keys = '$known' end")
+}
+
+/// Whether the desktop can blur what is behind a window.
+pub fn blurs() -> bool needs { std.sys.Env } { !(std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? "").is_empty() }

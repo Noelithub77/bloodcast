@@ -122,6 +122,8 @@ pub fn Launcher.reclip(mut l: Launcher) {
 pub fn Launcher.choose_from(mut l: Launcher, choices: Vec<str>) {
     l.choices = choices.clone()
     l.choice = 0
+    l.view.tabs = []
+    l.view.tab = 0
     l.view.choice = if choices.is_empty() { "" } else { choices[0].clone() }
 }
 
@@ -137,9 +139,15 @@ pub fn Launcher.open_choices(mut l: Launcher) -> Act {
     for i in 0..l.choices.len() {
         l.actions.push(Action { id: "choice:$i", title: l.choices[i].clone(), icon: if i == l.choice { "check" } else { "blank" } })
     }
-    l.view.menu = .Some(bloodcast.draw.Menu { title: "Show", drop: true })
+    l.view.menu = .Some(bloodcast.draw.Menu { title: "Show", drop: true, hint: "Search..." })
     l.filter()
     .Redraw
+}
+
+/// Tab goes through what the header offers.
+pub fn Launcher.next_choice(mut l: Launcher, back: bool) -> Act {
+    let n = l.choices.len()
+    l.chosen("choice:${if back { (l.choice + n - 1) % n } else { (l.choice + 1) % n }}")
 }
 
 pub fn Launcher.chosen(mut l: Launcher, action: str) -> Act {
@@ -147,6 +155,7 @@ pub fn Launcher.chosen(mut l: Launcher, action: str) -> Act {
         if action == "choice:$i" {
             l.choice = i
             l.view.choice = l.choices[i].clone()
+            l.view.tab = i
         }
     }
     l.search()
@@ -183,9 +192,11 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
     match l.page {
         .Clips => 'c'
         .Snippets => 'n'
-        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else { 'w' }
+        .Section(s) => if s == bloodcast.sources.PROJECTS { 'r' } else if s == bloodcast.sources.TRAY { 'y' } else if s == bloodcast.sources.PORTS { 'o' } else { 'w' }
         .Programs => 'p'
         .TrayMenu => 'y'
+        .Settings => 'g'
+        .Themes => 'k'
         _ => 't'
     }
 }

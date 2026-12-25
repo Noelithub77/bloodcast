@@ -20,6 +20,8 @@ pub struct Menu {
     pub scroll: i32 = 0
     /// Hangs from the filter in the header instead of standing on the footer.
     pub drop: bool = false
+    /// Said in the empty search.
+    pub hint: str = "Search for actions..."
 }
 
 priv const M_WIDE: i32 = 385
@@ -84,12 +86,12 @@ pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
     let list = m.list_top()
     let top = list - M_HEAD
     p.float(M_LEFT, top, M_WIDE, m.bottom() - top)
-    p.text(m.title, (M_LEFT + 16).to_f32(), top + M_HEAD / 2 + 1, 12.0, 600, MUTED, (M_WIDE - 32).to_f32())
+    p.text(m.title, (M_LEFT + 16).to_f32(), top + M_HEAD / 2 + 1, 12.0, 600, p.look.muted, (M_WIDE - 32).to_f32())
 
     p.clip(list, m.bottom() - M_FIELD)
     if m.rows.is_empty() {
         let w = p.width("No Results", 13.0, 400)
-        p.text("No Results", (M_LEFT + M_WIDE / 2).to_f32() - w / 2.0, list + M_ROW / 2, 13.0, 400, MUTED, 0.0)
+        p.text("No Results", (M_LEFT + M_WIDE / 2).to_f32() - w / 2.0, list + M_ROW / 2, 13.0, 400, p.look.muted, 0.0)
     }
     for i in 0..m.rows.len() {
         let y = list + m.row_top(i) - m.scroll
@@ -102,9 +104,9 @@ pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
             p.rule(M_LEFT, y - M_GAP / 2 - 1, M_WIDE)
         }
         if i == m.selected {
-            p.box(M_LEFT + 6, y, M_WIDE - 12, M_ROW, 6, 0xff4a494a)
+            p.box(M_LEFT + 6, y, M_WIDE - 12, M_ROW, 6, p.look.edge)
         }
-        let color = if r.danger { DANGER } else { TEXT }
+        let color = if r.danger { p.look.danger } else { p.look.text }
         p.glyph(r.icon, M_LEFT + 15, cy - 8, 16, color)
         let right = p.caps(r.keys, (M_LEFT + M_WIDE - 14).to_f32(), cy)
         let left = (M_LEFT + 41).to_f32()
@@ -113,5 +115,5 @@ pub fn Painter.menu(mut p: Painter, m: Menu) needs { Disk } {
     p.clip(0, 0)
 
     p.rule(M_LEFT, m.bottom() - M_FIELD, M_WIDE)
-    p.input(m.field, "Search for actions...", (M_LEFT + 16).to_f32(), m.bottom() - M_FIELD / 2, (M_WIDE - 32).to_f32(), 13.5, true)
+    p.input(m.field, m.hint, (M_LEFT + 16).to_f32(), m.bottom() - M_FIELD / 2, (M_WIDE - 32).to_f32(), 13.5, true)
 }

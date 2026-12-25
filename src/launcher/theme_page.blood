@@ -1,0 +1,71 @@
+/// The themes. Each one is worn while it is selected; Enter keeps it and Escape goes back.
+namespace bloodcast.launcher
+
+pub fn Launcher.show_themes(mut l: Launcher) {
+    l.worn = l.settings.theme.clone()
+    l.enter_page(.Themes, "Switch Theme", "Search themes...")
+    l.choose_from(["All Themes", "Dark", "Light"])
+    l.search()
+    for row in 0..l.found.len() {
+        if l.themes[l.found[row]].name == l.worn { l.pick(row) }
+    }
+}
+
+pub fn Launcher.search_themes(mut l: Launcher, want: str) {
+    let last = ""
+    for i in 0..l.themes.len() {
+        let t = l.themes[i].clone()
+        if (l.choice > 0 && t.appearance != l.choices[l.choice].lower()) || (fit(t.name.lower(), want) == 0 && fit(t.author.lower(), want) == 0) {
+            continue
+        }
+        // Themes of one maker follow each other; the many single ones share a heading.
+        let group = if t.author == "Raycast" || t.author == "Bloodcast" || t.author == "Omarchy" { t.author.clone() } else { "Community" }
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row {
+            heading: if group == last { "" } else { group.clone() }
+            icon: "theme:${t.colors.background.replace("#", "")}:${t.colors.text.replace("#", "")}:${(if t.colors.accent.is_empty() { t.colors.red } else { t.colors.accent }).replace("#", "")}"
+            title: t.name.clone()
+            subtitle: if group == "Community" { t.author.clone() } else { "" }
+            kind: if t.name == l.worn { "Current" } else if t.appearance == "light" { "Light" } else { "Dark" }
+        })
+        last = group
+    }
+}
+
+pub fn Launcher.try_theme(mut l: Launcher) {
+    if l.view.selected < l.found.len() {
+        l.settings.theme = l.themes[l.found[l.view.selected]].name.clone()
+    }
+}
+
+/// The theme to draw in now.
+pub fn Launcher.theme(l: Launcher) -> bloodcast.themes.Theme {
+    for t in l.themes {
+        if t.name == l.settings.theme { return t.clone() }
+    }
+    bloodcast.themes.Theme {}
+}
+
+pub fn theme_actions() -> Vec<Action> {
+    [
+        Action { id: "theme-use", title: "Use Theme", icon: "check", keys: "↵" },
+        Action { id: "theme-folder", title: "Open Settings Folder", icon: "folder", keys: "Ctrl O" }
+    ]
+}
+
+pub fn Launcher.theme_act(mut l: Launcher, action: str) -> Act {
+    if action == "theme-folder" {
+        l.settings.theme = l.worn.clone()
+        return .OpenSettings
+    }
+    l.worn = l.settings.theme.clone()
+    l.show_root()
+    .SaveSettings
+}
+
+pub fn Launcher.leave_themes(mut l: Launcher) -> Act {
+    l.settings.theme = l.worn.clone()
+    l.view.field.set("")
+    l.show_root()
+    .Wear
+}

@@ -21,8 +21,8 @@ Package {
             "RegisterClipboardFormatW", "RegisterHotKey", "ReleaseDC", "SHGetFileInfoW", "SelectObject",
             "SendInput", "SetClipboardData", "SetDIBits", "SetForegroundWindow", "SetProcessDpiAwarenessContext",
             "SetWindowPos", "ShellExecuteW", "ShowWindow", "TerminateProcess", "TranslateMessage",
-            "UpdateLayeredWindow", "memmove"]
-        windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+            "UpdateLayeredWindow", "memmove", "UnregisterHotKey", "GetProcessIoCounters", "GetExtendedTcpTable"]
+        windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [Dep { name: "svg", source: .Blood }, Dep { name: "image", source: .Blood }]
 }

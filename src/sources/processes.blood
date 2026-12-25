@@ -17,6 +17,8 @@ pub struct Program {
     /// Tenths of a percent of one processor.
     pub cpu: u64 = 0
     pub memory: u64 = 0
+    /// Bytes read and written in a second.
+    pub disk: u64 = 0
     pub ports: Vec<u64> = []
     /// How the first process was started, for starting it again.
     pub command: Vec<str> = []
@@ -24,8 +26,8 @@ pub struct Program {
     pub service: str = ""
 }
 
-/// The processor time of each process at some moment.
-pub struct Sample { pub when: u64 = 0, pub ticks: Map<u64, u64> = Map.new() }
+/// The processor time of each process at some moment, and the bytes it read and wrote until then.
+pub struct Sample { pub when: u64 = 0, pub ticks: Map<u64, u64> = Map.new(), pub moved: Map<u64, u64> = Map.new() }
 
 /// The session ends with these, so they are never offered.
 priv const PROTECTED: str = " systemd Hyprland hyprland quickshell dbus-broker dbus-broker-launch dbus-daemon uwsm pipewire pipewire-pulse wireplumber Xwayland xdg-desktop-portal bloodcast sd-pam start-hyprland labwc explorer dwm csrss winlogon wininit services lsass svchost smss fontdrvhost sihost "
@@ -79,6 +81,12 @@ priv fn read_proc(mut fresh: Sample, mut names: Map<u64, str>, mut parents: Map<
         let name = parts[parts.len() - 1].clone()
         let ticks = (std.num.parse_u64(f[11]) ?? 0) + (std.num.parse_u64(f[12]) ?? 0)
         fresh.ticks.insert(pid, ticks)
+        let moved: u64 = 0
+        for l in (std.sys.Fs.read_text("/proc/$pid/io") ?? "").split("\n") {
+            if l.starts_with("read_bytes: ") { moved += std.num.parse_u64(l[12..l.len()].clone()) ?? 0 }
+            if l.starts_with("write_bytes: ") { moved += std.num.parse_u64(l[13..l.len()].clone()) ?? 0 }
+        }
+        fresh.moved.insert(pid, moved)
         names.insert(pid, name.clone())
         parents.insert(pid, std.num.parse_u64(f[1]) ?? 0)
         // Shared memory would be counted once for each process, so it is left out.
@@ -100,6 +108,7 @@ pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> need
         for (r, path) in bloodcast.win32.processes() {
             let name = bloodcast.win32.stem(path)
             fresh.ticks.insert(r.pid, r.ticks)
+            fresh.moved.insert(r.pid, r.moved)
             names.insert(r.pid, name.clone())
             parents.insert(r.pid, r.parent)
             procs.push(Proc { pid: r.pid, parent: r.parent, name, ticks: r.ticks, memory: r.memory })
@@ -134,6 +143,11 @@ pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> need
         let was = before.ticks.get(p.pid) ?? p.ticks
         if span > 0 && p.ticks > was {
             out[at].cpu += (p.ticks - was) * 1000 / span
+        }
+        let moved = fresh.moved.get(p.pid) ?? 0
+        let before_moved = before.moved.get(p.pid) ?? moved
+        if span > 0 && moved > before_moved {
+            out[at].disk += (moved - before_moved) * 100 / span
         }
         if (names.get(p.parent) ?? "") != p.name {
             if out[at].heads.is_empty() {
@@ -223,6 +237,10 @@ pub fn listeners(text: str) -> Vec<(u64, u64)> {
             }
         }
         let pieces: Vec<str> = line.split("pid=")
+        // Who has it is only told about our own.
+        if port > 0 && pieces.len() == 1 {
+            out.push((port, 0))
+        }
         for i in 1..pieces.len() {
             let end = (try pieces[i].find(",")).ok() ?? 0
             let pid = std.num.parse_u64(pieces[i][0..end].clone()) ?? 0

@@ -17,15 +17,17 @@ pub fn close(fd: i32) needs { std.sys.Net } {
     std.sys.Net.close(std.os.from_raw(fd)) ?? ()
 }
 
-/// Whether a running copy took the command.
-pub fn control_send(command: u8) -> bool needs { Sockets } {
+/// Whether a running copy took the command. `more` is what the command is about, if it needs that.
+pub fn control_send(command: u8, more: str) -> bool needs { Sockets } {
     if std.os.target() is .Windows {
         return bloodcast.win32.send_command(command)
     }
     let .Some(raw) = connect(control_path()) else { return false }
     let fd = std.os.from_raw(raw)
     let sent = try {
-        std.sys.Net.send(fd, [command])?
+        let said: Vec<u8> = [command]
+        for b in std.bytes.of_str(more) { said.push(b) }
+        std.sys.Net.send(fd, said)?
         true
     } catch { _ => false }
     std.sys.Net.close(move fd) ?? ()
@@ -57,13 +59,19 @@ pub fn control_accept(listener: i32) -> Option<i32> needs { std.sys.Unix } {
     got
 }
 
-/// Their letter. Closes the connection.
-pub fn control_read(caller: i32) -> Option<u8> needs { std.sys.Net } {
+/// Their letter and what follows it. Closes the connection.
+pub fn control_read(caller: i32) -> Option<(u8, str)> needs { std.sys.Net } {
     let fd = std.os.from_raw(caller)
     let said = std.bytes.Bytes.new()
-    let n = std.sys.Net.recv_upto(fd, mut said, 1) ?? 0
+    let n = std.sys.Net.recv_upto(fd, mut said, 1024) ?? 0
     std.sys.Net.close(move fd) ?? ()
-    if n == 1 { .Some(said.byte(0)) } else { .None }
+    if n == 0 {
+        return .None
+    }
+    let all = (move said).into_vec()
+    let rest: Vec<u8> = []
+    for i in 1..all.len() { rest.push(all[i]) }
+    .Some((all[0], std.text.from_utf8_lossy(rest)))
 }
 
 pub fn control_close(listener: i32) needs { Sockets } {

@@ -1,0 +1,90 @@
+/// What runs now, for the main search: open ports, and programs that can be ended.
+namespace bloodcast.sources
+
+pub const PORTS: str = "Open Ports"
+pub const RUNNING: str = "Running"
+
+/// Ports above this are given out at random, so nobody looks for them.
+priv const RANDOM_PORTS: u64 = 32768
+/// Those of the system itself: SSH, mail, names, printing, Windows' own.
+priv const SYSTEM_PORTS: str = " 22 25 53 135 139 445 631 5040 5353 5355 5357 7680 "
+
+/// The folder a program was started in, without the ones above it.
+priv fn folder(p: Program) -> str {
+    if p.command.len() < 3 || p.command[1] != "-C" {
+        return ""
+    }
+    let parts: Vec<str> = p.command[2].split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// One for each open port. Servers under development are there at once, the others when typed.
+pub fn port_items(programs: Vec<Program>, ports: Vec<(u64, u64)>) -> Vec<Item> {
+    let seen: Vec<(u64, u64)> = []
+    for i in 0..ports.len() { seen.push((ports[i].0, i)) }
+    seen.sort_by_key(|s| (s.0, s.1))
+    let out: Vec<Item> = []
+    let last: u64 = 0
+    for (port, _) in seen {
+        if port == last {
+            continue
+        }
+        last = port
+        let owner: Option<Program> = .None
+        for p in programs {
+            for v in p.ports {
+                if v == port { owner = .Some(p.clone()) }
+            }
+        }
+        let item = Item {
+            id: "port:$port"
+            title: "localhost:$port"
+            kind: "Port"
+            section: PORTS
+            verb: "Open in Browser"
+            icon: "glyph:plug"
+            path: ""
+            words: "$port :$port"
+            run: ["xdg-open", "http://localhost:$port"]
+            quiet: true
+        }
+        if owner is .Some(p) {
+            let what = if p.script.is_empty() { p.title.clone() } else { p.script.clone() }
+            let at = folder(p)
+            item.subtitle = if at.is_empty() || !interprets(p.name) { what.clone() } else { "$what  $at" }
+            item.words = "$port :$port $what $at ${p.name}"
+            item.program = p.key.clone()
+            // Known applications and services keep ports open all the time.
+            item.quiet = port < 1024 || port >= RANDOM_PORTS || p.title != p.name || !p.service.is_empty()
+        } else if !SYSTEM_PORTS.contains(" $port ") {
+            // Docker's, for one, belong to the system.
+            item.subtitle = "Another User"
+        } else {
+            item.subtitle = "System"
+        }
+        out.push(item)
+    }
+    out
+}
+
+/// Programs to quit, found by name.
+pub fn program_items(programs: Vec<Program>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for p in programs {
+        let what = if p.script.is_empty() { p.title.clone() } else { "${p.title}  ${p.script}" }
+        out.push(Item {
+            id: "program:${p.key}"
+            title: "Quit $what"
+            subtitle: if p.all.len() > 1 { "${p.all.len()} processes" } else { "" }
+            kind: "Running"
+            section: RUNNING
+            verb: "Quit ${p.title}"
+            icon: if p.icon.is_empty() { "glyph:power" } else { p.icon.clone() }
+            words: "kill ${p.name}"
+            program: p.key.clone()
+            ask: "${p.title} is asked to quit. What it did not save may be lost."
+            quiet: true
+        })
+    }
+    out
+}

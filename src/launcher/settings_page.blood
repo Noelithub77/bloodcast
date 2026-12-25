@@ -1,94 +1,384 @@
-/// The settings as a form. Each field knows its answers; `read_settings` turns them back.
+/// The settings. `SETTINGS` lists them; `setting` reads one and `set` changes it. For a new one add
+/// a line and an arm to each.
 namespace bloodcast.launcher
 
-priv const ON_OFF_PAIRS: str = "On:1,Off:0"
-priv const LASTING: str = "1 Day:1,1 Week:7,1 Month:30,3 Months:90,6 Months:180,1 Year:365,Unlimited:0"
-priv const ROOM: str = "250 MB:250,500 MB:500,1 GB:1000,2 GB:2000,5 GB:5000,20 GB:20000"
-priv const WAITING: str = "Right Away:0,30 Seconds:30,90 Seconds:90,3 Minutes:180"
-priv const ENTER: str = "Paste to Active App,Copy to Clipboard"
+/// Page, id, the group it starts, label, note, answers. The answers are `on-off`, `words`, or
+/// names with the numbers they stand for.
+priv const SETTINGS: str = "0|theme|Appearance|Theme|Colours for everything, also your own|theme
+0|material||Material|Glass and acrylic need a desktop that can blur|Solid:solid,Glass:glass,Acrylic:acrylic,Mica:mica
+0|search_seconds|Search|Keep the Search|How long what you typed stays after closing|Right Away:0,30 Seconds:30,90 Seconds:90,3 Minutes:180
+0|web||Search the Web With||Google:0,DuckDuckGo:1,Bing:2,Brave:3,Kagi:4
+0|skin_tone|Emoji|Skin Tone||Yellow:0,Light:1,Medium Light:2,Medium:3,Medium Dark:4,Dark:5
+1|show_ports|Show in the Main Search|Open Ports|Servers you started are listed before you type|on-off
+1|show_running||Running Programs|Type a name to quit it|on-off
+1|show_snippets||Snippets||on-off
+1|show_projects||Recent Projects||on-off
+2|record|History|Keep a Clipboard History||on-off
+2|pictures||Keep Pictures||on-off
+2|keep_days||Keep For||1 Day:1,1 Week:7,1 Month:30,3 Months:90,6 Months:180,1 Year:365,Unlimited:0
+2|most_megabytes||Use at Most||250 MB:250,500 MB:500,1 GB:1000,2 GB:2000,5 GB:5000,20 GB:20000
+2|paste|Use|Enter on an Entry||Paste to Active App:1,Copy to Clipboard:0
+2|keep_after_close||Keep Copies After an App Closes||on-off
+2|skip_passwords|Privacy|Skip Passwords|Leaves out what a password manager marks as secret|on-off
+2|skip_apps||Ignored Apps|Nothing copied in these is kept|words
+2|erase_on_start||Erase on Startup||on-off"
 
-/// The names in a list such as `LASTING`.
-priv fn names(pairs: str) -> Vec<str> {
-    let out: Vec<str> = []
+priv const ENGINES: str = "https://www.google.com/search?q={query} https://duckduckgo.com/?q={query} https://www.bing.com/search?q={query} https://search.brave.com/search?q={query} https://kagi.com/search?q={query}"
+priv const APPS_TAB: u64 = 3
+priv const COMMANDS_TAB: u64 = 4
+priv const ABOUT_TAB: u64 = 5
+priv const SOURCE: str = "https://github.com/Noelithub77/bloodcast"
+
+/// The name for a value. One the list does not have is shown as it is.
+priv fn name_of(pairs: str, value: str) -> str {
     for p in pairs.split(",") {
         let parts: Vec<str> = p.split(":")
-        out.push(parts[0].clone())
+        if parts.len() == 2 && parts[1] == value {
+            return parts[0].clone()
+        }
+    }
+    value.clone()
+}
+
+/// What a setting is now, written as text.
+priv fn Launcher.setting(l: Launcher, id: str) -> str {
+    let s = l.settings.clone()
+    let c = s.clipboard.clone()
+    match id {
+        "theme" => s.theme
+        "material" => s.material
+        "search_seconds" => "${s.search_seconds}"
+        "web" => {
+            let at: u64 = 0
+            for e in ENGINES.split(" ") {
+                if e == s.web { return "$at" }
+                at += 1
+            }
+            "Custom"
+        }
+        "skin_tone" => "${s.skin_tone}"
+        "show_ports" => flag(s.show_ports)
+        "show_running" => flag(s.show_running)
+        "show_snippets" => flag(s.show_snippets)
+        "show_projects" => flag(s.show_projects)
+        "record" => flag(c.record)
+        "pictures" => flag(c.pictures)
+        "keep_days" => "${c.keep_days}"
+        "most_megabytes" => "${c.most_megabytes}"
+        "paste" => flag(c.paste)
+        "keep_after_close" => flag(c.keep_after_close)
+        "skip_passwords" => flag(c.skip_passwords)
+        "skip_apps" => listed(c.skip_apps)
+        "erase_on_start" => flag(c.erase_on_start)
+        _ => ""
+    }
+}
+
+pub fn Launcher.set(mut l: Launcher, id: str, value: str) {
+    let number = std.num.parse_u64(value) ?? 0
+    let on = value == "1"
+    match id {
+        "material" => l.settings.material = value.clone()
+        "search_seconds" => l.settings.search_seconds = number
+        "web" => {
+            let all: Vec<str> = ENGINES.split(" ")
+            if number < all.len() { l.settings.web = all[number].clone() }
+        }
+        "skin_tone" => l.settings.skin_tone = number
+        "show_ports" => l.settings.show_ports = on
+        "show_running" => l.settings.show_running = on
+        "show_snippets" => l.settings.show_snippets = on
+        "show_projects" => l.settings.show_projects = on
+        "record" => l.settings.clipboard.record = on
+        "pictures" => l.settings.clipboard.pictures = on
+        "keep_days" => l.settings.clipboard.keep_days = number
+        "most_megabytes" => l.settings.clipboard.most_megabytes = number
+        "paste" => l.settings.clipboard.paste = on
+        "keep_after_close" => l.settings.clipboard.keep_after_close = on
+        "skip_passwords" => l.settings.clipboard.skip_passwords = on
+        "skip_apps" => l.settings.clipboard.skip_apps = words(value)
+        "erase_on_start" => l.settings.clipboard.erase_on_start = on
+        _ => {}
+    }
+}
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// The parts between commas.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in text.split(",") {
+        if !w.trim().is_empty() { out.push(w.trim().clone()) }
     }
     out
 }
 
-/// The name for a value. One the list does not have is shown as the number it is.
-priv fn name_of(pairs: str, value: u64) -> str {
-    for p in pairs.split(",") {
-        let parts: Vec<str> = p.split(":")
-        if parts[1] == "$value" {
-            return parts[0].clone()
-        }
-    }
-    "$value"
-}
-
-priv fn on_off(on: bool) -> str { if on { "On" } else { "Off" } }
-
-priv fn value_of(pairs: str, name: str) -> u64 {
-    for p in pairs.split(",") {
-        let parts: Vec<str> = p.split(":")
-        if parts[0] == name {
-            return std.num.parse_u64(parts[1]) ?? 0
-        }
-    }
-    std.num.parse_u64(name) ?? 0
-}
-
-priv fn pick_field(label: str, options: Vec<str>, now: str, column: i32, row: i32) -> bloodcast.draw.FormField {
-    bloodcast.draw.FormField {
-        label: label.clone()
-        field: line(now)
-        options: options.clone()
-        x: if column == 0 { 62 } else { 426 }
-        y: 97 + row * 75
-        w: 340
-    }
-}
-
 pub fn Launcher.show_settings(mut l: Launcher) {
-    let s = l.settings.clone()
-    let c = s.clipboard.clone()
-    let apps = pick_field("Ignored Apps", [], listed(c.skip_apps), 1, 1)
-    apps.hint = "Separated by commas"
-    let fields: Vec<bloodcast.draw.FormField> = [
-        pick_field("Clipboard History", names(ON_OFF_PAIRS), on_off(c.record), 0, 0),
-        pick_field("Keep History For", names(LASTING), name_of(LASTING, c.keep_days), 0, 1),
-        pick_field("Use at Most", names(ROOM), name_of(ROOM, c.most_megabytes), 0, 2),
-        pick_field("Pictures", names(ON_OFF_PAIRS), on_off(c.pictures), 0, 3),
-        pick_field("Enter on an Entry", ENTER.split(","), if c.paste { "Paste to Active App" } else { "Copy to Clipboard" }, 0, 4),
-        pick_field("Skip Passwords", names(ON_OFF_PAIRS), on_off(c.skip_passwords), 1, 0),
-        apps,
-        pick_field("Erase on Startup", names(ON_OFF_PAIRS), on_off(c.erase_on_start), 1, 2),
-        pick_field("Keep Copies After an App Closes", names(ON_OFF_PAIRS), on_off(c.keep_after_close), 1, 3),
-        pick_field("Keep the Search For", names(WAITING), name_of(WAITING, s.search_seconds), 1, 4)
-    ]
-    l.open_form(.Settings, fields, "Settings", "Save Settings")
+    l.enter_page(.Settings, "Settings", "Search settings...")
+    l.view.prefs = .Some(bloodcast.draw.Prefs {
+        tabs: [("gear", "General"), ("menu", "Main Search"), ("paste", "Clipboard History"), ("window", "Applications"), ("command", "Commands"), ("info", "About")]
+    })
+    l.search()
 }
 
-priv fn said(f: bloodcast.draw.Form, i: u64) -> str { f.fields[i].field.text.clone() }
+/// Open the settings at what can be set for one item.
+pub fn Launcher.show_settings_for(mut l: Launcher, id: str) {
+    l.show_settings()
+    let app = match l.item(id) { .Some(i) => i.section == bloodcast.sources.APPS, .None => false }
+    l.turn_tab(if app { APPS_TAB } else { COMMANDS_TAB })
+    l.pick_setting(id)
+}
 
-pub fn Launcher.read_settings(l: Launcher, f: bloodcast.draw.Form) -> bloodcast.settings.Settings {
-    let s = l.settings.clone()
-    s.clipboard.record = said(f, 0) == "On"
-    s.clipboard.keep_days = value_of(LASTING, said(f, 1))
-    s.clipboard.most_megabytes = value_of(ROOM, said(f, 2))
-    s.clipboard.pictures = said(f, 3) == "On"
-    s.clipboard.paste = said(f, 4) != "Copy to Clipboard"
-    s.clipboard.skip_passwords = said(f, 5) == "On"
-    s.clipboard.skip_apps = []
-    for a in said(f, 6).split(",") {
-        if !a.trim().is_empty() {
-            s.clipboard.skip_apps.push(a.trim().clone())
+pub fn Launcher.pick_setting(mut l: Launcher, id: str) {
+    let .Some(f) = l.view.prefs.clone() else { return }
+    for i in 0..f.rows.len() {
+        if f.rows[i].id == id {
+            l.pick(i)
+            return
         }
     }
-    s.clipboard.erase_on_start = said(f, 7) == "On"
-    s.clipboard.keep_after_close = said(f, 8) == "On"
-    s.search_seconds = value_of(WAITING, said(f, 9))
-    s
+}
+
+pub fn Launcher.turn_tab(mut l: Launcher, to: u64) {
+    let .Some(f) = l.view.prefs.clone() else { return }
+    let n = f
+    n.tab = to % n.tabs.len()
+    n.scroll = 0
+    l.view.prefs = .Some(n)
+    l.view.field.set("")
+    l.search()
+}
+
+/// One page, or whatever fits on all of them.
+pub fn Launcher.search_settings(mut l: Launcher, want: str) {
+    let .Some(old) = l.view.prefs.clone() else { return }
+    let f = old
+    f.rows = []
+    let heading = ""
+    for line in SETTINGS.split("\n") {
+        let p: Vec<str> = line.split("|")
+        if !p[2].is_empty() { heading = p[2].clone() }
+        let here = (std.num.parse_u64(p[0]) ?? 0) == f.tab
+        if if want.is_empty() { !here } else { fit("${p[3]} ${p[4]}".lower(), want) == 0 } {
+            continue
+        }
+        let now = l.setting(p[1])
+        f.rows.push(bloodcast.draw.Setting {
+            id: p[1].clone()
+            heading: heading.clone()
+            label: p[3].clone()
+            note: p[4].clone()
+            value: if p[5] == "on-off" { .Switch(now == "1") } else if p[5] == "words" { .Words(now, "Separated by commas") } else { .Pick(name_of(p[5], now)) }
+        })
+        heading = ""
+    }
+    if !want.is_empty() || f.tab == COMMANDS_TAB || f.tab == APPS_TAB {
+        let last = ""
+        for i in l.items {
+            let known = !i.page_only && !i.quiet && !i.id.starts_with(FALLBACK) && i.section != bloodcast.sources.PORTS && i.section != bloodcast.sources.PROJECTS
+            if want.is_empty() && (i.section == bloodcast.sources.APPS) != (f.tab == APPS_TAB) {
+                continue
+            }
+            if !known || (!want.is_empty() && fit("${i.title}".lower(), want) == 0 && (l.settings.aliases.get(i.id) ?? "") != want) {
+                continue
+            }
+            f.rows.push(bloodcast.draw.Setting {
+                id: i.id.clone()
+                heading: if i.section == last { "" } else { i.section.clone() }
+                icon: i.icon.clone()
+                label: i.title.clone()
+                value: .Command { alias: l.settings.aliases.get(i.id) ?? "", keys: l.settings.hotkeys.get(i.id) ?? "", on: !l.off(i.id) }
+            })
+            last = i.section.clone()
+        }
+    }
+    if want.is_empty() && f.tab == ABOUT_TAB {
+        f.rows = [
+            bloodcast.draw.Setting { id: "about:version", heading: "Bloodcast", label: "Version", value: .Fact(bloodcast.VERSION) },
+            bloodcast.draw.Setting { id: "about:source", label: "Source Code", value: .Fact("github.com/Noelithub77/bloodcast") },
+            bloodcast.draw.Setting { id: "about:file", heading: "Files", label: "Settings, Snippets and Quicklinks", note: "Plain files that you or an agent can edit", value: .Fact("Open Folder") }
+        ]
+    }
+    for i in 0..f.rows.len() { l.found.push(i) }
+    l.view.prefs = .Some(f)
+}
+
+pub fn Launcher.off(l: Launcher, id: str) -> bool {
+    for h in l.settings.hidden {
+        if h == id { return true }
+    }
+    false
+}
+
+pub fn Launcher.chosen_setting(l: Launcher) -> Option<bloodcast.draw.Setting> {
+    let .Some(f) = l.view.prefs.clone() else { return .None }
+    if l.view.selected < f.rows.len() { .Some(f.rows[l.view.selected].clone()) } else { .None }
+}
+
+pub fn Launcher.setting_actions(l: Launcher) -> Vec<Action> {
+    let .Some(s) = l.chosen_setting() else { return [] }
+    match s.value {
+        .Switch(on) => [Action { id: "switch", title: if on { "Turn Off" } else { "Turn On" }, icon: "check", keys: "↵" }]
+        .Pick(_) => [Action { id: "choose", title: "Change", icon: "choose", keys: "↵" }]
+        .Words(_, _) => [Action { id: "words", title: "Edit", icon: "pencil", keys: "↵" }]
+        .Command { on, .. } => [
+            Action { id: "alias", title: "Set Alias", icon: "pencil", keys: "↵" },
+            Action { id: "hotkey", title: "Set Hotkey", icon: "command", keys: "Ctrl ↵" },
+            Action { id: "switch", title: if on { "Turn Off" } else { "Turn On" }, icon: "power", keys: "Ctrl D", divider: true }
+        ]
+        .Fact(_) => if s.id == "about:version" { [Action { id: "about", title: "Copy", icon: "copy", keys: "↵" }] } else { [Action { id: "about", title: "Open", icon: "open", keys: "↵" }] }
+    }
+}
+
+pub fn Launcher.setting_act(mut l: Launcher, action: str) -> Act {
+    let .Some(s) = l.chosen_setting() else { return .None }
+    if action.starts_with("set:") {
+        let value = action[4..action.len()].clone()
+        // A smaller history throws entries away, which nobody expects of a menu.
+        let (now, next) = (room_of(l.setting(s.id)), room_of(value))
+        if (s.id == "keep_days" || s.id == "most_megabytes") && next < now {
+            l.confirm("set:${s.id}:$value", "Shorten the History", "Entries that no longer fit are deleted and cannot be brought back. Pinned ones stay.", "Shorten")
+            return .Redraw
+        }
+        l.set(s.id, value)
+        l.again()
+        return .SaveSettings
+    }
+    match action {
+        "switch" => {
+            if s.value is .Command { on, .. } {
+                if on { l.settings.hidden.push(s.id.clone()) } else { l.settings.hidden.retain(|h| h != s.id) }
+            } else {
+                l.set(s.id, if l.setting(s.id) == "1" { "0" } else { "1" })
+            }
+            l.again()
+            .SaveSettings
+        }
+        "choose" if s.id == "theme" => {
+            l.show_themes()
+            .Wear
+        }
+        "choose" => {
+            l.actions = []
+            let now = l.setting(s.id)
+            for line in SETTINGS.split("\n") {
+                let p: Vec<str> = line.split("|")
+                if p[1] != s.id { continue }
+                for a in p[5].split(",") {
+                    let parts: Vec<str> = a.split(":")
+                    l.actions.push(Action { id: "set:${parts[1]}", title: parts[0].clone(), icon: if parts[1] == now { "check" } else { "blank" } })
+                }
+            }
+            l.view.menu = .Some(bloodcast.draw.Menu { title: s.label, hint: "Search..." })
+            l.filter()
+            .Redraw
+        }
+        "words" | "alias" | "hotkey" => {
+            l.ask_setting(action, s.id, s.label)
+            .Redraw
+        }
+        "about" => match s.id {
+            "about:version" => .Say("Bloodcast ${bloodcast.VERSION}")
+            "about:source" => .Open(SOURCE)
+            _ => .OpenSettings
+        }
+        _ => .None
+    }
+}
+
+/// How much a limit lets through; 0 stands for everything.
+priv fn room_of(value: str) -> u64 {
+    let v = std.num.parse_u64(value) ?? 0
+    if v == 0 { u64.MAX } else { v }
+}
+
+/// Show the page again as it was, with the new values.
+pub fn Launcher.again(mut l: Launcher) {
+    let (at, scroll) = (l.view.selected, match l.view.prefs { .Some(f) => f.scroll, .None => 0 })
+    l.search()
+    if at < l.found.len() {
+        l.pick(at)
+        if l.view.prefs.clone() is .Some(f) {
+            let same = f
+            same.scroll = scroll
+            l.view.prefs = .Some(same)
+        }
+    }
+}
+
+/// A form for one value: the words of a setting, or an item's alias or keys.
+pub fn Launcher.ask_setting(mut l: Launcher, what: str, id: str, label: str) {
+    let (title, hint, now) = match what {
+        "alias" => ("Alias", "Such as ps", l.settings.aliases.get(id) ?? "")
+        "hotkey" => ("Hotkey", "Press the keys, such as Super Shift E", l.settings.hotkeys.get(id) ?? "")
+        _ => (label.clone(), "Separated by commas", l.setting(id))
+    }
+    let fields: Vec<bloodcast.draw.FormField> = [bloodcast.draw.FormField { label: title, hint, field: line(now), x: 214, y: 97, w: 397 }]
+    l.open_form(.Setting { what: what.clone(), id: id.clone(), tab: match l.view.prefs { .Some(f) => f.tab, .None => COMMANDS_TAB } }, fields, label, "Save")
+}
+
+pub fn Launcher.keep_setting(mut l: Launcher, what: str, id: str, tab: u64, form: bloodcast.draw.Form) -> Act {
+    let text = form.fields[0].field.text.trim().clone()
+    let wrong = ""
+    match what {
+        "alias" => {
+            for k in l.settings.aliases.keys() {
+                if k != id && !text.is_empty() && (l.settings.aliases.get(k) ?? "") == text { wrong = "Alias is in use" }
+            }
+            if text.contains(" ") { wrong = "One word only" }
+            if wrong.is_empty() {
+                if text.is_empty() { let _ = l.settings.aliases.remove(id) } else { l.settings.aliases.insert(id.clone(), text.lower()) }
+            }
+        }
+        "hotkey" => {
+            for k in l.settings.hotkeys.keys() {
+                if k != id && !text.is_empty() && (l.settings.hotkeys.get(k) ?? "") == text { wrong = "Hotkey is in use" }
+            }
+            if !text.is_empty() && !is_hotkey(text) { wrong = "Hold Ctrl, Alt or Super with a key" }
+            if wrong.is_empty() {
+                if text.is_empty() { let _ = l.settings.hotkeys.remove(id) } else { l.settings.hotkeys.insert(id.clone(), text.clone()) }
+            }
+        }
+        _ => l.set(id, text)
+    }
+    if !wrong.is_empty() {
+        let f = form.clone()
+        f.fields[0].error = wrong
+        l.view.form = .Some(f)
+        return .Redraw
+    }
+    l.show_settings()
+    l.turn_tab(tab)
+    l.pick_setting(id)
+    .SaveSettings
+}
+
+/// "Super Shift E": one or more held keys and one letter, digit or function key.
+pub fn is_hotkey(keys: str) -> bool {
+    let parts: Vec<str> = keys.split(" ")
+    let n = parts.len()
+    let held = false
+    for i in 0..n - 1 {
+        if parts[i] == "Ctrl" || parts[i] == "Alt" || parts[i] == "Super" { held = true } else if parts[i] != "Shift" { return false }
+    }
+    held && !parts[n - 1].is_empty() && (parts[n - 1].len() == 1 || parts[n - 1] == "Space" || (parts[n - 1].starts_with("F") && parts[n - 1].len() < 4))
+}
+
+/// How pressed keys are written, or empty when they are no shortcut.
+pub fn hotkey_name(sym: u32, mods: u32) -> str {
+    let held = mods & HELD
+    if held & (bloodcast.wayland.CTRL | bloodcast.wayland.ALT | bloodcast.wayland.SUPER) == 0 {
+        return ""
+    }
+    // With Shift held a letter comes as its capital.
+    let c = if sym >= 'a' && sym <= 'z' { sym - 32 } else { sym }
+    let key = if c == 0x20 { "Space" } else if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { std.text.from_utf8_lossy([c.to_u8()]) } else if c >= 0xffbe && c <= 0xffc9 { "F${c - 0xffbe + 1}" } else { "" }
+    if key.is_empty() {
+        return ""
+    }
+    let out = ""
+    for (bit, name) in [(bloodcast.wayland.SUPER, "Super "), (bloodcast.wayland.CTRL, "Ctrl "), (bloodcast.wayland.ALT, "Alt "), (bloodcast.wayland.SHIFT, "Shift ")] {
+        if held & bit != 0 { out = "$out$name" }
+    }
+    "$out$key"
 }

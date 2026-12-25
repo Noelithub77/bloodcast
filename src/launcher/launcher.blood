@@ -7,6 +7,9 @@ pub struct Launcher {
     priv weights: Vec<u64> = []
     priv favorites: Vec<str> = []
     priv found: Vec<u64> = []
+    pub themes: Vec<bloodcast.themes.Theme> = []
+    /// The theme from before one is tried out.
+    priv worn: str = ""
     /// What the open Actions panel can do, and which of it fits what was typed there.
     priv actions: Vec<Action> = []
     priv offered: Vec<u64> = []
@@ -69,6 +72,12 @@ pub enum Act {
     Say(str)
     SayAndHide(str)
     End { program: bloodcast.sources.Program, how: End }
+    /// The same for a program known by its key.
+    Quit { key: str, how: End }
+    /// Draw in another theme.
+    Wear
+    /// Open the folder with the settings.
+    OpenSettings
     ClickTray { app: bloodcast.sources.TrayApp, entry: bloodcast.sources.TrayEntry }
 }
 
@@ -125,20 +134,36 @@ pub fn Launcher.search(mut l: Launcher) {
         l.search_programs(want)
     } else if l.page is .TrayMenu {
         l.search_tray(want)
+    } else if l.page is .Settings {
+        l.search_settings(want)
+    } else if l.page is .Themes {
+        l.search_themes(want)
     } else if l.page.clone() is .Section(section) {
         l.search_section(section, want)
     } else if want.is_empty() {
         l.overview()
     } else {
         l.add_answer()
+        // "kill node" means running programs only.
+        let ending = want.starts_with("kill ") || want.starts_with("quit ")
+        let typed = want.clone()
+        if ending { want = want[5..want.len()].trim().clone() }
         let scores: Vec<(u64, u64)> = []
         for i in 0..l.items.len() {
-            if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only {
+            if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only || l.off(l.items[i].id) || (ending && !l.items[i].id.starts_with("program:")) {
                 continue
             }
-            let score = fit(l.items[i].title.lower(), want) * 4
+            let title = l.items[i].title.lower()
+            let running = l.items[i].id.starts_with("program:")
+            let score = fit(if running { title[5..title.len()].clone() } else { title }, want) * (if l.items[i].quiet && !ending { 2 } else { 4 })
+            let alias = l.settings.aliases.get(l.items[i].id) ?? ""
+            if !alias.is_empty() {
+                if alias == typed { score = 9000 } else if alias.starts_with(typed) && score < 3700 { score = 3700 }
+            }
+            // A port is asked for by its number.
+            if l.items[i].section == bloodcast.sources.PORTS && fit(l.items[i].words.lower(), want) == 0 { score = 0 }
             if score == 0 && fit(l.items[i].words.lower(), want) >= 800 {
-                score = 1200
+                score = if l.items[i].quiet { 1000 } else { 1200 }
             }
             if score > 0 {
                 // Habit decides between similar fits, but never beats a clearly better one.
@@ -149,7 +174,7 @@ pub fn Launcher.search(mut l: Launcher) {
         scores.sort_by_key(|s| (1_000_000 - s.0, s.1))
         for (_, i) in scores {
             if l.found.len() < MOST {
-                l.add(i, "Results")
+                l.add(i, if l.items[i].quiet { l.items[i].section.clone() } else { "Results" })
             }
         }
         if l.found.is_empty() {
@@ -184,7 +209,7 @@ priv fn Launcher.overview(mut l: Launcher) {
     }
     let used: Vec<(u64, u64)> = []
     for i in 0..l.items.len() {
-        if l.weights[i] > 0 && !l.items[i].page_only && !l.items[i].id.starts_with(FALLBACK) && !l.is_favorite(l.items[i].id) {
+        if l.weights[i] > 0 && !l.items[i].page_only && !l.items[i].quiet && !l.off(l.items[i].id) && !l.items[i].id.starts_with(FALLBACK) && !l.is_favorite(l.items[i].id) {
             used.push((l.weights[i], i))
         }
     }
@@ -194,8 +219,14 @@ priv fn Launcher.overview(mut l: Launcher) {
             l.add(used[k].1, "Suggestions")
         }
     }
+    // Servers under development come before the long lists.
     for i in 0..l.items.len() {
-        if !l.items[i].page_only && !l.items[i].id.starts_with(FALLBACK) && !shown(l.found, i) {
+        if l.items[i].section == bloodcast.sources.PORTS && !l.items[i].quiet && !shown(l.found, i) {
+            l.add(i, bloodcast.sources.PORTS)
+        }
+    }
+    for i in 0..l.items.len() {
+        if !l.items[i].page_only && !l.items[i].quiet && !l.off(l.items[i].id) && !l.items[i].id.starts_with(FALLBACK) && !shown(l.found, i) {
             let section = l.items[i].section.clone()
             l.add(i, section)
         }
@@ -223,6 +254,7 @@ pub fn Launcher.add(mut l: Launcher, at: u64, section: str) {
         subtitle: i.subtitle
         kind: i.kind
         live: !i.open.is_empty()
+        alias: l.settings.aliases.get(i.id) ?? ""
     })
 }
 
@@ -239,13 +271,22 @@ pub fn Launcher.last_heading(l: Launcher) -> str {
 /// Select a row and bring it into sight.
 pub fn Launcher.pick(mut l: Launcher, at: u64) {
     l.view.selected = at
-    l.view.reveal()
+    if l.view.prefs.clone() is .Some(f) {
+        let p = f
+        p.selected = at
+        p.reveal()
+        l.view.prefs = .Some(p)
+    } else {
+        l.view.reveal()
+    }
     let first = l.possible()
     l.view.primary = if first.is_empty() { "" } else { first[0].title.clone() }
     if l.page is .Snippets {
         l.describe()
     } else if l.page is .Clips {
         l.describe_clip()
+    } else if l.page is .Themes {
+        l.try_theme()
     }
 }
 
@@ -316,6 +357,12 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
     if l.page is .Clips {
         return clip_actions(l.history.list[l.found[l.view.selected]], l.target, l.settings.clipboard.paste)
     }
+    if l.page is .Settings {
+        return l.setting_actions()
+    }
+    if l.page is .Themes {
+        return theme_actions()
+    }
     let at = l.found[l.view.selected]
     if l.page is .Programs {
         return program_actions(l.programs[at])
@@ -352,6 +399,12 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     if l.page is .Programs {
         return l.program_act(action)
     }
+    if l.page is .Settings {
+        return l.setting_act(action)
+    }
+    if l.page is .Themes {
+        return l.theme_act(action)
+    }
     if l.page is .TrayMenu {
         let .Some(a) = l.tray.clone() else { return .None }
         let e = a.entries[l.found[l.view.selected]].clone()
@@ -360,6 +413,25 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     let i = l.items[l.found[l.view.selected]].clone()
     if i.id == bloodcast.sources.CALCULATOR {
         return l.answer_act(action, i)
+    }
+    if action == "configure" {
+        l.show_settings_for(i.id)
+        return .Redraw
+    }
+    if !i.program.is_empty() {
+        match action {
+            "run" if i.id.starts_with("program:") => {
+                l.confirm("quit:${i.program}", i.verb, i.ask, "Quit")
+                return .Redraw
+            }
+            "program-quit" => return .Quit { key: i.program, how: .Ask }
+            "program-restart" => return .Quit { key: i.program, how: .Restart }
+            "program-force" => return .Quit { key: i.program, how: .Force }
+            _ => {}
+        }
+    }
+    if action == "copy-link" {
+        return .Say("http://${i.title}")
     }
     if action == "run" && !i.ask.is_empty() {
         l.confirm("run:${i.id}", i.title, i.ask, i.title)
@@ -377,7 +449,7 @@ priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
     if l.actions.is_empty() {
         return .None
     }
-    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else { "Snippets" } })
+    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else if l.chosen_setting() is .Some(s) { s.label } else { "Snippets" } })
     l.filter()
     .Redraw
 }
@@ -549,6 +621,17 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         l.show_settings()
         return .Redraw
     }
+    let tab = sym == TAB || sym == BACK_TAB
+    if tab && l.view.menu.is_none() && (held == 0 || held == bloodcast.wayland.SHIFT) {
+        let back = sym == BACK_TAB || held == bloodcast.wayland.SHIFT
+        if l.view.prefs.clone() is .Some(f) {
+            l.turn_tab(if back { f.tab + f.tabs.len() - 1 } else { f.tab + 1 })
+            return .Redraw
+        }
+        if !l.choices.is_empty() {
+            return l.next_choice(back)
+        }
+    }
     if ctrl && sym == 'p' && !l.choices.is_empty() {
         return l.open_choices()
     }
@@ -604,6 +687,12 @@ pub fn Launcher.wheel(mut l: Launcher, by: f32) -> Act {
         l.view.menu = .Some(menu)
         return .Redraw
     }
+    if l.view.prefs.clone() is .Some(f) {
+        let p = f
+        p.scroll = held_in(p.scroll + step, p.scroll_most())
+        l.view.prefs = .Some(p)
+        return .Redraw
+    }
     let next = held_in(l.view.scroll + step, l.view.scroll_most())
     if next == l.view.scroll {
         return .None
@@ -639,6 +728,26 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
         .Row(at) => {
             l.pick(at)
             l.enter(0)
+        }
+        .Tab(at) => {
+            if l.view.prefs.is_some() { l.turn_tab(at) } else { return l.chosen("choice:$at") }
+            .Redraw
+        }
+        .Setting { at, part } => {
+            let scroll = match l.view.prefs { .Some(f) => f.scroll, .None => 0 }
+            l.pick(at)
+            if l.view.prefs.clone() is .Some(f) {
+                let p = f
+                p.scroll = scroll
+                l.view.prefs = .Some(p)
+            }
+            let command = l.setting_actions().len() == 3
+            match part {
+                bloodcast.draw.ALIAS => l.carry("alias")
+                bloodcast.draw.KEYS => l.carry("hotkey")
+                bloodcast.draw.CONTROL => if command { l.carry("switch") } else { l.enter(0) }
+                _ => .Redraw
+            }
         }
         .Primary => if l.view.form.is_some() { l.submit() } else { l.enter(0) }
         .Back => l.back()

@@ -5,6 +5,8 @@
 namespace bloodcast.win32
 
 pub struct Panel {
+    /// How many hotkeys we listen for.
+    pub keys: u64 = 0
     pub window: u64 = 0
     pub visible: bool = false
     /// Our window has had the keyboard since it was shown.
@@ -78,6 +80,27 @@ pub fn Panel.open() -> Result<Panel, str> needs { Win } {
     // 116 is "t" for toggle. Alt+Space, without repeats. Another launcher may have it; `bloodcast toggle` still works then.
     let _ = Win.hotkey(window, 116, 0x4001, 0x20)
     .Ok(Panel { window })
+}
+
+/// Listen for these, each written like "Super Shift E" beside an id. They come back as commands
+/// counted from 128.
+pub fn Panel.hotkeys(mut p: Panel, list: Vec<(str, str)>) needs { Win } {
+    for i in 0..p.keys { let _ = Win.no_hotkey(p.window, 128 + i.to_i32()) }
+    p.keys = if list.len() > 100 { 100 } else { list.len() }
+    for i in 0..p.keys {
+        let (held, key): (u32, u32) = (0x4000, 0)
+        for word in list[i].0.split(" ") {
+            match word {
+                "Alt" => held |= 1
+                "Ctrl" => held |= 2
+                "Shift" => held |= 4
+                "Super" => held |= 8
+                "Space" => key = 0x20
+                _ => key = if word.len() > 1 { 0x6f + (std.num.parse_u64(word[1..word.len()].clone()) ?? 1).to_u32() } else { word.byte(0).to_u32() }
+            }
+        }
+        let _ = Win.hotkey(p.window, 128 + i.to_i32(), held, key)
+    }
 }
 
 /// Choose the screen with the pointer. `wide` and `high` are logical units.

@@ -188,3 +188,13 @@ priv fn draw_icon(data: Vec<u8>, size: u64) -> Canvas {
     }
     canvas_of(pixels, size, size)
 }
+
+/// A picture made so small that only its broad colours are left.
+pub fn soft_copy(path: str) -> Canvas needs { std.sys.Fs } {
+    try {
+        let data: Vec<u8> = std.sys.Fs.read(path) ?? []
+        let whole = image.decode(data, image.Caps.default())?
+        let small = image.resize(whole, 12, 8)?
+        canvas_of(small.pixels.clone(), 12, 8)
+    } catch { _ => Canvas {} }
+}

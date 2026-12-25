@@ -1,0 +1,132 @@
+/// Themes in Raycast's own JSON format, so one from themes.ray.so works as a file in
+/// `~/.config/bloodcast/themes/`.
+namespace bloodcast.themes
+
+@derive(std.Json, Eq, Show)
+pub struct Colors {
+    pub background: str = "#1a1a1a"
+    /// The background fades into this towards the bottom.
+    @std.Json(rename: "backgroundSecondary") pub below: str = ""
+    pub text: str = "#f2f2f3"
+    pub selection: str = "#ffffff"
+    pub loader: str = "#ffffff"
+    pub red: str = "#ff6363"
+    pub orange: str = "#f88d4e"
+    pub yellow: str = "#ffc531"
+    pub green: str = "#59d499"
+    pub blue: str = "#56c2ff"
+    pub purple: str = "#cf2f98"
+    pub magenta: str = "#ff6cd2"
+    /// Behind our own icons; ours alone, Raycast has no such colour. Empty uses `red`.
+    pub accent: str = "#b3202f"
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Theme {
+    pub name: str = "Raycast Dark"
+    pub author: str = "Raycast"
+    pub appearance: str = "dark"
+    pub colors: Colors = Colors {}
+}
+
+/// Follows the colours of the desktop, whatever its theme is now.
+pub const DESKTOP: str = "Omarchy"
+
+/// "#1a2b3c" or "1a2b3c" as a solid colour, or `other`.
+pub fn color(text: str, other: u32) -> u32 {
+    let digits = text.replace("#", "")
+    if digits.len() < 6 {
+        return other
+    }
+    let v: u32 = 0
+    for i in 0..6u64 {
+        let .Some(d) = std.enc.hex_nibble(digits.byte(i)) else { return other }
+        v = (v << 4) | d.to_u32()
+    }
+    0xff000000 | v
+}
+
+/// The bundled ones, the desktop's where it has one, then the person's own.
+pub fn load() -> Vec<Theme> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<Theme> = []
+    for line in BUNDLED.split("\n") {
+        let p: Vec<str> = line.split("|")
+        let c: Vec<str> = p[3].split(" ")
+        out.push(Theme {
+            name: p[0].clone()
+            author: p[1].clone()
+            appearance: p[2].clone()
+            colors: Colors {
+                background: c[0].clone(), below: c[1].clone(), text: c[2].clone(), selection: c[3].clone(), loader: c[4].clone(), red: c[5].clone()
+                orange: c[6].clone(), yellow: c[7].clone(), green: c[8].clone(), blue: c[9].clone(), purple: c[10].clone(), magenta: c[11].clone()
+                accent: if c.len() > 12 { c[12].clone() } else { "" }
+            }
+        })
+    }
+    let text = std.sys.Fs.read_text("${bloodcast.sys.state_dir()}/omarchy/current/theme/colors.toml") ?? ""
+    if !text.is_empty() {
+        out.push(from_desktop(text))
+    }
+    // Omarchy's own themes, except those we have under the same name.
+    let stock = "/usr/share/omarchy/themes"
+    let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(stock) ?? []
+    let names: Vec<str> = found.map(|e| e.name.clone())
+    names.sort_by_key(|n| n.clone())
+    for n in names {
+        let name = title_of(n)
+        let known = false
+        for t in out { known = known || t.name.lower() == name.lower() }
+        let toml = std.sys.Fs.read_text("$stock/$n/colors.toml") ?? ""
+        if !known && !toml.is_empty() {
+            let t = from_desktop(toml)
+            t.name = name
+            out.push(t)
+        }
+    }
+    let dir = "${bloodcast.snippets.library_dir()}/themes"
+    let files: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    for f in files {
+        if f.name.ends_with(".json") {
+            let own = (try std.json.decode<Theme>(std.sys.Fs.read_text("$dir/${f.name}") ?? "")).ok()
+            if own is .Some(t) {
+                if t.colors.accent == "#b3202f" { t.colors.accent = "" }
+                out.push(t)
+            }
+        }
+    }
+    out
+}
+
+/// "tokyo-night" is "Tokyo Night".
+priv fn title_of(name: str) -> str {
+    let out = ""
+    for w in name.split("-") {
+        if w.is_empty() { continue }
+        let first = std.text.decode_char(w, 0).len
+        let word = "${w[0..first].clone().upper()}${w[first..w.len()]}"
+        out = if out.is_empty() { word } else { "$out $word" }
+    }
+    out
+}
+
+/// From Omarchy's `colors.toml`, whose lines are `name = "#rrggbb"`.
+pub fn from_desktop(toml: str) -> Theme {
+    let c: Map<str, str> = Map.new()
+    for line in toml.split("\n") {
+        let p: Vec<str> = line.split("=")
+        if p.len() == 2 { c.insert(p[0].trim().clone(), p[1].trim().replace("\"", "")) }
+    }
+    let base = Colors {}
+    let ground = c.get("background") ?? base.background
+    Theme {
+        name: DESKTOP
+        author: "Omarchy"
+        appearance: c.get("mode") ?? "dark"
+        colors: Colors {
+            background: ground.clone(), below: ground, text: c.get("foreground") ?? base.text, selection: c.get("accent") ?? base.selection
+            loader: c.get("accent") ?? base.loader, red: c.get("red") ?? base.red, orange: c.get("orange") ?? base.orange, yellow: c.get("yellow") ?? base.yellow
+            green: c.get("green") ?? base.green, blue: c.get("blue") ?? base.blue, purple: c.get("magenta") ?? base.purple, magenta: c.get("magenta") ?? base.magenta
+            accent: c.get("accent") ?? ""
+        }
+    }
+}

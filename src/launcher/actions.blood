@@ -21,6 +21,19 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
     if !i.tray.is_empty() && i.section != bloodcast.sources.TRAY {
         out.push(Action { id: "tray-menu", title: "Show Tray Menu", icon: "menu", keys: "Ctrl T" })
     }
+    if i.section == bloodcast.sources.PORTS || i.section == bloodcast.sources.RUNNING {
+        if i.section == bloodcast.sources.PORTS {
+            out.push(Action { id: "copy-link", title: "Copy Address", icon: "copy", keys: "Ctrl ↵" })
+        }
+        if !i.program.is_empty() {
+            if i.section == bloodcast.sources.PORTS {
+                out.push(Action { id: "program-quit", title: "Quit What Uses It", icon: "power", keys: "Ctrl Shift Q", divider: true, danger: true })
+            }
+            out.push(Action { id: "program-restart", title: "Restart", icon: "reset", keys: "Ctrl R" })
+            out.push(Action { id: "program-force", title: "Force Quit", icon: "trash", keys: "Shift ↵", danger: true })
+        }
+        return out
+    }
     if !i.path.is_empty() {
         out.push(Action { id: "reveal", title: "Show in File Manager", icon: "folder", keys: "Ctrl Alt ↵" })
     }
@@ -35,6 +48,7 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
         out.push(Action { id: "copy-path", title: "Copy Path", icon: "copy", keys: "Ctrl Alt C", divider: true })
     }
     out.push(Action { id: "copy-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: i.path.is_empty() })
+    out.push(Action { id: "configure", title: "Set Alias or Hotkey", icon: "gear", keys: "Ctrl Shift ," })
     if !i.open.is_empty() {
         out.push(Action { id: "close", title: "Quit ${i.title}", icon: "power", keys: "Ctrl Shift Q", divider: true, danger: true })
     }
@@ -108,6 +122,7 @@ pub fn pressed(keys: str, sym: u32, mods: u32) -> bool {
             _ => key = word.byte(0).to_u32()
         }
     }
-    let got = if sym >= 'a' && sym <= 'z' { sym - 32 } else if sym == 0xff8d { 0xff0d } else { sym }
+    // Shift turns the comma into another sign.
+    let got = if sym == '<' { 44 } else if sym >= 'a' && sym <= 'z' { sym - 32 } else if sym == 0xff8d { 0xff0d } else { sym }
     got == key && mods & HELD == want
 }

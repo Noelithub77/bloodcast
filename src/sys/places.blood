@@ -31,3 +31,12 @@ pub fn state_dir() -> str needs { std.sys.Env } {
     }
     std.sys.Env.var("XDG_STATE_HOME") ?? "${home()}/.local/state"
 }
+
+/// The picture behind the windows, or empty where we do not know it.
+pub fn wallpaper() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        return "${config_dir()}/Microsoft/Windows/Themes/TranscodedWallpaper"
+    }
+    let link = "${state_dir()}/omarchy/current/background"
+    std.sys.Fs.read_link(link) ?? ""
+}

@@ -1,0 +1,48 @@
+namespace bloodcast.launcher
+
+test "a shorter history asks before entries are thrown away, a longer one does not" {
+    let l = Launcher.new()
+    l.show_settings()
+    l.turn_tab(2)
+    l.pick_setting("keep_days")
+    assert l.setting_act("set:7") == .Redraw
+    assert l.settings.clipboard.keep_days == 30 && l.view.confirm.is_some()
+    assert l.key(RETURN, 0, "") == .SaveSettings
+    assert l.settings.clipboard.keep_days == 7
+    // 0 keeps everything, so it is more and not less.
+    l.pick_setting("keep_days")
+    assert l.setting_act("set:0") == .SaveSettings
+    l.pick_setting("keep_days")
+    assert l.setting_act("set:365") == .Redraw
+}
+
+test "only keys that cannot be typed by accident become a hotkey" {
+    assert is_hotkey("Super Shift E") && is_hotkey("Ctrl Alt F5") && is_hotkey("Alt Space")
+    assert !is_hotkey("Shift E") && !is_hotkey("E") && !is_hotkey("Super") && !is_hotkey("Super Hyper E")
+    assert hotkey_name('E', bloodcast.wayland.SUPER | bloodcast.wayland.SHIFT) == "Super Shift E"
+    assert hotkey_name('E', bloodcast.wayland.SHIFT).is_empty()
+}
+
+test "leaving the themes brings back the one from before" {
+    let l = Launcher.new()
+    l.themes = [bloodcast.themes.Theme { name: "a" }, bloodcast.themes.Theme { name: "b" }]
+    l.settings.theme = "a"
+    l.show_themes()
+    let _ = l.key(DOWN, 0, "")
+    assert l.settings.theme == "b"
+    let _ = l.key(ESCAPE, 0, "")
+    assert l.settings.theme == "a"
+}
+
+test "enter on a running program asks before it is quit" {
+    let l = Launcher.new()
+    let p = bloodcast.sources.Program { key: "node 5", name: "node", title: "node" }
+    l.programs = [p]
+    let items = bloodcast.sources.program_items(l.programs)
+    l.open(move items, [0], [])
+    assert l.view.rows.is_empty()
+    let _ = l.key(0, 0, "kill node")
+    assert l.view.rows.len() == 1
+    assert l.key(RETURN, 0, "") == .Redraw && l.view.confirm.is_some()
+    assert l.key(RETURN, 0, "") == .Quit { key: "node 5", how: .Ask }
+}

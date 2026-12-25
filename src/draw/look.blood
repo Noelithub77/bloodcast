@@ -1,0 +1,61 @@
+/// The colours things are drawn in, made from a theme. Most are its text colour made see-through, so
+/// they fit any background, also one that fades.
+namespace bloodcast.draw
+
+@derive(Copy)
+pub struct Look {
+    pub text: u32 = 0xfff2f2f3
+    /// Less and less important text, and what stands in an empty field.
+    pub soft: u32 = 0xd6f2f2f3
+    pub muted: u32 = 0x95f2f2f3
+    pub hint: u32 = 0x7ff2f2f3
+    /// Lines between things, faint and clear.
+    pub line: u32 = 0x1af2f2f3
+    pub edge: u32 = 0x33f2f2f3
+    pub focus: u32 = 0x85f2f2f3
+    pub selected: u32 = 0x1affffff
+    /// Fields, cards and groups.
+    pub field: u32 = 0x0ef2f2f3
+    pub cap: u32 = 0x1cf2f2f3
+    /// What floats above the rest; solid.
+    pub float: u32 = 0xff363636
+    pub danger: u32 = 0xffff6363
+    pub good: u32 = 0xff59d499
+    /// Behind our own icons, and what is drawn on it.
+    pub accent: u32 = 0xffb3202f
+    pub on_accent: u32 = 0xffffffff
+    pub marked: u32 = 0x55ff6363
+}
+
+priv fn clear(color: u32, part: u32) -> u32 { (color & 0xffffff) | (part << 24) }
+
+/// How bright a colour looks, 0 to 255.
+priv fn bright(c: u32) -> u32 { (((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114) / 1000 }
+
+pub fn look_of(t: bloodcast.themes.Theme) -> Look {
+    let c = t.colors.clone()
+    let text = bloodcast.themes.color(c.text, 0xfff2f2f3)
+    let red = bloodcast.themes.color(c.red, 0xffff6363)
+    let accent = bloodcast.themes.color(c.accent, red)
+    let ground = bloodcast.themes.color(c.background, 0xff1a1a1a)
+    let light = bright(ground) > 140
+    Look {
+        text
+        soft: clear(text, 0xd6)
+        muted: clear(text, if light { 0xa0 } else { 0x95 })
+        hint: clear(text, 0x7f)
+        line: clear(text, 0x1a)
+        edge: clear(text, 0x33)
+        focus: clear(text, 0x85)
+        selected: clear(bloodcast.themes.color(c.selection, text), if light { 0x16 } else { 0x1b })
+        field: clear(text, 0x0e)
+        cap: clear(text, 0x1c)
+        // On a light ground a panel stands out by its shadow, on a dark one by being lighter.
+        float: over(bloodcast.themes.color(c.below, ground), if light { 0xffffffff } else { text }, if light { 120 } else { 32 })
+        danger: red
+        good: bloodcast.themes.color(c.green, 0xff59d499)
+        accent
+        on_accent: if bright(accent) > 150 { 0xff101010 } else { 0xffffffff }
+        marked: clear(red, 0x55)
+    }
+}

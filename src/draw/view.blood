@@ -28,6 +28,8 @@ pub struct Row {
     pub kind: str
     /// It has a window open.
     pub live: bool = false
+    /// The short word that finds it.
+    pub alias: str = ""
     /// Drawn as the calculator's answer instead of a line.
     pub card: Option<Card> = .None
 }
@@ -54,10 +56,15 @@ pub struct View {
     pub page: str = ""
     /// The filter in the header, by what it shows now; empty for none.
     pub choice: str = ""
+    /// The same as tabs, where there is room for them, and which is on.
+    pub tabs: Vec<str> = []
+    pub tab: u64 = 0
     /// Shown beside the list, which gets narrow.
     pub detail: Option<Detail> = .None
     /// Shown instead of the search and the list.
     pub form: Option<Form> = .None
+    /// The settings, shown below the search instead of the list.
+    pub prefs: Option<Prefs> = .None
     pub confirm: Option<Confirm> = .None
     /// The Actions panel, while it is open.
     pub menu: Option<Menu> = .None
@@ -83,12 +90,20 @@ pub enum Spot {
     Menu
     Back
     Field(u64)
+    /// A page of the settings, and a part of one of their rows.
+    Tab(u64)
+    Setting { at: u64, part: u8 }
     /// The two buttons of a question: go ahead, or cancel.
     Answer(bool)
 }
 
 /// How wide the filter in the header is.
 priv const CHOICE: i32 = 150
+
+/// How wide one tab in the header is.
+priv const TAB_WIDE: i32 = 68
+
+pub fn View.tabs_left(v: View) -> i32 { WIDTH - 18 - 4 - v.tabs.len().to_i32() * TAB_WIDE }
 
 /// How wide the list is when something is shown beside it.
 priv const LIST_SPLIT: i32 = 314
@@ -152,6 +167,10 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     if v.menu.is_none() && !v.page.is_empty() && down < HEADER && across > 0.0 && across < 50.0 {
         return .Back
     }
+    if v.menu.is_none() && !v.tabs.is_empty() && down >= 18 && down < HEADER - 18 && across >= v.tabs_left().to_f32() && across < (WIDTH - 18).to_f32() {
+        let at = (across.to_i32() - v.tabs_left() - 2) / TAB_WIDE
+        return .Tab(if at < 0 { 0 } else if at >= v.tabs.len().to_i32() { v.tabs.len() - 1 } else { at.to_u64() })
+    }
     if v.menu.is_none() && !v.choice.is_empty() && down >= 18 && down < HEADER - 18 && across >= (WIDTH - 18 - CHOICE).to_f32() && across < (WIDTH - 18).to_f32() {
         return .Choice
     }
@@ -160,6 +179,9 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
             .Some(i) => .Field(i)
             .None => .Nothing
         }
+    }
+    if v.prefs is .Some(f) {
+        return if v.menu.is_some() { .Nothing } else { f.spot(across.to_i32(), down) }
     }
     if v.menu.is_some() || down < HEADER || across < INSET.to_f32() || across > (v.list_width() - INSET).to_f32() {
         return .Nothing

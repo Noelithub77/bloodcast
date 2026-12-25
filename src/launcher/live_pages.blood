@@ -1,13 +1,14 @@
 /// Pages that show what runs now: programs with what they use, and menus from the tray.
 namespace bloodcast.launcher
 
-priv const ORDERS: str = "CPU,Memory,Ports"
+priv const ORDERS: str = "CPU,Memory,Disk,Ports"
 
 // ---- processes
 
 pub fn Launcher.show_programs(mut l: Launcher) {
     l.enter_page(.Programs, "Processes", "Search by name, process number or :port...")
     l.choose_from(ORDERS.split(","))
+    l.view.tabs = ORDERS.split(",")
     l.search()
 }
 
@@ -20,6 +21,7 @@ pub fn Launcher.enter_page(mut l: Launcher, page: Page, title: str, hint: str) {
     l.view.detail = .None
     l.view.menu = .None
     l.view.confirm = .None
+    l.view.prefs = .None
     l.view.field.set("")
     l.choose_from([])
 }
@@ -45,6 +47,16 @@ pub fn Launcher.fresh_programs(mut l: Launcher, move programs: Vec<bloodcast.sou
     }
 }
 
+pub fn Launcher.running(l: Launcher) -> Vec<bloodcast.sources.Program> { l.programs.clone() }
+
+/// The running program behind an item of the main search.
+pub fn Launcher.behind(l: Launcher, key: str) -> Option<bloodcast.sources.Program> {
+    for p in l.programs {
+        if p.key == key { return .Some(p.clone()) }
+    }
+    .None
+}
+
 /// The selected program.
 priv fn Launcher.program(l: Launcher) -> Option<bloodcast.sources.Program> {
     if l.page is .Programs && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
@@ -67,7 +79,7 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
         for v in p.ports { hit = hit || v == port || (number > 0 && v == number) }
         for v in p.all { hit = hit || (number > 0 && v == number) }
         if hit {
-            let size = if by == "CPU" { p.cpu * (1u64 << 40) + p.memory } else { p.memory }
+            let size = if by == "CPU" { p.cpu * (1u64 << 40) + p.memory } else if by == "Disk" { p.disk * (1u64 << 24) + p.memory / 1_000_000 } else { p.memory }
             order.push((u64.MAX - size, p.title.lower(), i))
         }
     }
@@ -83,7 +95,7 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
             icon: p.icon
             title: p.title
             subtitle: said
-            kind: if by == "CPU" { "${p.cpu / 10}.${p.cpu % 10}%   ${said_size(p.memory)}" } else { said_size(p.memory) }
+            kind: if by == "CPU" { "${p.cpu / 10}.${p.cpu % 10}%   ${said_size(p.memory)}" } else if by == "Disk" { "${said_size(p.disk)}/s   ${said_size(p.memory)}" } else { said_size(p.memory) }
         })
     }
 }

@@ -22,9 +22,9 @@ test "links to folders decode spaces, letters and broken codes" {
     assert plain("/x%zz") == "/x%zz"
 }
 
-test "listening ports are read for both kinds of address and every process that shares one" {
+test "listening ports are read for both kinds of address and every process that shares one, also without a known one" {
     let got = listeners("LISTEN 0 511 *:3000 *:* users:((\"node\",pid=41,fd=20),(\"node\",pid=42,fd=20))\nLISTEN 0 128 [::1]:631 [::]:*\n")
-    assert got == [(3000, 41), (3000, 42)]
+    assert got == [(3000, 41), (3000, 42), (631, 0)]
 }
 
 test "only a service of the user's own counts, not the manager around everything" {

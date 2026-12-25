@@ -2,17 +2,16 @@
 namespace bloodcast.draw
 
 priv const RADIUS: i32 = 12
-priv const TEXT: u32 = 0xfff2f2f3
-priv const MUTED: u32 = 0xff98989d
-priv const LINE: u32 = 0xff313031
-priv const SELECTED: u32 = 0xff313031
-priv const CAP: u32 = 0x1cffffff
-priv const DANGER: u32 = 0xffff6363
-priv const GOOD: u32 = 0xff59d499
 
 /// The panel and its shadow stay the same between frames, so they are drawn once for each scale.
 pub struct Painter {
     priv scale: f32 = 0.0
+    priv theme: bloodcast.themes.Theme = bloodcast.themes.Theme {}
+    pub look: Look = Look {}
+    priv material: str = ""
+    /// The wallpaper the soft copy was made from.
+    priv paper_of: str = ""
+    priv paper: Canvas = Canvas {}
     priv empty: Canvas = Canvas {}
     priv fonts: Fonts = Fonts {}
     pub icons: Icons = Icons {}
@@ -20,6 +19,25 @@ pub struct Painter {
 }
 
 pub fn Painter.new() -> Painter { Painter {} }
+
+/// Draw in the colours of a theme from now on. `material` is solid, glass, acrylic or mica;
+/// without a desktop that can blur, the first two of those let little through. `wallpaper` is only
+/// read for mica.
+pub fn Painter.wear(mut p: Painter, t: bloodcast.themes.Theme, material: str, blurs: bool, wallpaper: str) needs { std.sys.Fs } {
+    let made = "$material $blurs"
+    let paper = if material == "mica" { wallpaper.clone() } else { "" }
+    if p.paper_of != paper {
+        p.paper_of = paper.clone()
+        p.paper = if paper.is_empty() { Canvas {} } else { soft_copy(paper) }
+        p.scale = 0.0
+    }
+    if p.theme != t || p.material != made {
+        p.theme = t.clone()
+        p.material = made
+        p.look = look_of(t)
+        p.scale = 0.0
+    }
+}
 
 priv fn Painter.at(p: Painter, v: i32) -> i32 {
     ((v + MARGIN).to_f32() * p.scale + 0.5).to_i32()
@@ -30,10 +48,17 @@ pub fn Painter.box(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color
     p.canvas.fill(x0, y0, x1, y1, r.to_f32() * p.scale, color)
 }
 
+/// A field: a faint ground with a line around it.
+pub fn Painter.frame(mut p: Painter, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32) {
+    p.box(x, y, w, h, r, p.look.field)
+    let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
+    p.canvas.outline(x0, y0, x1, y1, r.to_f32() * p.scale, p.scale, color)
+}
+
 /// One real pixel high at any scale.
 pub fn Painter.rule(mut p: Painter, x: i32, y: i32, wide: i32) {
     let (x0, y0, x1) = (p.at(x), p.at(y), p.at(x + wide))
-    p.canvas.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0.0, if x > 0 { 0xff4a494a } else { LINE })
+    p.canvas.fill(x0 + 1, y0, x1 - 1, y0 + 1, 0.0, if x > 0 { p.look.edge } else { p.look.line })
 }
 
 /// Draw only between two heights; both 0 to draw everywhere again.
@@ -48,9 +73,9 @@ pub fn Painter.float(mut p: Painter, x: i32, y: i32, w: i32, h: i32) {
     for i in 1..7i32 {
         p.box(x - i * 2, y - i * 2 + 4, w + i * 4, h + i * 4, 10 + i * 2, 0x0d000000)
     }
-    p.box(x, y, w, h, 10, 0xff363636)
+    p.box(x, y, w, h, 10, p.look.float)
     let (x0, y0, x1, y1) = (p.at(x), p.at(y), p.at(x + w), p.at(y + h))
-    p.canvas.outline(x0, y0, x1, y1, 10.0 * p.scale, 1.0, 0x1fffffff)
+    p.canvas.outline(x0, y0, x1, y1, 10.0 * p.scale, 1.0, p.look.line)
 }
 
 pub fn Painter.glyph(mut p: Painter, name: str, x: i32, y: i32, size: i32, color: u32) {
@@ -82,8 +107,8 @@ pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs
         let w = p.width(key, 11.5, 500)
         let wide = if w + 12.0 < 22.0 { 22.0 } else { w + 12.0 }
         x = (x - wide).to_i32().to_f32()
-        p.box(x.to_i32(), cy - 11, wide.to_i32(), 22, 6, CAP)
-        p.text(key, x + (wide - w) / 2.0, cy, 11.5, 500, 0xffcfcfd4, 0.0)
+        p.box(x.to_i32(), cy - 11, wide.to_i32(), 22, 6, p.look.cap)
+        p.text(key, x + (wide - w) / 2.0, cy, 11.5, 500, p.look.soft, 0.0)
         x -= 4.0
     }
     x + 4.0
@@ -92,7 +117,7 @@ pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs
 /// An edited line `room` wide: its text or else `hint`, the selection, and the caret if `live`.
 pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32, cy: i32, room: f32, size: f32, live: bool) needs { Disk } {
     if f.text.is_empty() {
-        p.text(hint, x + 2.0, cy, size, 400, 0xff85858c, room)
+        p.text(hint, x + 2.0, cy, size, 400, p.look.hint, room)
     }
     // Too long to show whole: keep the letters just before the caret in sight.
     let from: u64 = 0
@@ -106,9 +131,9 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
         let stop = p.width(f.text[from..b].clone(), size, 400)
         let (x0, x1) = (p.real(x + start), p.real(x + (if stop > room { room } else { stop })))
         let (y0, y1) = (p.at(cy - high), p.at(cy + high))
-        p.canvas.fill(x0, y0, x1, y1, 2.0, 0xff5c3336)
+        p.canvas.fill(x0, y0, x1, y1, 2.0, p.look.marked)
     }
-    p.text(f.text[from..f.text.len()].clone(), x, cy, size, 400, TEXT, room + 1.0)
+    p.text(f.text[from..f.text.len()].clone(), x, cy, size, 400, p.look.text, room + 1.0)
     if live && a == b {
         let end = x + p.width(f.text[from..f.caret].clone(), size, 400)
         p.caret(end, cy, high)
@@ -118,7 +143,7 @@ pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32,
 pub fn Painter.caret(mut p: Painter, x: f32, cy: i32, high: i32) {
     let (x0, y0, y1) = (p.real(x), p.at(cy - high), p.at(cy + high))
     let wide = (1.5 * p.scale + 0.5).to_i32()
-    p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, TEXT)
+    p.canvas.fill(x0, y0, x0 + wide, y1, 0.0, p.look.text)
 }
 
 /// Where each line of `text` starts and ends when it may be `room` wide; at most `most` lines.
@@ -140,8 +165,19 @@ priv fn Painter.prepare(mut p: Painter, scale120: u32) {
         let r = RADIUS.to_f32() * scale
         let down = (10.0 * scale).to_i32()
         c.shadow(x0, y0 + down, x1, y1 + down, r, 38.0 * scale, 0.42)
-        c.fill(x0, y0, x1, y1, r, 0xff1a1a1a)
-        c.outline(x0, y0, x1, y1, r, 1.0, 0x24ffffff)
+        let ground = bloodcast.themes.color(p.theme.colors.background, 0xff1a1a1a)
+        let solid: u32 = match p.material {
+            "glass true" => 0xc0
+            "acrylic true" => 0x98
+            "glass false" | "acrylic false" => 0xf2
+            _ => 255
+        }
+        c.ground(x0, y0, x1, y1, r, Ground { top: ground, below: bloodcast.themes.color(p.theme.colors.below, ground), solid, grain: if p.material.starts_with("acrylic") { 12 } else { 0 }, paper: p.paper.clone() })
+        if solid < 255 {
+            // Light catches the upper rim of glass.
+            c.fill(x0 + r.to_i32(), y0 + 1, x1 - r.to_i32(), y0 + 2, 0.0, 0x1cffffff)
+        }
+        c.outline(x0, y0, x1, y1, r, 1.0, p.look.line)
         p.empty = c
     }
     p.canvas = Canvas { w: p.empty.w, h: p.empty.h, px: p.empty.px.clone(), bottom: p.empty.h }
@@ -158,25 +194,36 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
     p.prepare(scale120)
     let live = v.menu.is_none() && v.confirm.is_none()
     if v.page.is_empty() {
-        p.glyph("mark", 18, HEADER / 2 - 12, 24, 0xffa2a2a9)
+        p.glyph("mark", 18, HEADER / 2 - 12, 24, p.look.muted)
     } else {
-        p.box(17, HEADER / 2 - 13, 26, 26, 7, if v.hover == .Back { 0xff4a494a } else { SELECTED })
-        p.glyph("back", 22, HEADER / 2 - 8, 16, TEXT)
+        p.box(17, HEADER / 2 - 13, 26, 26, 7, if v.hover == .Back { p.look.edge } else { p.look.selected })
+        p.glyph("back", 22, HEADER / 2 - 8, 16, p.look.text)
     }
     if v.form is .Some(f) {
         p.form(f, live)
     } else {
-        let room = if v.choice.is_empty() { WIDTH - 75 } else { WIDTH - 90 - CHOICE }
+        let room = if !v.tabs.is_empty() { v.tabs_left() - 70 } else if v.choice.is_empty() { WIDTH - 75 } else { WIDTH - 90 - CHOICE }
         p.input(v.field, v.hint, 55.0, HEADER / 2, room.to_f32(), 20.0, live)
-        if !v.choice.is_empty() {
+        if !v.tabs.is_empty() {
+            let x = v.tabs_left()
+            p.frame(x, HEADER / 2 - 16, WIDTH - 18 - x, 32, 8, p.look.edge)
+            for i in 0..v.tabs.len() {
+                let left = x + 2 + i.to_i32() * TAB_WIDE
+                let on = i == v.tab
+                if on || v.hover == .Tab(i) {
+                    p.box(left, HEADER / 2 - 14, TAB_WIDE, 28, 6, if on { p.look.edge } else { p.look.field })
+                }
+                let w = p.width(v.tabs[i], 13.0, 500)
+                p.text(v.tabs[i], left.to_f32() + (TAB_WIDE.to_f32() - w) / 2.0, HEADER / 2, 13.0, 500, if on { p.look.text } else { p.look.muted }, 0.0)
+            }
+        } else if !v.choice.is_empty() {
             let x = WIDTH - 18 - CHOICE
-            p.box(x, HEADER / 2 - 17, CHOICE, 34, 7, 0xff484848)
-            p.box(x + 1, HEADER / 2 - 16, CHOICE - 2, 32, 6, if v.hover == .Choice { SELECTED } else { 0xff262626 })
-            p.text(v.choice, (x + 12).to_f32(), HEADER / 2, 13.5, 500, TEXT, (CHOICE - 44).to_f32())
-            p.glyph("choose", WIDTH - 43, HEADER / 2 - 8, 16, MUTED)
+            p.frame(x, HEADER / 2 - 17, CHOICE, 34, 7, if v.hover == .Choice { p.look.focus } else { p.look.edge })
+            p.text(v.choice, (x + 12).to_f32(), HEADER / 2, 13.5, 500, p.look.text, (CHOICE - 44).to_f32())
+            p.glyph("choose", WIDTH - 43, HEADER / 2 - 8, 16, p.look.muted)
         }
         p.rule(0, HEADER, WIDTH)
-        p.list(v)
+        if v.prefs is .Some(f) { p.prefs(f, if live { v.hover } else { .Nothing }) } else { p.list(v) }
         if v.detail is .Some(d) {
             p.detail(d)
         }
@@ -194,7 +241,7 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
 priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     if v.rows.is_empty() {
         let w = p.width("No Results", 14.0, 500)
-        p.text("No Results", (v.list_width().to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, MUTED, 0.0)
+        p.text("No Results", (v.list_width().to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, p.look.muted, 0.0)
         return
     }
     p.clip(HEADER, HEIGHT - FOOTER)
@@ -223,35 +270,41 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, selected: bool, wide: i32)
     let cy = top + ROW / 2
     p.heading(r, top, wide)
     if selected {
-        p.box(INSET, top, wide - 2 * INSET, ROW, 6, SELECTED)
+        p.box(INSET, top, wide - 2 * INSET, ROW, 6, p.look.selected)
     }
     p.icon(r, 18, cy - 12)
     if r.live {
-        p.box(28, cy + 14, 4, 4, 2, 0xffa2a2a9)
+        p.box(28, cy + 14, 4, 4, 2, p.look.muted)
     }
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
     let title = p.width(r.title, 14.5, 500)
     let room = right - 24.0 - left
-    p.text(r.title, left, cy, 14.5, 500, TEXT, room)
-    if !r.subtitle.is_empty() && title + 60.0 < room {
-        p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, MUTED, room - title - 10.0)
+    p.text(r.title, left, cy, 14.5, 500, p.look.text, room)
+    if !r.alias.is_empty() && title + 90.0 < room {
+        let w = p.width(r.alias, 11.5, 500)
+        p.box((left + title + 10.0).to_i32(), cy - 10, (w + 13.0).to_i32(), 20, 6, p.look.cap)
+        p.text(r.alias, left + title + 16.0, cy, 11.5, 500, p.look.soft, 0.0)
+        title += w + 23.0
     }
-    p.text(r.kind, right, cy, 14.0, 400, MUTED, 0.0)
+    if !r.subtitle.is_empty() && title + 60.0 < room {
+        p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, room - title - 10.0)
+    }
+    p.text(r.kind, right, cy, 14.0, 400, p.look.muted, 0.0)
 }
 
 priv fn Painter.heading(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
     if !r.heading.is_empty() {
-        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, MUTED, (wide - 36).to_f32())
+        p.text(r.heading, 18.0, top - SECTION / 2 - 5, 12.5, 600, p.look.muted, (wide - 36).to_f32())
     }
 }
 
 /// A question and its answer side by side.
 priv fn Painter.card(mut p: Painter, c: Card, top: i32, selected: bool) needs { Disk } {
-    p.box(INSET, top, WIDTH - 2 * INSET, CARD, 6, if selected { SELECTED } else { 0xff262626 })
-    p.box(WIDTH / 2, top + 1, 1, 48, 0, 0xff4a494a)
-    p.box(WIDTH / 2, top + CARD - 49, 1, 48, 0, 0xff4a494a)
-    p.glyph("arrow", WIDTH / 2 - 9, top + CARD / 2 - 9, 18, MUTED)
+    p.box(INSET, top, WIDTH - 2 * INSET, CARD, 6, if selected { p.look.selected } else { p.look.field })
+    p.box(WIDTH / 2, top + 1, 1, 48, 0, p.look.edge)
+    p.box(WIDTH / 2, top + CARD - 49, 1, 48, 0, p.look.edge)
+    p.glyph("arrow", WIDTH / 2 - 9, top + CARD / 2 - 9, 18, p.look.muted)
     let half = (WIDTH / 2 - 50).to_f32()
     for (text, badge, middle) in [(c.question.clone(), c.left.clone(), 206.0f32), (c.answer.clone(), c.right.clone(), 619.0)] {
         // Long sums get smaller letters before they are cut.
@@ -259,10 +312,10 @@ priv fn Painter.card(mut p: Painter, c: Card, top: i32, selected: bool) needs { 
         while size > 13.0 && p.width(text, size, 600) > half { size -= 1.0 }
         let w = p.width(text, size, 600)
         let shown = if w > half { half } else { w }
-        p.text(text, middle - shown / 2.0, top + 52, size, 600, TEXT, half)
+        p.text(text, middle - shown / 2.0, top + 52, size, 600, p.look.text, half)
         let b = p.width(badge, 12.5, 500)
-        p.box((middle - b / 2.0 - 8.0).to_i32(), top + 82, (b + 16.0).to_i32(), 22, 6, CAP)
-        p.text(badge, middle - b / 2.0, top + 93, 12.5, 500, 0xffcfcfd4, 0.0)
+        p.box((middle - b / 2.0 - 8.0).to_i32(), top + 82, (b + 16.0).to_i32(), 22, 6, p.look.cap)
+        p.text(badge, middle - b / 2.0, top + 93, 12.5, 500, p.look.soft, 0.0)
     }
 }
 
@@ -282,7 +335,7 @@ pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high:
     let (w, h) = ((wide.to_f32() * p.scale).to_u32(), (high.to_f32() * p.scale).to_u32())
     let picture = p.icons.photo(path, w, h)
     if picture.w == 0 {
-        p.text("This picture cannot be shown", x.to_f32(), y + 10, 14.0, 400, MUTED, 0.0)
+        p.text("This picture cannot be shown", x.to_f32(), y + 10, 14.0, 400, p.look.muted, 0.0)
         return
     }
     let (x0, y0) = (p.at(x) + (w.to_i32() - picture.w) / 2, p.at(y) + (h.to_i32() - picture.h) / 2)
@@ -290,18 +343,26 @@ pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high:
 }
 
 /// 24 units square. Without a usable icon, the first letter on a tile stands in.
-priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
+pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     let (x0, y0) = (p.at(x), p.at(y))
     let size = (24.0 * p.scale + 0.5).to_i32()
     if r.icon.starts_with("color:") {
         let c = hex_color(r.icon[7..r.icon.len()].clone())
         p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, c)
-        p.canvas.outline(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 1.0, 0x40ffffff)
+        p.canvas.outline(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 1.0, p.look.edge)
+        return
+    }
+    if r.icon.starts_with("theme:") {
+        let c: Vec<str> = r.icon.split(":")
+        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, hex_color(c[1]))
+        p.canvas.outline(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 1.0, p.look.edge)
+        p.box(x + 5, y + 6, 14, 3, 1, hex_color(c[2]))
+        p.box(x + 5, y + 14, 9, 4, 2, hex_color(c[3]))
         return
     }
     if r.icon.starts_with("glyph:") {
-        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, 0xffb3202f)
-        p.glyph(r.icon[6..r.icon.len()].clone(), x + 4, y + 4, 16, 0xffffffff)
+        p.canvas.fill(x0, y0, x0 + size, y0 + size, 6.0 * p.scale, p.look.accent)
+        p.glyph(r.icon[6..r.icon.len()].clone(), x + 4, y + 4, 16, p.look.on_accent)
         return
     }
     let picture = p.icons.get(r.icon, size.to_u64())
@@ -309,11 +370,11 @@ priv fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         p.canvas.picture(x0, y0, picture)
         return
     }
-    p.canvas.fill(x0, y0, x0 + size, y0 + size, 5.0 * p.scale, 0xff3a3a40)
+    p.canvas.fill(x0, y0, x0 + size, y0 + size, 5.0 * p.scale, p.look.edge)
     if !r.title.is_empty() {
         let letter = r.title[0..std.text.decode_char(r.title, 0).len].clone().upper()
         let w = p.width(letter, 13.0, 600)
-        p.text(letter, x.to_f32() + (24.0 - w) / 2.0, y + 12, 13.0, 600, 0xffcfcfd4, 0.0)
+        p.text(letter, x.to_f32() + (24.0 - w) / 2.0, y + 12, 13.0, 600, p.look.soft, 0.0)
     }
 }
 
@@ -323,11 +384,11 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     p.rule(0, top, WIDTH)
     let spots = Buttons {}
     if !v.toast.is_empty() {
-        p.box(18, cy - 4, 8, 8, 4, if v.failed { DANGER } else { GOOD })
-        p.text(v.toast, 35.0, cy, 13.5, 500, TEXT, 360.0)
+        p.box(18, cy - 4, 8, 8, 4, if v.failed { p.look.danger } else { p.look.good })
+        p.text(v.toast, 35.0, cy, 13.5, 500, p.look.text, 360.0)
     }
     if v.toast.is_empty() && !v.page.is_empty() {
-        p.text(v.page, 18.0, cy, 13.5, 500, MUTED, 360.0)
+        p.text(v.page, 18.0, cy, 13.5, 500, p.look.muted, 360.0)
     }
     if v.primary.is_empty() {
         return spots
@@ -338,7 +399,7 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     }
     spots.actions = p.button("Actions", "Ctrl K", (WIDTH - 8).to_f32(), cy, v.hover == .Actions || v.menu.is_some())
     let line = spots.actions.to_i32() - 5
-    p.box(line, cy - 8, 1, 16, 0, 0xff4a494a)
+    p.box(line, cy - 8, 1, 16, 0, p.look.edge)
     spots.primary = p.button(v.primary, "↵", (line - 5).to_f32(), cy, v.hover == .Primary)
     spots
 }
@@ -353,9 +414,9 @@ priv fn Painter.button(mut p: Painter, label: str, keys: str, right: f32, cy: i3
     }
     let left = right - caps - w - 20.0
     if lit {
-        p.box(left.to_i32(), cy - 16, (right - left).to_i32(), 32, 7, SELECTED)
+        p.box(left.to_i32(), cy - 16, (right - left).to_i32(), 32, 7, p.look.selected)
     }
     let _ = p.caps(keys, right - 7.0, cy)
-    p.text(label, left + 9.0, cy, 13.5, 500, TEXT, 0.0)
+    p.text(label, left + 9.0, cy, 13.5, 500, p.look.text, 0.0)
     left
 }

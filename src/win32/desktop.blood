@@ -111,7 +111,7 @@ pub fn icon_of(path: str) -> (u64, u64, Vec<u8>) needs { Win } {
 }
 
 @derive(Copy)
-pub struct Running { pub pid: u64, pub parent: u64, pub ticks: u64, pub memory: u64 }
+pub struct Running { pub pid: u64, pub parent: u64, pub ticks: u64, pub memory: u64, pub moved: u64 }
 
 /// Every process we may look at, with its program. Times are in hundredths of a second.
 pub fn processes() -> Vec<(Running, str)> needs { Win } {
@@ -126,10 +126,13 @@ pub fn processes() -> Vec<(Running, str)> needs { Win } {
             let _ = Win.times(process, mut made, mut ended, mut kernel, mut user)
             let m = Memory {}
             let _ = Win.memory(process, mut m, 80)
+            // Counts of reads, writes and others, then their bytes.
+            let counted: Vec<u64> = Vec.filled(6, 0u64)
+            let _ = Win.moved(process, mut counted)
             let _ = Win.done(process)
             let name = program_of(e.pid)
             if !name.is_empty() {
-                out.push((Running { pid: e.pid.to_u64(), parent: e.parent.to_u64(), ticks: (kernel + user) / 100_000, memory: m.private }, name))
+                out.push((Running { pid: e.pid.to_u64(), parent: e.parent.to_u64(), ticks: (kernel + user) / 100_000, memory: m.private, moved: counted[3] + counted[4] }, name))
             }
         }
         more = Win.another(list, mut e) != 0
@@ -145,4 +148,25 @@ pub fn end(pid: u64) needs { Win } {
         let _ = Win.end(process, 1)
         let _ = Win.done(process)
     }
+}
+
+/// Ports somebody listens on, and the process.
+pub fn ports() -> Vec<(u64, u64)> needs { Win } {
+    let out: Vec<(u64, u64)> = []
+    // Internet addresses of version 4 and 6: where the port and the process are in a row, and its size.
+    for (family, port, pid, row) in [(2u32, 2u64, 5u64, 6u64), (23, 5, 13, 14)] {
+        let table: Vec<u32> = Vec.filled(65536, 0u32)
+        let size: u32 = 262144
+        // 3: only those that listen, with their process.
+        if Win.ports(mut table, mut size, 1, family, 3, 0) != 0 {
+            continue
+        }
+        for i in 0..table[0].to_u64() {
+            let at = 1 + i * row
+            if at + row > table.len() { break }
+            let v = table[at + port]
+            out.push((((v & 255) << 8 | (v >> 8) & 255).to_u64(), table[at + pid].to_u64()))
+        }
+    }
+    out
 }

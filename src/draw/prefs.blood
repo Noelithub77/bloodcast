@@ -1,0 +1,213 @@
+/// The settings: a sidebar, and groups of rows with the label at the left and the control at the right.
+namespace bloodcast.draw
+
+pub enum Value {
+    Switch(bool)
+    /// One of several answers, picked from a menu.
+    Pick(str)
+    /// Free text, and what stands there while it is empty.
+    Words(str, str)
+    /// What can be set for each command.
+    Command { alias: str, keys: str, on: bool }
+    /// Only to read, or to open.
+    Fact(str)
+}
+
+pub struct Setting {
+    pub id: str
+    /// The group that starts here, or empty.
+    pub heading: str = ""
+    pub icon: str = ""
+    pub label: str
+    pub note: str = ""
+    pub value: Value
+}
+
+pub struct Prefs {
+    /// A glyph and a name for each page.
+    pub tabs: Vec<(str, str)> = []
+    pub tab: u64 = 0
+    pub rows: Vec<Setting> = []
+    pub selected: u64 = 0
+    pub scroll: i32 = 0
+}
+
+/// The parts of a row a click can mean.
+pub const WHOLE: u8 = 0
+pub const ALIAS: u8 = 1
+pub const KEYS: u8 = 2
+pub const CONTROL: u8 = 3
+
+priv const SIDE: i32 = 205
+priv const TAB_HIGH: i32 = 36
+priv const P_LEFT: i32 = SIDE + 16
+priv const P_RIGHT: i32 = WIDTH - 16
+priv const P_ROW: i32 = 44
+priv const P_NOTE: i32 = 56
+priv const P_HEAD: i32 = 34
+/// The boxes for an alias and for keys, counted from the right.
+priv const KEYS_X: i32 = P_RIGHT - 58 - 136
+priv const ALIAS_X: i32 = KEYS_X - 104
+
+pub fn Setting.high(s: Setting) -> i32 { if s.note.is_empty() { P_ROW } else { P_NOTE } }
+
+/// Where each row starts in the unscrolled list, and where the list ends.
+priv fn Prefs.tops(f: Prefs) -> Vec<i32> {
+    let y: i32 = 6
+    let out: Vec<i32> = []
+    for i in 0..f.rows.len() {
+        if !f.rows[i].heading.is_empty() {
+            y += P_HEAD + (if i > 0 { 8 } else { 0 })
+        }
+        out.push(y)
+        y += f.rows[i].high()
+    }
+    out.push(y + 14)
+    out
+}
+
+pub fn Prefs.scroll_most(f: Prefs) -> i32 {
+    let tops = f.tops()
+    let over = tops[tops.len() - 1] - LIST_HEIGHT
+    if over > 0 { over } else { 0 }
+}
+
+pub fn Prefs.reveal(mut f: Prefs) {
+    if f.selected < f.rows.len() {
+        let tops = f.tops()
+        let top = tops[f.selected]
+        let above = if f.rows[f.selected].heading.is_empty() { 8 } else { P_HEAD + 6 }
+        f.scroll = scrolled(f.scroll, top - above, top + f.rows[f.selected].high() + 14, LIST_HEIGHT)
+    }
+}
+
+pub fn Prefs.spot(f: Prefs, x: i32, y: i32) -> Spot {
+    if y < HEADER {
+        return .Nothing
+    }
+    if x < SIDE {
+        let at = (y - HEADER - 9) / TAB_HIGH
+        return if y >= HEADER + 9 && at < f.tabs.len().to_i32() { .Tab(at.to_u64()) } else { .Nothing }
+    }
+    if x < P_LEFT || x >= P_RIGHT {
+        return .Nothing
+    }
+    let tops = f.tops()
+    let inside = y - HEADER + f.scroll
+    for i in 0..f.rows.len() {
+        if inside >= tops[i] && inside < tops[i] + f.rows[i].high() {
+            let part = match f.rows[i].value {
+                .Command { .. } => if x >= P_RIGHT - 54 { CONTROL } else if x >= KEYS_X { KEYS } else if x >= ALIAS_X { ALIAS } else { WHOLE }
+                _ => if x >= P_RIGHT - 220 { CONTROL } else { WHOLE }
+            }
+            return .Setting { at: i, part }
+        }
+    }
+    .Nothing
+}
+
+priv fn Painter.switch(mut p: Painter, on: bool, cy: i32) {
+    let x = P_RIGHT - 14 - 34
+    p.box(x, cy - 10, 34, 20, 10, if on { p.look.accent } else { p.look.edge })
+    p.box(if on { x + 16 } else { x + 2 }, cy - 8, 16, 16, 8, 0xfff2f2f3)
+}
+
+/// A field that is only shown here; it opens when it is used.
+priv fn Painter.slot(mut p: Painter, x: i32, cy: i32, w: i32, text: str, hint: str, lit: bool) needs { Disk } {
+    p.frame(x, cy - 14, w, 28, 6, if lit { p.look.focus } else { p.look.edge })
+    p.text(if text.is_empty() { hint } else { text }, (x + 10).to_f32(), cy, 12.5, 400, if text.is_empty() { p.look.hint } else { p.look.text }, (w - 20).to_f32())
+}
+
+pub fn Painter.prefs(mut p: Painter, f: Prefs, hover: Spot) needs { Disk } {
+    for i in 0..f.tabs.len() {
+        let y = HEADER + 9 + i.to_i32() * TAB_HIGH
+        let on = i == f.tab
+        if on || hover == .Tab(i) {
+            p.box(INSET, y, SIDE - 2 * INSET, TAB_HIGH - 2, 7, if on { p.look.selected } else { p.look.field })
+        }
+        p.glyph(f.tabs[i].0, INSET + 11, y + 9, 16, if on { p.look.danger } else { p.look.muted })
+        p.text(f.tabs[i].1, (INSET + 37).to_f32(), y + 17, 13.5, 500, if on { p.look.text } else { p.look.soft }, (SIDE - 60).to_f32())
+    }
+    p.box(SIDE, HEADER + 1, 1, LIST_HEIGHT - 1, 0, p.look.line)
+    if f.rows.is_empty() {
+        let w = p.width("No Results", 14.0, 500)
+        p.text("No Results", ((SIDE + WIDTH).to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, p.look.muted, 0.0)
+        return
+    }
+    p.clip(HEADER, HEIGHT - FOOTER)
+    p.canvas.top += 1
+    let tops = f.tops()
+    // The grounds first: one for each group.
+    let from: u64 = 0
+    for i in 1..f.rows.len() + 1 {
+        if i == f.rows.len() || !f.rows[i].heading.is_empty() {
+            let top = HEADER - f.scroll + tops[from]
+            let end = HEADER - f.scroll + tops[i - 1] + f.rows[i - 1].high()
+            if end > HEADER && top < HEIGHT - FOOTER {
+                p.box(P_LEFT, top, P_RIGHT - P_LEFT, end - top, 9, p.look.field)
+            }
+            from = i
+        }
+    }
+    for i in 0..f.rows.len() {
+        let top = HEADER - f.scroll + tops[i]
+        let s = f.rows[i].clone()
+        if top - P_HEAD > HEIGHT - FOOTER {
+            break
+        }
+        if top + s.high() < HEADER {
+            continue
+        }
+        if !s.heading.is_empty() {
+            p.text(s.heading, (P_LEFT + 2).to_f32(), top - 14, 12.5, 600, p.look.muted, 0.0)
+        }
+        if i == f.selected {
+            p.box(P_LEFT, top, P_RIGHT - P_LEFT, s.high(), 9, p.look.selected)
+        } else if s.heading.is_empty() && i != f.selected + 1 {
+            p.box(P_LEFT + 14, top, P_RIGHT - P_LEFT - 28, 1, 0, p.look.line)
+        }
+        p.setting(s, top, i == f.selected)
+    }
+    p.clip(0, 0)
+}
+
+priv fn Painter.setting(mut p: Painter, s: Setting, top: i32, on: bool) needs { Disk } {
+    let cy = top + s.high() / 2
+    let left = P_LEFT + 14
+    if !s.icon.is_empty() {
+        p.icon(Row { icon: s.icon.clone(), title: s.label.clone(), kind: "" }, left, cy - 12)
+        left += 34
+    }
+    let room = (match s.value {
+        .Command { .. } => ALIAS_X - 10
+        .Switch(_) => P_RIGHT - 64
+        _ => P_RIGHT - 230
+    } - left).to_f32()
+    if s.note.is_empty() {
+        p.text(s.label, left.to_f32(), cy, 13.5, 500, p.look.text, room)
+    } else {
+        p.text(s.label, left.to_f32(), cy - 9, 13.5, 500, p.look.text, room)
+        p.text(s.note, left.to_f32(), cy + 10, 12.0, 400, p.look.muted, room)
+    }
+    match s.value {
+        .Switch(v) => p.switch(v, cy)
+        .Pick(v) => {
+            p.slot(P_RIGHT - 14 - 190, cy, 190, v, "", on)
+            p.glyph("choose", P_RIGHT - 14 - 24, cy - 8, 16, p.look.muted)
+        }
+        .Words(v, hint) => p.slot(P_RIGHT - 14 - 190, cy, 190, v, hint, on)
+        .Command { alias, keys, on: used } => {
+            p.slot(ALIAS_X, cy, 94, alias, "Alias", false)
+            if keys.is_empty() {
+                p.slot(KEYS_X, cy, 126, "", "Hotkey", false)
+            } else {
+                let _ = p.caps(keys, (KEYS_X + 126).to_f32(), cy)
+            }
+            p.switch(used, cy)
+        }
+        .Fact(v) => {
+            let w = p.width(v, 13.0, 400)
+            p.text(v, (P_RIGHT - 14).to_f32() - (if w > 330.0 { 330.0 } else { w }), cy, 13.0, 400, p.look.muted, 330.0)
+        }
+    }
+}

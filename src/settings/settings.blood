@@ -27,6 +27,24 @@ pub struct Settings {
     pub clipboard: Clipboard = Clipboard {}
     /// How long a search waits after closing.
     pub search_seconds: u64 = 90
+    /// What the main search shows besides apps and commands.
+    pub show_ports: bool = true
+    pub show_running: bool = true
+    pub show_snippets: bool = true
+    pub show_projects: bool = true
+    /// Where "Search the Web" goes; `{query}` becomes what was typed.
+    pub web: str = "https://www.google.com/search?q={query}"
+    /// The name of a theme, and what the panel is made of: solid, glass, acrylic or mica.
+    pub theme: str = "Raycast Dark"
+    pub material: str = "solid"
+    /// 0 is yellow, 1 to 5 go from light to dark.
+    pub skin_tone: u64 = 0
+    /// Short words and keys for anything in the main search, by its id, such as
+    /// {"processes": "ps"} and {"processes": "Super Shift K"}.
+    pub aliases: Map<str, str> = Map.new()
+    pub hotkeys: Map<str, str> = Map.new()
+    /// Ids that are never shown.
+    pub hidden: Vec<str> = []
     /// Other programs for the system commands, such as {"suspend": "my-suspend"}.
     pub commands: Map<str, str> = Map.new()
 }

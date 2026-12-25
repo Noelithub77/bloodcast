@@ -22,6 +22,8 @@ pub enum Event {
     Emptied
     /// The first letter of `toggle`, `show`, `hide` or `quit`.
     Command(u8)
+    /// Do the item with this id.
+    Run(str)
 }
 
 pub bundle System = { bloodcast.sys.Descriptors, bloodcast.sys.Sockets, std.sys.Poll, std.sys.Clock, std.sys.Process }
@@ -676,7 +678,10 @@ priv fn Window.hear_caller(mut w: Window) needs { System } {
     std.sys.Poll.deregister(mut w.poller, w.caller) ?? ()
     let said = bloodcast.sys.control_read(w.caller)
     w.caller = -1
-    if said is .Some(letter) {
-        w.events.push(.Command(letter))
+    if said is .Some((letter, more)) {
+        w.events.push(if letter == 'x' { .Run(more) } else { .Command(letter) })
     }
 }
+
+/// Listen for hotkeys ourselves, where no compositor does it for us.
+pub fn Window.hotkeys(mut w: Window, list: Vec<(str, str)>) needs { bloodcast.win32.Win } { w.panel_win.hotkeys(list) }

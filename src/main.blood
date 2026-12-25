@@ -1,12 +1,15 @@
 /// The command line and the event loop.
 namespace bloodcast
 
+pub const VERSION: str = "0.1.0"
+
 priv const HELP: str = "bloodcast: a launcher for Hyprland
 
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
-  bloodcast toggle clipboard|projects|snippets|windows|processes|tray
+  bloodcast toggle clipboard|projects|snippets|windows|processes|ports|tray|themes|settings
                      the same for one of its pages
+  bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast show     open it, starting it if needed
   bloodcast hide     close it
   bloodcast quit     stop it
@@ -16,7 +19,11 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
     provide { bloodcast.sys.Descriptors, bloodcast.win32.Win } {
         let word = std.sys.Env.arg(0) ?? "start"
         match word {
-            "start" => serve(0)
+            "start" => serve(0, "")
+            "run" => {
+                let id = std.sys.Env.arg(1) ?? ""
+                if bloodcast.sys.control_send('x', id) { 0 } else { serve(0, id) }
+            }
             "toggle" | "show" => {
                 let page = std.sys.Env.arg(1) ?? ""
                 let letter: u8 = match page {
@@ -27,19 +34,22 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "windows" => 'w'
                     "processes" => 'p'
                     "tray" => 'y'
+                    "ports" => 'o'
+                    "themes" => 'k'
+                    "settings" => 'g'
                     _ => 0
                 }
                 if letter == 0 {
                     std.sys.Stdio.eprintln(HELP)
                     2
-                } else if bloodcast.sys.control_send(letter) {
+                } else if bloodcast.sys.control_send(letter, "") {
                     0
                 } else {
-                    serve(letter)
+                    serve(letter, "")
                 }
             }
             "hide" | "quit" => {
-                if bloodcast.sys.control_send(word.byte(0)) {
+                if bloodcast.sys.control_send(word.byte(0), "") {
                     0
                 } else {
                     std.sys.Stdio.eprintln("bloodcast: not running")
@@ -54,7 +64,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
     }
 }
 
-priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process }
+priv bundle Host = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio }
 
 priv struct App {
     window: bloodcast.wayland.Window
@@ -70,11 +80,15 @@ priv struct App {
     before_id: str = ""
     bus: bloodcast.sys.Bus = bloodcast.sys.Bus.new()
     tray: Vec<bloodcast.sources.TrayApp> = []
+    /// Open ports, and the process that has each.
+    ports: Vec<(u64, u64)> = []
     /// The tray has to be asked again, once the first picture is on the screen.
     look: bool = false
     sample: bloodcast.sources.Sample = bloodcast.sources.Sample {}
     /// Programs that start again as soon as their old processes are gone.
     returning: Vec<Returning> = []
+    /// What runs was read since the panel opened. Only Windows asks, where icons come bit by bit.
+    running_known: bool = false
     dirty: bool = false
     quit: bool = false
 }
@@ -82,8 +96,8 @@ priv struct App {
 priv struct Returning { program: bloodcast.sources.Program, until: u64 }
 
 /// Stay and answer until told to quit.
-/// Opens the page `open` stands for first, if any.
-priv fn serve(open: u8) -> u8 needs { Host, std.sys.Stdio } {
+/// Opens the page `open` stands for first, or does the item `id`, if any.
+priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     let control = match bloodcast.sys.control_listen() {
         .Yes(fd) => fd
         .AlreadyRunning => {
@@ -113,8 +127,11 @@ priv fn serve(open: u8) -> u8 needs { Host, std.sys.Stdio } {
     a.painter.icons.use_theme(icon_theme())
     let _ = a.read_settings()
     a.launcher.history = bloodcast.clips.History.load(a.launcher.settings.clipboard, seconds())
+    a.follow_keys()
     if open != 0 {
         a.command(open)
+    } else if !id.is_empty() {
+        a.run_id(id)
     }
     while !a.quit {
         if a.open && a.dirty {
@@ -150,6 +167,54 @@ priv fn App.show(mut a: App) needs { Host } {
         return
     }
     let m = bloodcast.draw.MARGIN
+    let readable = a.prepare()
+    a.follow_keys()
+    a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
+    a.look = true
+    a.dirty = true
+    if !readable {
+        a.complain("settings.json has a mistake in it, so it was not used")
+    }
+}
+
+/// The items with a hotkey, sorted by id.
+priv fn App.hotkeys(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for id in a.launcher.settings.hotkeys.keys() {
+        out.push((a.launcher.settings.hotkeys.get(id) ?? "", id.clone()))
+    }
+    out.sort_by_key(|k| k.1.clone())
+    out
+}
+
+priv fn App.follow_keys(mut a: App) needs { Host } {
+    if std.os.target() is .Windows {
+        a.window.hotkeys(a.hotkeys())
+        return
+    }
+    bloodcast.sys.dress_desktop(std.sys.Fs.read_link("/proc/self/exe") ?? "bloodcast", a.hotkeys())
+}
+
+/// Do what Enter does on an item, opening the panel only if there is something to see.
+priv fn App.run_id(mut a: App, id: str) needs { Host } {
+    if !a.open {
+        let _ = a.prepare()
+    }
+    let .Some(item) = a.launcher.item(id) else {
+        std.sys.Stdio.eprintln("bloodcast: there is no item $id")
+        return
+    }
+    let shows = page_of(id) != 0 || id == "settings" || !item.ask.is_empty() || id.starts_with("snippet") || id.starts_with("tray:") || id.starts_with("snip:") || id.starts_with("quicklink")
+    if shows {
+        a.show()
+        a.launcher.clear()
+        a.dirty = true
+    }
+    if item.ask.is_empty() { a.run(item) } else { a.launcher.confirm("run:$id", item.title, item.ask, item.title) }
+}
+
+/// Read everything again. `false` when the settings have a mistake in them.
+priv fn App.prepare(mut a: App) -> bool needs { Host } {
     // Read again on every opening, so that new apps and projects are there at once.
     let readable = a.read_settings()
     let items = a.gather()
@@ -165,21 +230,37 @@ priv fn App.show(mut a: App) needs { Host } {
     a.launcher.now = now_ns().to_u64() / 1_000_000_000
     a.favorites = bloodcast.launcher.Favorites.load()
     let weights = a.weigh(items)
+    a.launcher.themes = bloodcast.themes.load()
     a.launcher.open(move items, move weights, a.favorites.ids)
-    a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
-    a.look = true
-    a.dirty = true
-    if !readable {
-        a.complain("settings.json has a mistake in it, so it was not used")
-    }
+    readable
 }
 
 priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
-    let items = bloodcast.sources.all(a.launcher.settings.commands)
+    let s = a.launcher.settings.clone()
+    let items = bloodcast.sources.all(s.commands, s.web)
     let open = bloodcast.sys.windows()
     bloodcast.sources.with_windows(mut items, open)
     for w in bloodcast.sources.window_items(open) { items.push(w.clone()) }
     bloodcast.sources.with_tray(mut items, a.tray)
+    if !s.show_projects {
+        for i in 0..items.len() {
+            if items[i].section == bloodcast.sources.PROJECTS { items[i].page_only = true }
+        }
+    }
+    let running = a.launcher.running()
+    for i in bloodcast.sources.port_items(running, a.ports) {
+        let port = i.clone()
+        port.page_only = !s.show_ports
+        items.push(port)
+    }
+    if s.show_running {
+        for i in bloodcast.sources.program_items(running) { items.push(i.clone()) }
+    }
+    if s.show_snippets {
+        for n in a.launcher.library.list {
+            items.push(bloodcast.sources.Item { id: "snip:${n.name}", title: n.name.clone(), subtitle: n.keyword.clone(), kind: "Snippet", section: "Snippets", verb: "Paste", icon: "glyph:snippet", words: n.keyword.clone(), quiet: true })
+        }
+    }
     items
 }
 
@@ -187,9 +268,17 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
 priv fn App.read_tray(mut a: App) needs { Host } {
     a.look = false
     if std.os.target() is .Windows {
+        if !a.running_known {
+            a.running_known = true
+            a.read_running()
+            let items = a.gather()
+            let weights = a.weigh(items)
+            a.launcher.renew(move items, move weights)
+        }
         a.read_icons()
         return
     }
+    a.read_running()
     let now = bloodcast.sources.tray(mut a.bus)
     let same = now.len() == a.tray.len()
     for i in 0..now.len() {
@@ -199,12 +288,22 @@ priv fn App.read_tray(mut a: App) needs { Host } {
         same = same && now[i].key == a.tray[i].key && now[i].entries.len() == a.tray[i].entries.len()
     }
     a.tray = now
-    if !same {
-        let items = a.gather()
-        let weights = a.weigh(items)
-        a.launcher.renew(move items, move weights)
-        a.dirty = true
+    let items = a.gather()
+    let weights = a.weigh(items)
+    a.launcher.renew(move items, move weights)
+    a.dirty = true
+}
+
+/// What runs and which ports are open. The page of programs reads them itself.
+priv fn App.read_running(mut a: App) needs { Host } {
+    if a.launcher.letter() == 'p' {
+        return
     }
+    a.ports = open_ports()
+    let sample = bloodcast.sources.Sample {}
+    let list = bloodcast.sources.programs(mut sample, a.ports)
+    bloodcast.sources.dress(mut list, a.launcher.all())
+    a.launcher.fresh_programs(move list)
 }
 
 /// Ask Windows for the icons of the Start menu, once for each. A few at a time, so that typing
@@ -242,24 +341,28 @@ priv fn App.tick(mut a: App) needs { Host } {
     }
     let watching = a.open && a.launcher.letter() == 'p'
     if watching {
-        let ports = open_ports()
+        a.ports = open_ports()
+        let ports = a.ports.clone()
         let first = a.sample.when == 0
         let list = bloodcast.sources.programs(mut a.sample, ports)
         bloodcast.sources.dress(mut list, a.launcher.all())
         a.launcher.fresh_programs(move list)
         a.dirty = true
         a.window.tick_in(if first { 400 } else { 2000 })
-    } else if !a.returning.is_empty() {
-        a.window.tick_in(100)
+    } else if a.open {
+        // Something was ended, or the page of ports is open.
+        a.look = true
+        a.running_known = false
+        if a.launcher.letter() == 'o' { a.window.tick_in(2000) }
     }
     if !a.returning.is_empty() {
         a.window.tick_in(100)
     }
 }
 
-priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process } {
+priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process, bloodcast.win32.Win } {
     if std.os.target() is .Windows {
-        return []
+        return bloodcast.win32.ports()
     }
     let c = std.sys.command("ss")
     c.args = ["-Hltnp"]
@@ -333,10 +436,13 @@ priv fn App.hide(mut a: App) needs { Host } {
     a.painter.rest()
     a.open = false
     a.closed = std.sys.Clock.now()
+    a.running_known = false
 }
 
 priv fn App.paint(mut a: App) needs { Host } {
     a.dirty = false
+    let material = a.launcher.settings.material.clone()
+    a.painter.wear(a.launcher.theme(), material, bloodcast.sys.blurs(), if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
     a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }
@@ -367,6 +473,12 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
         'r' => a.launcher.show_section(bloodcast.sources.PROJECTS, "Search recent projects...")
         'w' => a.launcher.show_section(bloodcast.sources.WINDOWS, "Search windows...")
         'y' => a.launcher.show_section(bloodcast.sources.TRAY, "Search tray menus...")
+        'o' => {
+            a.launcher.show_section(bloodcast.sources.PORTS, "Search open ports...")
+            a.window.tick_in(2000)
+        }
+        'g' => a.launcher.show_settings()
+        'k' => a.launcher.show_themes()
         'p' => {
             a.launcher.show_programs()
             a.sample = bloodcast.sources.Sample {}
@@ -378,7 +490,12 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
 
 priv fn App.take(mut a: App, e: bloodcast.wayland.Event) needs { Host } {
     match e {
-        .Command(c) => a.command(c)
+        .Command(c) => {
+            // From 128 on they are the hotkeys, on Windows.
+            let keys = a.hotkeys()
+            if c < 128 { a.command(c) } else if (c - 128).to_u64() < keys.len() { a.run_id(keys[(c - 128).to_u64()].1.clone()) }
+        }
+        .Run(id) => a.run_id(id)
         .Copied { form, data } => a.keep(form, data)
         .Emptied => a.hold_on()
         .Alarm => {
@@ -438,8 +555,8 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             bloodcast.settings.save(s)
             a.window.clipboard.secrets = !s.clipboard.skip_passwords
             a.launcher.history.make_room(s.clipboard)
-            a.launcher.clear()
-            a.tell("Settings Saved")
+            a.follow_keys()
+            a.dirty = true
         }
         .Say(text) => a.copy_text(text)
         .SayAndHide(text) => {
@@ -448,6 +565,16 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.hide()
         }
         .End { program, how } => a.end(program, how)
+        .Quit { key, how } => {
+            if a.launcher.behind(key) is .Some(p) { a.end(p, how) }
+        }
+        .Wear => a.dirty = true
+        .OpenSettings => {
+            let dir = bloodcast.snippets.library_dir()
+            std.sys.Fs.make_dir_all("$dir/themes") ?? ()
+            a.hide()
+            launch(["xdg-open", dir])
+        }
         .ClickTray { app, entry } => {
             a.launcher.clear()
             a.hide()
@@ -529,15 +656,22 @@ priv fn folder_of(path: str) -> str needs { std.sys.Fs } {
     path[0..path.len() - parts[parts.len() - 1].len()].clone()
 }
 
-priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
-    let page: u8 = match item.id {
+/// The letter of the page a command opens, or 0.
+priv fn page_of(id: str) -> u8 {
+    match id {
         "clipboard" => 'c'
         "projects" => 'r'
         "windows" => 'w'
         "processes" => 'p'
         "tray" => 'y'
+        "ports" => 'o'
+        "themes" => 'k'
         _ => 0
     }
+}
+
+priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
+    let page = page_of(item.id)
     if item.id.starts_with("tray:") {
         a.usage.add(item.id, seconds())
         a.open_tray(item.tray)
@@ -550,6 +684,11 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
     }
     if item.id == "settings" {
         a.launcher.show_settings()
+        return
+    }
+    if item.id.starts_with("snip:") {
+        a.usage.add(item.id, seconds())
+        a.act(a.launcher.use_named(item.title))
         return
     }
     if item.id.starts_with("window:") {

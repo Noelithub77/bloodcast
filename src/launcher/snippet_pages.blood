@@ -8,7 +8,8 @@ pub enum Purpose {
     /// Ask what a snippet needs before using it.
     Fill { at: u64, paste: bool, names: Vec<str> }
     Import
-    Settings
+    /// The words of a setting, or the alias or keys of an item.
+    Setting { what: str, id: str, tab: u64 }
 }
 
 pub enum Page {
@@ -19,6 +20,8 @@ pub enum Page {
     Section(str)
     Programs
     TrayMenu
+    Settings
+    Themes
     Form { purpose: Purpose, from: u8 }
 }
 
@@ -30,6 +33,7 @@ pub fn Launcher.show_root(mut l: Launcher) {
     l.view.form = .None
     l.view.confirm = .None
     l.view.menu = .None
+    l.view.prefs = .None
     l.choose_from([])
     l.search()
 }
@@ -61,9 +65,15 @@ pub fn Launcher.show_snippets(mut l: Launcher) {
 /// One step towards the main search.
 pub fn Launcher.back(mut l: Launcher) -> Act {
     l.view.menu = .None
-    match l.page {
+    match l.page.clone() {
         .Form { from, .. } if from == 'n' => l.show_snippets()
         .Form { from, .. } if from == 'c' => l.show_clips()
+        .Form { purpose: .Setting { id, tab, .. }, .. } => {
+            l.show_settings()
+            l.turn_tab(tab)
+            l.pick_setting(id)
+        }
+        .Themes => return l.leave_themes()
         _ => {
             l.view.field.set("")
             l.show_root()
@@ -194,6 +204,15 @@ pub fn Launcher.confirmed(mut l: Launcher) -> Act {
     if what.starts_with("run:") {
         return .Do { action: "run", id: what[4..what.len()].clone() }
     }
+    if what.starts_with("set:") {
+        let p: Vec<str> = what.split(":")
+        l.set(p[1], p[2])
+        l.again()
+        return .SaveSettings
+    }
+    if what.starts_with("quit:") {
+        return .Quit { key: what[5..what.len()].clone(), how: .Ask }
+    }
     if what == "clips-delete" {
         return .DeleteClips
     }
@@ -230,6 +249,14 @@ priv fn Launcher.refound(mut l: Launcher, at: u64) {
             return
         }
     }
+}
+
+/// Use the snippet with this name, asking first for what it needs.
+pub fn Launcher.use_named(mut l: Launcher, name: str) -> Act {
+    for i in 0..l.library.list.len() {
+        if l.library.list[i].name == name { return l.use_snippet(i, true) }
+    }
+    .None
 }
 
 priv fn Launcher.use_snippet(mut l: Launcher, at: u64, paste: bool) -> Act {
@@ -269,6 +296,7 @@ pub fn Launcher.open_form(mut l: Launcher, purpose: Purpose, fields: Vec<bloodca
     l.page = .Form { purpose: purpose.clone(), from }
     l.view.menu = .None
     l.view.detail = .None
+    l.view.prefs = .None
     l.choose_from([])
     l.view.page = title.clone()
     l.view.primary = button.clone()
@@ -313,10 +341,7 @@ pub fn Launcher.submit(mut l: Launcher) -> Act {
     let .Some(f) = l.view.form.clone() else { return .None }
     let .Form { purpose, .. } = l.page.clone() else { return .None }
     match purpose {
-        .Settings => {
-            l.settings = l.read_settings(f)
-            .SaveSettings
-        }
+        .Setting { what, id, tab } => l.keep_setting(what, id, tab, f)
         .Import => {
             let path = f.fields[0].field.text.trim().clone()
             .Import(if path.is_empty() { f.fields[0].hint.clone() } else { path })
@@ -382,7 +407,6 @@ pub fn Launcher.form_key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Ac
     if sym == RETURN || sym == KEYPAD_ENTER {
         let small = match l.page {
             .Form { purpose: .Write(_), .. } => false
-            .Form { purpose: .Settings, .. } => false
             _ => true
         }
         if held == bloodcast.wayland.CTRL || (held == 0 && small) {
@@ -398,6 +422,16 @@ pub fn Launcher.form_key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Ac
         }
         l.view.form = .Some(f)
         return .Redraw
+    }
+    // A form for keys writes down what is pressed.
+    if l.page.clone() is .Form { purpose: .Setting { what, .. }, .. } {
+        let name = if what == "hotkey" { hotkey_name(sym, mods) } else { "" }
+        if !name.is_empty() {
+            f.fields[0].field.set(name)
+            f.fields[0].error = ""
+            l.view.form = .Some(f)
+            return .Redraw
+        }
     }
     let at = f.focus
     let options = f.fields[at].options.clone()

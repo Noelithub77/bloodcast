@@ -25,6 +25,10 @@ pub struct Item {
     pub ask: str = ""
     /// Only on the page for its section, not in the main search.
     pub page_only: bool = false
+    /// Only once something is typed.
+    pub quiet: bool = false
+    /// The key of the running program behind it, or empty.
+    pub program: str = ""
     /// The key of its tray menu, or empty.
     pub tray: str = ""
     /// The class its windows have.
@@ -37,38 +41,43 @@ pub const CALCULATOR: str = "calculator"
 
 pub bundle Disk = { std.sys.Fs, std.sys.Env }
 
-/// `programs` replaces those of the system commands.
-pub fn all(programs: Map<str, str>) -> Vec<Item> needs { Disk } {
+/// `programs` replaces those of the system commands, `web` is the link of a search engine.
+pub fn all(programs: Map<str, str>, web: str) -> Vec<Item> needs { Disk } {
     let items: Vec<Item> = []
-    for i in apps() { items.push(i.clone()) }
-    for i in projects() { items.push(i.clone()) }
     for i in commands() { items.push(i.clone()) }
     for i in system(programs) { items.push(i.clone()) }
-    for i in fallbacks() { items.push(i.clone()) }
+    for i in apps() { items.push(i.clone()) }
+    for i in projects() { items.push(i.clone()) }
+    for i in fallbacks(web) { items.push(i.clone()) }
     items
 }
 
 /// What Bloodcast itself can do.
 priv fn commands() -> Vec<Item> {
-    [
+    let list: Vec<Item> = [
         Item { id: "clipboard", title: "Clipboard History", subtitle: "Clipboard", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:paste" },
         Item { id: "projects", title: "Search Recent Projects", subtitle: "VS Code", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:folder" },
         Item { id: "processes", title: "Processes", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:pulse", words: "kill task manager port cpu memory" },
+        Item { id: "ports", title: "Open Ports", subtitle: "Developer", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plug", words: "dev server localhost listening kill port" },
         Item { id: "tray", title: "Tray Menus", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu" },
         Item { id: "windows", title: "Switch Windows", subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:window" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
         Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
+        Item { id: "themes", title: "Switch Theme", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:moon", words: "colors appearance dark light glass mica acrylic" },
         Item { id: "settings", title: "Settings", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:gear" },
         Item { id: "quit", title: "Quit Bloodcast", kind: "Command", section: "Commands", verb: "Quit", icon: "glyph:power" },
         // Found only as the answer to a sum, which then fills it in.
         Item { id: CALCULATOR, title: "", kind: "", section: "", verb: "Copy Answer", page_only: true }
     ]
+    // Windows does not let us read the menus of other programs.
+    list.retain(|i| i.id != "tray" || !(std.os.target() is .Windows))
+    list
 }
 
 /// Offered when nothing matches. `{query}` in `run` becomes what was typed.
-priv fn fallbacks() -> Vec<Item> {
+priv fn fallbacks(web: str) -> Vec<Item> {
     [Item {
         id: "fallback:web"
         title: "Search the Web"
@@ -76,6 +85,6 @@ priv fn fallbacks() -> Vec<Item> {
         section: ""
         verb: "Search the Web"
         icon: "glyph:globe"
-        run: ["xdg-open", "https://www.google.com/search?q={query}"]
+        run: ["xdg-open", web.clone()]
     }]
 }
