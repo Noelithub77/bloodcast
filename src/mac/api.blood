@@ -40,8 +40,11 @@ pub extern service Mac {
     @objc("count") fn count(list: Ref) -> u64
     @objc("objectAtIndex:") fn at(list: Ref, i: u64) -> Ref
     @objc("containsObject:") fn holds(list: Ref, one: Ref) -> bool
-    @objc_class("NSDictionary") fn maps() -> Ref
+    @objc_class("NSMutableDictionary") fn maps() -> Ref
     @objc("dictionary") fn map(class: Ref) -> Ref
+    @objc("setObject:forKey:") fn enter(map: Ref, value: Ref, key: Ref)
+    @objc_class("NSNumber") fn numbers() -> Ref
+    @objc("numberWithLongLong:") fn boxed(class: Ref, n: i64) -> Ref
     @objc("objectForKey:") fn value(map: Ref, key: Ref) -> Option<Ref>
     @objc("longLongValue") fn number(n: Ref) -> i64
     @objc("path") fn path(link: Ref) -> Option<Ref>
@@ -134,11 +137,17 @@ pub extern service Mac {
     @objc("setCornerRadius:") fn round(layer: Ref, by: f64)
     @objc("setMasksToBounds:") fn cut(layer: Ref, on: bool)
 
-    fn cf_data(allocator: u64, @ptr bytes: [u32], size: i64) -> u64 = "CFDataCreate";
+    fn surface(how: Ref) -> u64 = "IOSurfaceCreate";
+    fn lock(surface: u64, how: u32, seed: u64) -> i32 = "IOSurfaceLock";
+    fn unlock(surface: u64, how: u32, seed: u64) -> i32 = "IOSurfaceUnlock";
+    fn base(surface: u64) -> u64 = "IOSurfaceGetBaseAddress";
+    fn row(surface: u64) -> u64 = "IOSurfaceGetBytesPerRow";
+    fn busy(surface: u64) -> bool = "IOSurfaceIsInUse";
+    fn mark(surface: u64, key: Ref, value: u64) = "IOSurfaceSetValue";
+    fn space_list(space: u64) -> u64 = "CGColorSpaceCopyPropertyList";
+    fn put(to: u64, @ptr from: [u32], size: u64) -> u64 = "memmove";
     fn cf_drop(thing: u64) = "CFRelease";
     fn color_space(name: Ref) -> u64 = "CGColorSpaceCreateWithName";
-    fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData";
-    fn picture(w: u64, h: u64, part_bits: u64, bits: u64, row: u64, space: u64, info: u32, provider: u64, decode: u64, smooth: bool, intent: i32) -> u64 = "CGImageCreate";
 
     fn watch(allocator: u64, fd: i32, close: bool, call: std.ffi.CFn<fn(u64, u64, u64) -> ()>, context: u64) -> u64 = "CFFileDescriptorCreate";
     fn rearm(watched: u64, kinds: u64) = "CFFileDescriptorEnableCallBacks";

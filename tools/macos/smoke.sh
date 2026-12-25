@@ -1,6 +1,6 @@
 #!/bin/bash
 # Drives the built program on a real desktop and saves what it shows. Used by the macOS workflow.
-exe=$1 out=$2 failed=0
+exe=$1 out=$2 failed=0 here=$(dirname "$0")
 mkdir -p "$out"
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', not '$3'"; failed=1; fi; }
 picture() { sleep 0.5; screencapture -x "$out/$1.png"; }
@@ -14,6 +14,9 @@ shown() {
 front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'; }
 used() { ps -o cputime= -p "$pid" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 1000 + $3 * 10 }'; }
 memory() { footprint -p "$pid" 2>/dev/null | awk '/phys_footprint:/ { print $2 $3 }'; }
+
+# The runners turn see-through things off.
+defaults write com.apple.universalaccess reduceTransparency -bool false; killall Dock
 
 "$exe" 2> "$out/said.txt" & pid=$!
 sleep 1.5
@@ -47,19 +50,20 @@ check 'the entry was pasted into TextEdit' "$(cat /tmp/pad.txt)" 'hello from blo
 "$exe" toggle; keys 'keystroke "calculator"'; picture 9-before-enter; keys 'key code 36'; sleep 3
 check 'Enter opens an application' "$(front)" Calculator; pgrep -lf Calculator
 "$exe" toggle windows; picture 7-windows; keys 'key code 53'; keys 'key code 53'
+"$exe" toggle; sleep 0.6; osascript -l JavaScript "$here/click.js" 300 612; sleep 0.3; check 'a click inside leaves it open' "$(shown)" 1
+osascript -l JavaScript "$here/click.js" 300 560; picture 12-clicked
+"$exe" show; osascript -l JavaScript "$here/click.js" 1000 300; sleep 0.5; check 'a click outside closes it' "$(shown)" 0
 "$exe" toggle processes; sleep 2.5; picture 8-processes; echo "memory while open: $(memory)"
 keys 'key code 53'; keys 'key code 53'; sleep 1; check 'it is closed again' "$(shown)" 0
 
 before=$(used); sleep 10; echo "hidden: $(($(used) - before)) ms of processor time in 10 s, memory $(memory)"
 vmmap --summary "$pid" 2>/dev/null | awk '/^REGION TYPE|^MALLOC|^CG|^CoreAnimation|^IOSurface|^IOAccel|^TOTAL|^VM_ALLOC|^__DATA/' > "$out/memory.txt"
 mkdir -p ~/.config/bloodcast; echo '{ "material": "glass" }' > ~/.config/bloodcast/settings.json
-echo "less transparency: $(defaults read com.apple.universalaccess reduceTransparency 2>&1)"
-defaults write com.apple.universalaccess reduceTransparency -bool false; killall Dock; sleep 1.5
 "$exe" toggle; sleep 0.6; osascript -e 'tell application "System Events"' -e 'repeat 8 times' -e 'key code 125' -e 'delay 0.05' -e 'end repeat' -e 'end tell'
 picture 10-glass; keys 'key code 53'
 "$exe" toggle emoji; picture 11-emoji; keys 'key code 53'; keys 'key code 53'
 rm ~/.config/bloodcast/settings.json
-osascript -l JavaScript "$(dirname "$0")/times.js" "$exe"
+osascript -l JavaScript "$here/times.js" "$exe"
 echo "on disk: $(du -k "$exe" | cut -f1) KB"
 check 'quit ends it' "$(kill -0 $pid 2>/dev/null || echo gone)" gone
 cat "$out/said.txt"

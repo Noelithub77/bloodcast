@@ -26,8 +26,9 @@ Package {
             // `src/mac/api.blood`: messages, classes, then functions.
             "alloc", "init", "retain", "release", "NSString", "stringWithUTF8String:", "dataUsingEncoding:", "NSData",
             "dataWithBytes:length:", "bytes", "length", "NSArray", "arrayWithObject:", "arrayByAddingObject:", "count",
-            "objectAtIndex:", "containsObject:", "NSDictionary", "dictionary", "objectForKey:", "longLongValue", "path", "NSDate",
-            "dateWithTimeIntervalSinceNow:", "NSApplication", "sharedApplication", "setActivationPolicy:", "finishLaunching",
+            "objectAtIndex:", "containsObject:", "NSMutableDictionary", "dictionary", "setObject:forKey:", "NSNumber",
+            "numberWithLongLong:", "objectForKey:", "longLongValue", "path", "NSDate", "dateWithTimeIntervalSinceNow:",
+            "NSApplication", "sharedApplication", "setActivationPolicy:", "finishLaunching",
             "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "postEvent:atStart:", "NSEvent",
             "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "type", "subtype",
             "data1", "windowNumber", "keyCode", "modifierFlags", "characters", "charactersByApplyingModifiers:",
@@ -48,14 +49,16 @@ Package {
             "openURL:", "desktopImageURLForScreen:", "NSRunningApplication", "runningApplicationWithProcessIdentifier:",
             "processIdentifier", "localizedName", "bundleURL", "activationPolicy", "terminate", "NSGraphicsContext",
             "graphicsContextWithCGContext:flipped:", "setCurrentContext:", "drawInRect:", "objc_autoreleasePoolPush",
-            "objc_autoreleasePoolPop", "sel_registerName", "CFDataCreate", "CFRelease", "CGColorSpaceCreateWithName",
-            "CGDataProviderCreateWithCFData", "CGImageCreate", "CFFileDescriptorCreate", "CFFileDescriptorEnableCallBacks",
-            "CFFileDescriptorCreateRunLoopSource", "CFRunLoopGetCurrent", "CFRunLoopAddSource", "RegisterEventHotKey",
-            "UnregisterEventHotKey", "GetApplicationEventTarget", "CGPreflightPostEventAccess", "CGRequestPostEventAccess",
-            "CGEventCreateKeyboardEvent", "CGEventSetFlags", "CGEventPost", "CGWindowListCopyWindowInfo", "CGBitmapContextCreate",
-            "CGBitmapContextGetData", "proc_listallpids", "proc_pidinfo", "proc_pid_rusage", "proc_pidpath", "mach_timebase_info",
-            "getuid", "malloc_zone_pressure_relief", "bloodcast_mac_called"]
-        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "QuartzCore"] }
+            "objc_autoreleasePoolPop", "sel_registerName", "IOSurfaceCreate", "IOSurfaceLock", "IOSurfaceUnlock",
+            "IOSurfaceGetBaseAddress", "IOSurfaceGetBytesPerRow", "IOSurfaceIsInUse", "IOSurfaceSetValue",
+            "CGColorSpaceCopyPropertyList", "CFRelease", "CGColorSpaceCreateWithName", "CFFileDescriptorCreate",
+            "CFFileDescriptorEnableCallBacks", "CFFileDescriptorCreateRunLoopSource", "CFRunLoopGetCurrent", "CFRunLoopAddSource",
+            "RegisterEventHotKey", "UnregisterEventHotKey", "GetApplicationEventTarget", "CGPreflightPostEventAccess",
+            "CGRequestPostEventAccess", "CGEventCreateKeyboardEvent", "CGEventSetFlags", "CGEventPost",
+            "CGWindowListCopyWindowInfo", "CGBitmapContextCreate", "CGBitmapContextGetData", "proc_listallpids", "proc_pidinfo",
+            "proc_pid_rusage", "proc_pidpath", "mach_timebase_info", "getuid", "malloc_zone_pressure_relief",
+            "bloodcast_mac_called"]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "IOSurface", "QuartzCore"] }
         windows: Link { libs: ["user32", "gdi32", "shell32", "ole32", "dwmapi", "shcore", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [Dep { name: "svg", source: .Blood }, Dep { name: "image", source: .Blood }, Dep { name: "motion", source: .Blood }]

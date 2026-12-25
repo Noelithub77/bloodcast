@@ -19,6 +19,10 @@ pub struct Panel {
     priv link: Ref = Ref {}
     priv mode: Ref = Ref {}
     priv colors: u64 = 0
+    /// Memory the desktop draws from, in turns, and how large its pictures are.
+    priv surfaces: Vec<u64> = []
+    priv wide: i32 = 0
+    priv high: i32 = 0
     /// What tells us that somebody wants to give us a command.
     priv caller: u64 = 0
     /// Somebody does.
@@ -204,6 +208,43 @@ pub fn Panel.glass(mut p: Panel, on: bool, dark: bool, margin: i32) needs { Mac 
     }
 }
 
+priv fn Panel.forget(mut p: Panel) needs { Mac } {
+    for s in p.surfaces { Mac.cf_drop(s) }
+    p.surfaces = []
+}
+
+/// One the desktop does not read now, or 0. It is the last one afterwards.
+priv fn Panel.surface(mut p: Panel, wide: i32, high: i32) -> u64 needs { Mac } {
+    if p.wide != wide || p.high != high {
+        p.forget()
+        p.wide = wide
+        p.high = high
+    }
+    for i in 0..p.surfaces.len() {
+        // The one shown last may be asked for at any moment, whatever it says.
+        if p.surfaces.len() - i > 1 && (!Mac.busy(p.surfaces[i]) || (p.surfaces.len() > 3 && i == 0)) {
+            let free = p.surfaces.remove(i) ?? 0
+            p.surfaces.push(free)
+            return free
+        }
+    }
+    let how = Mac.map(Mac.maps())
+    // The last number spells BGRA.
+    for (key, n) in [("IOSurfaceWidth", wide.to_i64()), ("IOSurfaceHeight", high.to_i64()), ("IOSurfaceBytesPerElement", 4), ("IOSurfacePixelFormat", 0x42475241)] {
+        Mac.enter(how, Mac.boxed(Mac.numbers(), n), string(key))
+    }
+    let made = Mac.surface(how)
+    if made != 0 {
+        let colors = Mac.space_list(p.colors)
+        if colors != 0 {
+            Mac.mark(made, string("IOSurfaceColorSpace"), colors)
+            Mac.cf_drop(colors)
+        }
+        p.surfaces.push(made)
+    }
+    made
+}
+
 /// `pixels` have their colours multiplied by their transparency already.
 pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs { Mac } {
     let (w, h) = (wide.to_u64(), high.to_u64())
@@ -211,10 +252,16 @@ pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs
         return
     }
     briefly() {
-        let data = Mac.cf_data(0, pixels, (w * h * 4).to_i64())
-        let from = Mac.provider(data)
-        // 0x2002: blue first, and multiplied already.
-        let picture = Mac.picture(w, h, 8, 32, w * 4, p.colors, 0x2002, from, 0, false, 0)
+        let picture = p.surface(wide, high)
+        if picture == 0 { return }
+        let _ = Mac.lock(picture, 0, 0)
+        let (to, row) = (Mac.base(picture), Mac.row(picture))
+        if row == w * 4 {
+            let _ = Mac.put(to, pixels, w * h * 4)
+        } else {
+            for y in 0..h { let _ = Mac.put(to + y * row, pixels[y * w..(y + 1) * w], w * 4) }
+        }
+        let _ = Mac.unlock(picture, 0, 0)
         Mac.begin(Mac.changes())
         Mac.at_once(Mac.changes(), true)
         if !p.up {
@@ -223,9 +270,6 @@ pub fn Panel.present(mut p: Panel, pixels: Vec<u32>, wide: i32, high: i32) needs
         }
         Mac.contents(p.layer, picture)
         Mac.commit(Mac.changes())
-        Mac.cf_drop(picture)
-        Mac.cf_drop(from)
-        Mac.cf_drop(data)
         if !p.up {
             p.up = true
             Mac.show(p.window, 0)
@@ -245,6 +289,7 @@ pub fn Panel.hide(mut p: Panel) needs { Mac } {
         Mac.hide(p.window, 0)
         Mac.contents(p.layer, 0)
         Mac.flush(Mac.changes())
+        p.forget()
     }
 }
 
