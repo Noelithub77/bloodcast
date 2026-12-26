@@ -6,7 +6,7 @@ priv const ALL: u64 = 1_000_000
 priv const EVERY_SOURCE: str = "All Sources"
 
 pub fn Launcher.show_updates(mut l: Launcher) {
-    l.enter_page(.Updates, "Updates", "Search updates...")
+    l.enter_page(.Updates, "Updater", "Search updates...")
     l.log = false
     l.choose_from(l.places())
     l.search()

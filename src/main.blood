@@ -8,7 +8,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
   bloodcast toggle clipboard|projects|snippets|windows|layouts|killer|ports|tray|
-                   files|emoji|quicklinks|themes|omarchy|updates|settings
+                   files|emoji|quicklinks|themes|omarchy|updater|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast notes    open or close the notes window
@@ -47,7 +47,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "themes" => 'k'
                     "emoji" => 'e'
                     "files" => 'f'
-                    "updates" => 'u'
+                    "updater" => 'u'
                     "omarchy" => 'm'
                     "quicklinks" => 'l'
                     "settings" => 'g'
@@ -1058,7 +1058,7 @@ priv fn page_of(id: str) -> u8 {
         "themes" => 'k'
         "emoji" => 'e'
         "files" => 'f'
-        "updates" => 'u'
+        "updater" => 'u'
         "notes-search" => 'b'
         "omarchy" => 'm'
         "quicklinks" => 'l'
@@ -1466,9 +1466,10 @@ pub fn launch(run: Vec<str>) needs { std.sys.Process, std.sys.Fs, bloodcast.win3
         return
     }
     let c = std.sys.command("setsid")
-    c.args = if std.sys.Fs.exists("/usr/bin/uwsm-app") ?? false { ["-f", "uwsm-app", "--"] } else { ["-f"] }
+    let uwsm = std.sys.Fs.exists("/usr/bin/uwsm-app") ?? false
+    c.args = if uwsm { ["-f", "uwsm-app", "--"] } else { ["-f"] }
     for word in run {
-        c.args.push(word.clone())
+        c.args.push(if uwsm { bloodcast.sys.for_systemd(word) } else { word.clone() })
     }
     c.stdout = .Null
     c.stderr = .Null

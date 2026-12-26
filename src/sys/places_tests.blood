@@ -1,0 +1,6 @@
+namespace bloodcast.sys
+
+test "a script keeps its variables on the way through systemd" {
+    let sign = std.text.from_utf8_lossy([36])
+    assert for_systemd("a${sign}{b[@]} ${sign}c") == "a${sign}${sign}{b[@]} ${sign}${sign}c"
+}

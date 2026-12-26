@@ -43,3 +43,7 @@ pub fn wallpaper() -> str needs { std.sys.Env, std.sys.Fs, bloodcast.mac.Mac } {
     let link = "${state_dir()}/omarchy/current/background"
     std.sys.Fs.read_link(link) ?? ""
 }
+
+/// `uwsm-app` starts programs through systemd, which fills in "$name" and "${name}" in their
+/// arguments itself unless the sign is doubled. In Blood, "$$" is one sign.
+pub fn for_systemd(word: str) -> str { word.replace("$$", "$$$$") }

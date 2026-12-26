@@ -13,6 +13,11 @@ test "a place that broke off is not taken for one without updates" {
     assert read_answer("aur", "none\n").0 == .Missing
 }
 
+test "a place that did not answer this time keeps what was known" {
+    let (answer, list) = read_answer("appimage", "failed\nU\t/a.AppImage\t\t\nN\t/a.AppImage\tA\n")
+    assert answer == .Failed && list.len() == 1 && list[0].title == "A"
+}
+
 test "the kernel is never updated alone, even when no package needs it" {
     let (_, list) = read_answer("pacman", "ok\nU\tlinux\t1\t2\nU\tlibreoffice-fresh\t1\t2\nU\tzlib\t1\t2\nQ\tlinux\nQ\tlibreoffice-fresh\n")
     assert !list[0].alone && list[1].alone && !list[2].alone

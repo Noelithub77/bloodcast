@@ -566,7 +566,7 @@ priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
     if l.actions.is_empty() {
         return .None
     }
-    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else if l.chosen_setting() is .Some(s) { s.label } else if l.page is .Updates { "Updates" } else { "Snippets" } })
+    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else if l.chosen_setting() is .Some(s) { s.label } else if l.page is .Updates { "Updater" } else { "Snippets" } })
     l.filter()
     .Redraw
 }

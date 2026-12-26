@@ -13,8 +13,14 @@ say() { printf '\n@@bloodcast %s\n' "$*"; }
 # Programs tell how far they are only to a terminal.
 term() { SHELL=/bin/bash script -qefc "stty cols 100 rows 40; $(printf '%q ' "$@")" /dev/null; }
 version() { pacman -Q "$1" 2>/dev/null | cut -d' ' -f2; }
+# An installed update leaves the answers of the check at once.
+good() {
+  local known="$dir/../updates/$1"
+  say "done $1:$2"
+  [ -f "$known" ] && awk -F '\t' -v name="$2" '$2 != name' "$known" >"$known.less" && mv "$known.less" "$known"
+}
 # A package that still has its old version was not updated, whatever the program said.
-prove() { if [ "$(version "$2")" != "$3" ]; then say "done $1:$2"; else say "fail $1:$2"; fi; }
+prove() { if [ "$(version "$2")" != "$3" ]; then good "$1" "$2"; else say "fail $1:$2"; fi; }
 
 if sudo -n true 2>/dev/null; then root=(sudo) asks=() free=1; else root=(pkexec) asks=(--sudo pkexec) free=; fi
 helper=$(type -p yay || type -p paru)
@@ -38,11 +44,11 @@ one() {
     flatpak)
       local what=("$2")
       [ "$2" = runtimes ] && what=(--runtime)
-      if term flatpak update -y --noninteractive "${what[@]}"; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+      if term flatpak update -y --noninteractive "${what[@]}"; then good "$1" "$2"; else say "fail $1:$2"; fi ;;
     appimage)
-      if timeout 1800 "${gear[@]}" --update "$2" --yes | cat; [ "${PIPESTATUS[0]}" = 0 ]; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+      if timeout -s KILL 1800 "${gear[@]}" --update "$2" --yes | cat; [ "${PIPESTATUS[0]}" = 0 ]; then good "$1" "$2"; else say "fail $1:$2"; fi ;;
     mise)
-      if MISE_MINIMUM_RELEASE_AGE=0 term mise up "$2"; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+      if MISE_MINIMUM_RELEASE_AGE=0 term mise up "$2"; then good "$1" "$2"; else say "fail $1:$2"; fi ;;
   esac
 }
 
@@ -58,7 +64,7 @@ fi
 while [ $# -ge 3 ]; do
   if [ "$mode" = all ] && { [ "$1" = pacman ] || [ "$1" = aur ]; }; then prove "$@"
   elif [ -n "$omarchy" ] && [ "$1" = mise ]; then
-    if mise outdated --no-header 2>/dev/null | awk '{ print $1 }' | grep -qxF -- "$2"; then say "fail $1:$2"; else say "done $1:$2"; fi
+    if mise outdated --no-header 2>/dev/null | awk '{ print $1 }' | grep -qxF -- "$2"; then say "fail $1:$2"; else good "$1" "$2"; fi
   else one "$1" "$2" "$3"; fi
   shift 3
 done

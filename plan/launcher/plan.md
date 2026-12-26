@@ -74,7 +74,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - Folders are read beside the drawing, level by level, and what was found is shown while the rest is read. All of it is let go when the page closes.
 - Names are searched as one block of bytes, 32 at a time, and with several threads from 50,000 files on. A slip in a word is forgiven only when nothing fits.
 
-## Updates
+## Updater
 
 - A script asks pacman, the AUR, Flatpak, mise and Gear Lever at the same time and leaves one file for each, so the page opens with the last answers and none waits for the slowest. They are asked again after 15 minutes, or with Ctrl R.
 - Another script installs, on its own, and writes a log. Bloodcast only reads along while it is open, so an update goes on when the panel closes and even when Bloodcast ends.
@@ -82,7 +82,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - One package from pacman can be updated alone if no other needs it, after a question. The kernel, drivers and other parts of the system (`SYSTEM` in `check.blood`) only come with everything. pacman still checks what the package needs, and the system's own package lists stay as they are.
 - A package counts as updated only when its version changed, whatever the program said.
 - How it goes is told in the footer, on every page but its own: a line that fills, and a card when pointed at. It stays inside our window, not on the desktop, and leaves once the end was seen.
-- Limits: if `sudo` asks for a password, a window of the system asks for it, and Omarchy's updater opens in a terminal. AppImages need Gear Lever. An update cannot be stopped halfway.
+- Limits: if `sudo` asks for a password, a window of the system asks for it, and Omarchy's updater opens in a terminal. AppImages need Gear Lever. It asks GitHub, which allows 60 questions an hour, and can wait minutes for a server that is out of reach. An update cannot be stopped halfway.
 
 ## Tray and processes
 
@@ -121,6 +121,8 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 
 Pasting puts the text on the clipboard, presses Shift+Insert through a virtual keyboard, and puts the old text back after 0.7 seconds.
 
-## Trap
+## Traps
+
+`uwsm-app` starts programs through systemd, which replaces `$name` and `${name}` in their arguments. `launch` doubles every `$` for that reason. A stand-in for `uwsm-app` in a test hides this.
 
 Hyprland can release a shared-memory buffer straight after a commit, so the same buffer may be reused for the next frame. Send every frame whole, and never compare it with the contents of "the other" buffer.

@@ -45,7 +45,7 @@ pub fn Keeper.look(mut k: Keeper) -> bool needs { Files } {
         if when >= k.asked { k.asking.retain(|a| a != source) }
     }
     // Whoever takes longer than this is gone.
-    if !k.asking.is_empty() && std.sys.Clock.wall().ns > k.asked + 180_000_000_000 {
+    if !k.asking.is_empty() && std.sys.Clock.wall().ns > k.asked + 660_000_000_000 {
         for a in k.asking { if !k.failed.contains(a) { k.failed.push(a.clone()) } }
         k.asking = []
         fresh = true
