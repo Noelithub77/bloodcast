@@ -1,0 +1,200 @@
+/// Which programs have a newer version, asked from every place this computer gets programs from.
+///
+/// One script asks all of them beside each other and leaves the answers in files, one for each
+/// place. So nothing waits for the slowest one, and the last answers are there at once next time.
+namespace bloodcast.updates
+
+/// The places, by the names of their files.
+pub const SOURCES: str = "pacman aur appimage flatpak mise"
+
+@derive(std.Json, Eq, Show)
+pub struct Update {
+    /// "pacman:chromium"
+    pub id: str
+    pub source: str
+    /// What the place calls it: a package, the id of an application, or the path of an AppImage.
+    pub name: str
+    pub title: str
+    pub icon: str = ""
+    pub about: str = ""
+    pub old: str = ""
+    pub new: str = ""
+    pub size: str = ""
+    /// The repository it is from.
+    pub repo: str = ""
+    /// Its desktop entries.
+    pub entries: Vec<str> = []
+    /// It can be updated without the rest.
+    pub alone: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub enum Answer { Known, Missing, Failed }
+
+/// How a place is called on the page.
+pub fn source_name(source: str) -> str {
+    match source {
+        "pacman" => "Pacman"
+        "aur" => "AUR"
+        "appimage" => "AppImages"
+        "flatpak" => "Flatpak"
+        _ => "mise"
+    }
+}
+
+/// Gets the folder for the answers, then the places to ask. The first line of an answer is "ok",
+/// "none" when the computer does not have this place, or "failed". The lines after it start with a
+/// letter that says what they tell, and have tabs between their parts.
+pub const CHECK: str = r#"
+dir=$1; shift
+mkdir -p "$dir"
+export LC_ALL=C
+
+# What is installed says about itself, for packages that get an update.
+known() {
+  pacman -Qi "$@" 2>/dev/null | awk '
+    /^Name +:/ { sub(/^[^:]*: /, ""); name = $0 }
+    /^Description +:/ { sub(/^[^:]*: /, ""); print "T\t" name "\t" $0 }
+    /^Required By +: None$/ { print "Q\t" name }'
+  pacman -Ql "$@" 2>/dev/null | sed -n 's#^\([^ ]*\) /usr/share/applications/\([^/]*\.desktop\)$#F\t\1\t\2#p'
+}
+newer() { awk '$3 == "->" && NF >= 4 { print "U\t" $1 "\t" $2 "\t" $4 }'; }
+
+ask_pacman() {
+  type -p pacman >/dev/null || { echo none; return; }
+  local list code
+  list=$(checkupdates --nocolor 2>/dev/null); code=$?
+  [ $code = 0 ] || [ $code = 2 ] || { echo failed; return; }
+  echo ok
+  local names; mapfile -t names < <(newer <<<"$list" | cut -f2)
+  [ ${#names[@]} -gt 0 ] || return 0
+  newer <<<"$list"
+  pacman -Si --dbpath "${TMPDIR:-/tmp}/checkup-db-$UID" "${names[@]}" 2>/dev/null | awk '
+    /^Repository +:/ { repo = $3 }
+    /^Name +:/ { name = $3 }
+    /^Download Size +:/ {
+      n = $4 * ($5 == "GiB" ? 1073.7 : $5 == "MiB" ? 1.0486 : $5 == "KiB" ? 0.001024 : 0)
+      print "S\t" name "\t" repo "\t" ($4 == 0 ? "" : n < 1 ? "Under 1 MB" : n < 1000 ? int(n + 0.5) " MB" : sprintf("%.1f GB", n / 1000)) }'
+  known "${names[@]}"
+}
+
+ask_aur() {
+  local helper list said
+  helper=$(type -p yay || type -p paru) || { echo none; return; }
+  said=$(mktemp)
+  list=$("$helper" -Qua --color never 2>"$said")
+  if [ -z "$list" ] && grep -qi error "$said"; then rm -f "$said"; echo failed; return; fi
+  rm -f "$said"
+  echo ok
+  local names; mapfile -t names < <(newer <<<"$list" | cut -f2)
+  [ ${#names[@]} -gt 0 ] || return 0
+  newer <<<"$list"
+  known "${names[@]}"
+}
+
+ask_flatpak() {
+  type -p flatpak >/dev/null || { echo none; return; }
+  local apps rest
+  apps=$(flatpak remote-ls --updates --app --columns=application,version,name 2>/dev/null) || { echo failed; return; }
+  rest=$(flatpak remote-ls --updates --runtime --columns=application 2>/dev/null | grep -c .)
+  echo ok
+  awk -F '\t' '$1 != "" && !seen[$1]++ { print "U\t" $1 "\t\t" $2; print "N\t" $1 "\t" $3; print "F\t" $1 "\t" $1 ".desktop" }' <<<"$apps"
+  [ "$rest" = 0 ] || printf 'U\truntimes\t\t\nN\truntimes\tFlatpak Runtimes\nT\truntimes\tWhat Flatpak applications run on, %s parts\n' "$rest"
+}
+
+ask_appimage() {
+  local gear list
+  if type -p gearlever >/dev/null; then gear=(env PYTHONUNBUFFERED=1 gearlever)
+  elif flatpak info it.mijorus.gearlever >/dev/null 2>&1; then gear=(flatpak run --env=PYTHONUNBUFFERED=1 it.mijorus.gearlever)
+  else echo none; return; fi
+  # Sometimes it says everything and then does not end, so what it said counts.
+  list=$(timeout 60 "${gear[@]}" --list-updates 2>/dev/null </dev/null) || [ -n "$list" ] || { echo failed; return; }
+  echo ok
+  awk '/\[Update available/ && match($0, /\] +\//) {
+    path = substr($0, RSTART + RLENGTH - 1); sub(/[ \t]+$/, "", path)
+    name = $0; sub(/ *\[Update available.*/, "", name)
+    print "U\t" path "\t\t"; print "N\t" path "\t" name }' <<<"$list"
+}
+
+ask_mise() {
+  type -p mise >/dev/null || { echo none; return; }
+  local list
+  list=$(mise outdated --no-header 2>/dev/null) || { echo failed; return; }
+  echo ok
+  awk 'NF >= 4 { print "U\t" $1 "\t" $3 "\t" $4 }' <<<"$list"
+}
+
+for place in "$@"; do
+  (
+    # Somebody is asking there already.
+    exec 9>"$dir/$place.lock"
+    flock -n 9 || exit 0
+    "ask_$place" >"$dir/$place.new" 9>&-
+    mv "$dir/$place.new" "$dir/$place"
+  ) &
+done
+wait
+"#
+
+/// Read what `CHECK` left for one place.
+pub fn read_answer(source: str, text: str) -> (Answer, Vec<Update>) {
+    let lines: Vec<str> = text.split("\n")
+    if lines[0] == "none" { return (.Missing, []) }
+    if lines[0] != "ok" { return (.Failed, []) }
+    let out: Vec<Update> = []
+    let place: Map<str, u64> = Map.new()
+    for line in lines {
+        let p: Vec<str> = line.split("\t")
+        if p.len() < 2 || p[1].is_empty() { continue }
+        if p[0] == "U" && p.len() >= 4 && !place.contains(p[1]) {
+            place.insert(p[1].clone(), out.len())
+            out.push(Update { id: "$source:${p[1]}", source: source.clone(), name: p[1].clone(), title: p[1].clone(), old: p[2].clone(), new: p[3].clone(), alone: source != "pacman" })
+            continue
+        }
+        let .Some(at) = (try place.get(p[1])).ok() else { continue }
+        let more = if p.len() > 2 { p[2].clone() } else { "" }
+        match p[0] {
+            "N" if !more.is_empty() => out[at].title = more
+            "T" => out[at].about = more
+            "F" => out[at].entries.push(more)
+            "S" if out[at].repo.is_empty() => {
+                out[at].repo = more
+                if p.len() > 3 { out[at].size = p[3].clone() }
+            }
+            "Q" if source == "pacman" => out[at].alone = !belongs_to_system(p[1])
+            _ => {}
+        }
+    }
+    (.Known, out)
+}
+
+/// These have to fit each other, so they are only updated together, even when no other package says
+/// that it needs them.
+priv const SYSTEM: str = "linux nvidia omarchy hypr systemd mesa vulkan lib32- glibc gcc grub limine mkinitcpio dracut pacman archlinux filesystem base sddm pipewire wireplumber xf86- intel- amd- sof- wayland xdg-desktop-portal quickshell cryptsetup btrfs"
+
+pub fn belongs_to_system(name: str) -> bool {
+    for start in SYSTEM.split(" ") {
+        if name.starts_with(start) { return true }
+    }
+    name.ends_with("-dkms") || name.ends_with("-firmware") || name.ends_with("-ucode")
+}
+
+/// Give updates the name and icon of the application they are for.
+pub fn dress(mut list: Vec<Update>, items: Vec<bloodcast.sources.Item>) {
+    let apps: Map<str, u64> = Map.new()
+    for i in 0..items.len() {
+        if items[i].section == bloodcast.sources.APPS { apps.insert(items[i].id.clone(), i) }
+    }
+    for k in 0..list.len() {
+        let at: Option<u64> = .None
+        // A package can have entries that no menu shows, such as one that opens links.
+        for e in list[k].entries { if at.is_none() { at = (try apps.get("app:$e")).ok() } }
+        if list[k].source == "appimage" {
+            for i in items { if i.section == bloodcast.sources.APPS && i.run.contains(list[k].name) { at = (try apps.get(i.id)).ok() } }
+        }
+        if at is .Some(i) {
+            list[k].title = items[i].title.clone()
+            list[k].icon = items[i].icon.clone()
+        }
+    }
+}

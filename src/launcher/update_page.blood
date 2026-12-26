@@ -1,0 +1,259 @@
+/// Everything that has a newer version, updating it, and the island that tells how that goes.
+namespace bloodcast.launcher
+
+/// Stands for the row that updates everything.
+priv const ALL: u64 = 1_000_000
+priv const EVERY_SOURCE: str = "All Sources"
+
+pub fn Launcher.show_updates(mut l: Launcher) {
+    l.enter_page(.Updates, "Updates", "Search updates...")
+    l.log = false
+    l.choose_from(l.places())
+    l.search()
+}
+
+/// The filter: the places that have something.
+priv fn Launcher.places(l: Launcher) -> Vec<str> {
+    let out: Vec<str> = [EVERY_SOURCE]
+    for u in l.keeper.list {
+        let name = bloodcast.updates.source_name(u.source)
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// There is news; the selection stays on its row.
+pub fn Launcher.fresh_updates(mut l: Launcher) {
+    if !(l.page is .Updates) || l.view.menu.is_some() || l.view.confirm.is_some() { return }
+    let was = match l.chosen_update() { .Some(u) => u.id, .None => "" }
+    let (scroll, on) = (l.view.scroll, if l.choice < l.choices.len() { l.choices[l.choice].clone() } else { "" })
+    l.choose_from(l.places())
+    for i in 0..l.choices.len() {
+        if l.choices[i] == on {
+            l.choice = i
+            l.view.choice = on.clone()
+        }
+    }
+    l.search()
+    for row in 0..l.found.len() {
+        if !was.is_empty() && l.found[row] < ALL && l.keeper.list[l.found[row]].id == was { l.pick(row) }
+    }
+    l.view.scroll = held_in(scroll, l.view.scroll_most())
+}
+
+priv fn Launcher.chosen_update(l: Launcher) -> Option<bloodcast.updates.Update> {
+    if l.view.selected < l.found.len() && l.found[l.view.selected] < l.keeper.list.len() { .Some(l.keeper.list[l.found[l.view.selected]].clone()) } else { .None }
+}
+
+/// How far a run is, as "12 of 44".
+priv fn counted(r: bloodcast.updates.Run) -> str {
+    let at = r.done.len() + r.failed.len() + (if r.now.is_empty() { 0 } else { 1 })
+    "${if at > r.plan.len() { r.plan.len() } else { at }} of ${r.plan.len()}"
+}
+
+pub fn Launcher.search_updates(mut l: Launcher, want: str) {
+    let list = l.keeper.list.clone()
+    if list.is_empty() {
+        l.view.nothing = if l.keeper.asking.is_empty() { "Everything Is Up to Date" } else { "Looking for Updates..." }
+        return
+    }
+    let source = if l.choice > 0 && l.choice < l.choices.len() { l.choices[l.choice].clone() } else { "" }
+    if want.is_empty() && source.is_empty() {
+        l.found.push(ALL)
+        let row = bloodcast.draw.Row { icon: "glyph:up", title: "Update Everything", kind: "${list.len()}" }
+        if l.keeper.busy() && l.keeper.run is .Some(r) && r.all {
+            row.title = "Updating Everything"
+            row.kind = counted(r)
+        }
+        l.view.rows.push(row)
+    }
+    let hits: Vec<(u64, u64)> = []
+    for i in 0..list.len() {
+        if !source.is_empty() && bloodcast.updates.source_name(list[i].source) != source { continue }
+        if want.is_empty() {
+            hits.push((0, i))
+            continue
+        }
+        let (title, name) = (l.fits(list[i].title.lower(), want), l.fits(list[i].name.lower(), want))
+        let score = if title > name { title } else { name }
+        if score > 0 { hits.push((1_000_000 - score, i)) }
+    }
+    hits.sort_by_key(|h| (h.0, h.1))
+    for (_, i) in hits {
+        let u = list[i].clone()
+        let heading = if !want.is_empty() { "Results" } else if u.source == "pacman" && !l.omarchy.list.is_empty() { "Omarchy and Pacman" } else { bloodcast.updates.source_name(u.source) }
+        let mark = ""
+        if l.keeper.run is .Some(r) {
+            mark = if r.done.contains(u.id) { "done" } else if r.failed.contains(u.id) { "failed" } else if r.now == u.id && !r.ended() { "now" } else { "" }
+        }
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row { heading: if l.last_heading() == heading { "" } else { heading }, icon: u.icon, title: u.title, kind: "", mark })
+    }
+}
+
+priv const STEPS: str = "Downloaded,Installing,Finishing"
+
+priv fn steps_of(r: bloodcast.updates.Run) -> (Vec<str>, u64) {
+    let steps: Vec<str> = STEPS.split(",")
+    let at: u64 = match r.phase { .Starting | .Downloading => 0, .Installing => 1, _ => 2 }
+    if at == 0 { steps[0] = "Downloading" }
+    (steps, at)
+}
+
+pub fn Launcher.describe_update(mut l: Launcher) {
+    let run = l.keeper.run.clone()
+    if l.log && run is .Some(r) {
+        let said = if r.ended() && !r.failed.is_empty() && !r.why.is_empty() { r.why.clone() } else { r.tail.clone() }
+        l.view.detail = .Some(bloodcast.draw.Detail { text: "", log: if said.is_empty() { ["Nothing was said yet"] } else { said } })
+        return
+    }
+    if l.found.is_empty() && l.keeper.list.is_empty() {
+        l.view.detail = .None
+        return
+    }
+    let facts: Vec<(str, str)> = []
+    if l.chosen_update() is .Some(u) {
+        let head = bloodcast.draw.Head { icon: u.icon.clone(), title: u.title.clone() }
+        if run is .Some(r) && !r.ended() && r.now == u.id {
+            let (steps, at) = steps_of(r)
+            head.steps = steps
+            head.at = at
+        }
+        if !u.new.is_empty() { facts.push(("Version", if u.old.is_empty() { u.new.clone() } else { "${u.old}  →  ${u.new}" })) }
+        if !u.size.is_empty() { facts.push(("Download", u.size.clone())) }
+        facts.push(("Source", if u.repo == "omarchy" { "Omarchy" } else { bloodcast.updates.source_name(u.source) }))
+        l.view.detail = .Some(bloodcast.draw.Detail { text: u.about, facts, head: .Some(head) })
+        return
+    }
+    if l.found.is_empty() {
+        l.view.detail = .Some(bloodcast.draw.Detail { text: "", head: .Some(bloodcast.draw.Head { icon: "quiet:search", title: "No Results" }) })
+        return
+    }
+    let head = bloodcast.draw.Head { icon: "glyph:up", title: "Update Everything" }
+    if run is .Some(r) && !r.ended() && r.all {
+        let (steps, at) = steps_of(r)
+        head.title = "Updating Everything"
+        head.steps = steps
+        head.at = at
+    }
+    for source in bloodcast.updates.SOURCES.split(" ") {
+        let n: u64 = 0
+        for u in l.keeper.list { if u.source == source { n += 1 } }
+        let says = if l.keeper.asking.contains(source) { "Checking..." } else if l.keeper.failed.contains(source) { "Did not answer" } else if n > 0 { "$n" } else { continue }
+        facts.push((bloodcast.updates.source_name(source), says))
+    }
+    l.view.detail = .Some(bloodcast.draw.Detail { text: "", facts, head: .Some(head) })
+}
+
+pub fn Launcher.update_actions(l: Launcher) -> Vec<Action> {
+    let log = Action { id: "update-log", title: if l.log { "Hide Log" } else { "Show Log" }, icon: "text", keys: "Ctrl L" }
+    if l.keeper.busy() {
+        log.keys = "↵"
+        return [log]
+    }
+    let out: Vec<Action> = []
+    if !l.found.is_empty() {
+        if l.chosen_update() is .Some(u) && u.alone { out.push(Action { id: "update-one", title: "Update", icon: "up", keys: "↵" }) }
+        out.push(Action { id: "update-all", title: "Update Everything", icon: "up", keys: if out.is_empty() { "↵" } else { "Ctrl ↵" } })
+    }
+    out.push(Action { id: "update-check", title: "Check Again", icon: "reset", keys: "Ctrl R", divider: !out.is_empty() })
+    if l.keeper.run.is_some() { out.push(log) }
+    if l.chosen_update().is_some() { out.push(Action { id: "update-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C" }) }
+    out
+}
+
+pub fn Launcher.update_act(mut l: Launcher, action: str) -> Act {
+    match action {
+        "update-check" => return .CheckUpdates
+        "update-log" => {
+            l.log = !l.log
+            l.pick(l.view.selected)
+        }
+        "update-all" => l.ask_with("up", "update-all", "Update everything?", "Your programs keep running while it installs.", "Update")
+        "update-name" => if l.chosen_update() is .Some(u) { return .Say(u.name) }
+        "update-one" => {
+            let .Some(u) = l.chosen_update() else { return .None }
+            if u.source != "pacman" { return .Update { plan: [u], all: false } }
+            l.ask_with("up", "update-one:${u.id}", "Update only ${u.title}?", "The rest of the system stays older. Update everything soon so that it all fits together.", "Update")
+        }
+        _ => return .None
+    }
+    .Redraw
+}
+
+/// A question that is not about throwing something away.
+priv fn Launcher.ask_with(mut l: Launcher, icon: str, action: str, title: str, text: str, button: str) {
+    l.confirm(action, title, text, button)
+    if l.view.confirm.clone() is .Some(c) {
+        let ask = c
+        ask.icon = icon.clone()
+        l.view.confirm = .Some(ask)
+    }
+}
+
+/// The person said yes.
+pub fn Launcher.update_sure(mut l: Launcher, what: str) -> Act {
+    if what == "update-all" { return .Update { plan: l.keeper.list.clone(), all: true } }
+    for u in l.keeper.list {
+        if what == "update-one:${u.id}" { return .Update { plan: [u.clone()], all: false } }
+    }
+    .Redraw
+}
+
+// ---- the island
+
+/// Make the footer tell what the keeper knows.
+pub fn Launcher.show_island(mut l: Launcher) {
+    l.view.island = .None
+    let .Some(r) = l.keeper.run.clone() else { return }
+    let run = r
+    if !run.ended() {
+        // The page of updates tells it already.
+        if l.page is .Updates { return }
+        l.view.island = .Some(working(mut run))
+        return
+    }
+    let failed = run.failed.len()
+    let one = run.plan.len() == 1
+    let name = if one { run.plan[0].title.clone() } else { "" }
+    let i = bloodcast.draw.Island { title: "", share: 1.0 }
+    if failed > 0 {
+        i.mood = .Bad
+        i.title = if one { "$name was not updated" } else { "$failed failed" }
+        i.button = if l.page is .Updates && l.log { "" } else { "See Why" }
+    } else {
+        i.mood = .Good
+        i.title = if one { "$name updated" } else { "${run.done.len()} updated" }
+        i.button = if run.restart { "Restart to Finish" } else { "" }
+    }
+    l.view.island = .Some(i)
+}
+
+priv fn working(mut r: bloodcast.updates.Run) -> bloodcast.draw.Island {
+    let step = match r.phase { .Downloading => "Downloading", .Installing => "Installing", .Finishing => "Finishing", _ => "Getting ready" }
+    let i = bloodcast.draw.Island { title: "Updates", step: step.clone(), share: r.share() }
+    if r.planned(r.now) is .Some(u) {
+        i.title = u.title
+        i.icon = u.icon
+    } else if !r.now_title.is_empty() && r.phase == .Installing {
+        i.title = r.now_title.clone()
+    }
+    i.note = if r.plan.len() > 1 { counted(r) } else { step }
+    for u in r.plan {
+        if i.next.len() < 3 && u.id != r.now && !r.done.contains(u.id) && !r.failed.contains(u.id) { i.next.push((u.icon.clone(), u.title.clone())) }
+    }
+    i
+}
+
+/// A click on the island, or on the button in it.
+pub fn Launcher.use_island(mut l: Launcher, button: bool) -> Act {
+    let .Some(i) = l.view.island.clone() else { return .None }
+    if button && i.mood == .Good {
+        if l.item("system:reboot") is .Some(it) { l.ask_with("reset", "run:${it.id}", it.title, it.ask, it.title) }
+        return .Redraw
+    }
+    if !(l.page is .Updates) { l.show_updates() }
+    if button { l.log = true }
+    l.pick(l.view.selected)
+    .Redraw
+}

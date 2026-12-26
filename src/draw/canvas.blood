@@ -92,6 +92,26 @@ pub fn Canvas.shaded(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, r: f32, 
     }
 }
 
+/// A see-through colour that fades into another one on the way down, over the part of a rounded box
+/// from `x0`, `y0` up to `x1`, `y1`. The box is `whole`: left, top, right, bottom.
+pub fn Canvas.glow(mut c: Canvas, x0: i32, y0: i32, x1: i32, y1: i32, whole: (i32, i32, i32, i32), r: f32, top: u32, below: u32) {
+    if y1 <= y0 { return }
+    let round = r.to_i32() + 2
+    for y in within(y0, c.top, c.bottom)..within(y1, c.top, c.bottom) {
+        let row = (y * c.w).to_u64()
+        let part = ((y - y0) * 255 / (y1 - y0)).to_u32()
+        let a = ((top >> 24) * (255 - part) + (below >> 24) * part) / 255
+        let color = (mixed(top, below, part) & 0xffffff) | (a << 24)
+        let side = if y < whole.1 + round || y >= whole.3 - round { round } else { 0 }
+        for x in within(x0, 0, c.w)..within(x1, 0, c.w) {
+            let edge = x < whole.0 + side || x >= whole.2 - side
+            let cover = if edge { coverage(round_box(x, y, whole.0, whole.1, whole.2, whole.3, r)) } else { 255 }
+            let i = row + x.to_u64()
+            c.px[i] = over(c.px[i], color, cover)
+        }
+    }
+}
+
 /// What the panel is made of.
 pub struct Ground {
     /// The colours at the top and at the bottom, how solid they are (255: nothing shows through),

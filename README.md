@@ -72,7 +72,7 @@ rofi (18 MB), fuzzel (14 MB) and wofi (34 MB) are about as light. They run only 
 | <img src="assets/readme/themes.webp" alt="The list of themes"> | <img src="assets/readme/settings.webp" alt="The settings page"> |
 | Raycast's and our own, in solid, glass, acrylic or mica. On Omarchy it follows your theme. | Every one by keyboard, and in a plain JSON file. |
 
-Search forgives typos, knows what you use at which time of day, and finds a file in under a millisecond a letter. On Hyprland, windows go to halves, thirds and quarters, and a snippet's keyword turns into its text wherever you type it, if you switch that on. Also quicklinks, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, an Actions panel on `Ctrl K`, and on Omarchy its whole menu. Everything moves at your screen's own rate.
+Search forgives typos, knows what you use at which time of day, and finds a file in under a millisecond a letter. On Hyprland, windows go to halves, thirds and quarters, and a snippet's keyword turns into its text wherever you type it, if you switch that on. On Linux, one page shows what has a newer version in pacman, the AUR, Flatpak, mise and Gear Lever's AppImages, and updates one of them or everything without a terminal. Also quicklinks, VS Code projects, window switching, a calculator with units, system commands, aliases, hotkeys, an Actions panel on `Ctrl K`, and on Omarchy its whole menu. Everything moves at your screen's own rate.
 
 ## Install
 

@@ -1,0 +1,176 @@
+/// The files the two scripts leave, and starting them.
+namespace bloodcast.updates
+
+/// Answers older than this are asked for again when the page opens, in seconds.
+priv const FRESH: u64 = 900
+
+pub struct Keeper {
+    pub list: Vec<Update> = []
+    /// Places that are being asked, and those that did not answer well.
+    pub asking: Vec<str> = []
+    pub failed: Vec<str> = []
+    pub run: Option<Run> = .None
+    /// When each answer was written, and when we asked.
+    priv times: Map<str, i64> = Map.new()
+    priv asked: i64 = 0
+    /// How much of the log was read.
+    priv read: u64 = 0
+    /// Checked again after the run.
+    priv settled: bool = false
+}
+
+pub fn Keeper.new() -> Keeper { Keeper {} }
+
+priv bundle Files = { std.sys.Fs, std.sys.Env, std.sys.Clock }
+
+priv fn answers_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.state_dir()}/bloodcast/updates" }
+priv fn run_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.state_dir()}/bloodcast/update-run" }
+
+priv fn written(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 } }
+
+/// Look at the files again. Whether anything is new.
+pub fn Keeper.look(mut k: Keeper) -> bool needs { Files } {
+    let fresh = false
+    for source in SOURCES.split(" ") {
+        let path = "${answers_dir()}/$source"
+        let when = written(path)
+        if when == 0 || when == (k.times.get(source) ?? 0) { continue }
+        fresh = true
+        k.times.insert(source.clone(), when)
+        let (answer, list) = read_answer(source, std.sys.Fs.read_text(path) ?? "")
+        k.list.retain(|u| u.source != source)
+        for u in list { k.list.push(u.clone()) }
+        k.failed.retain(|f| f != source)
+        if answer == .Failed { k.failed.push(source.clone()) }
+        if when >= k.asked { k.asking.retain(|a| a != source) }
+    }
+    // Whoever takes longer than this is gone.
+    if !k.asking.is_empty() && std.sys.Clock.wall().ns > k.asked + 180_000_000_000 {
+        for a in k.asking { if !k.failed.contains(a) { k.failed.push(a.clone()) } }
+        k.asking = []
+        fresh = true
+    }
+    fresh
+}
+
+/// Give them names and icons, and sort them: by place, in each the applications first.
+pub fn Keeper.dress(mut k: Keeper, items: Vec<bloodcast.sources.Item>) {
+    dress(mut k.list, items)
+    let order: Map<str, u64> = Map.new()
+    for source in SOURCES.split(" ") { order.insert(source.clone(), order.len()) }
+    k.list.sort_by_key(|u| (order.get(u.source) ?? 9, if !u.icon.is_empty() { 0u64 } else if u.alone { 1u64 } else { 2u64 }, u.title.lower()))
+}
+
+/// Whether the answers are too old to go by.
+pub fn Keeper.stale(k: Keeper) -> bool needs { Files } {
+    let oldest = written("${answers_dir()}/pacman")
+    k.asking.is_empty() && std.sys.Clock.wall().ns > oldest + FRESH.to_i64() * 1_000_000_000
+}
+
+/// What to start to ask these places.
+pub fn Keeper.ask(mut k: Keeper, sources: Vec<str>) -> Vec<str> needs { Files } {
+    k.asked = std.sys.Clock.wall().ns
+    let run: Vec<str> = ["bash", "-c", CHECK, "bloodcast-check", answers_dir()]
+    for s in sources {
+        if !k.asking.contains(s) { k.asking.push(s.clone()) }
+        run.push(s.clone())
+    }
+    run
+}
+
+/// What to start to update these.
+pub fn Keeper.begin(mut k: Keeper, plan: Vec<Update>, all: bool) -> Vec<str> needs { Files } {
+    let dir = run_dir()
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    std.sys.Fs.write("$dir/log", []) ?? ()
+    bloodcast.launcher.replace_file(dir, "plan", std.json.encode(plan))
+    bloodcast.launcher.replace_file(dir, "mode", if all { "all" } else { "some" })
+    // Until the script writes its own number, ours says that somebody is there.
+    bloodcast.launcher.replace_file(dir, "pid", "")
+    k.run = .Some(Run.new(plan, all))
+    k.read = 0
+    k.settled = false
+    let run: Vec<str> = ["bash", "-c", RUN, "bloodcast-update", dir, if all { "all" } else { "some" }]
+    for u in plan {
+        run.push(u.source.clone())
+        run.push(u.name.clone())
+        run.push(u.old.clone())
+    }
+    run
+}
+
+/// Read on in the log. Whether anything is new.
+pub fn Keeper.follow(mut k: Keeper) -> bool needs { Files } {
+    let dir = run_dir()
+    if k.run.is_none() {
+        // One from before Bloodcast was started.
+        let .Some(plan) = (try std.json.decode<Vec<Update>>(std.sys.Fs.read_text("$dir/plan") ?? "")).ok() else { return false }
+        k.run = .Some(Run.new(plan, (std.sys.Fs.read_text("$dir/mode") ?? "") == "all"))
+        k.read = 0
+    }
+    let .Some(was) = k.run.clone() else { return false }
+    if was.ended() { return false }
+    let run = was
+    // Looked at first: what it said last is then in the log for sure.
+    let gone = !alive(dir)
+    let fresh = false
+    while true {
+        let more = read_from("$dir/log", k.read)
+        if more.is_empty() { break }
+        k.read += more.len()
+        run.hear(std.text.from_utf8_lossy(more))
+        fresh = true
+    }
+    if !run.ended() && gone {
+        run.broke_off()
+        fresh = true
+    }
+    k.run = .Some(run)
+    fresh
+}
+
+/// Once after the end, the places whose updates were installed.
+pub fn Keeper.to_recheck(mut k: Keeper) -> Vec<str> {
+    let .Some(run) = k.run.clone() else { return [] }
+    if !run.ended() || k.settled { return [] }
+    k.settled = true
+    k.list.retain(|u| !run.done.contains(u.id))
+    let out: Vec<str> = []
+    for u in run.plan {
+        if !out.contains(u.source) { out.push(u.source.clone()) }
+    }
+    out
+}
+
+/// The person saw how it ended.
+pub fn Keeper.forget(mut k: Keeper) needs { Files } {
+    if k.run is .Some(run) && run.ended() {
+        std.sys.Fs.remove("${run_dir()}/plan") ?? ()
+        k.run = .None
+    }
+}
+
+pub fn Keeper.busy(k: Keeper) -> bool { if k.run is .Some(run) { !run.ended() } else { false } }
+
+/// Whether the script still works. Numbers are used again, so its name has to fit too.
+priv fn alive(dir: str) -> bool needs { Files } {
+    let there = (try std.sys.Fs.read_text("$dir/pid")).ok()
+    let .Some(text) = there else { return false }
+    let pid = std.num.parse_u64(text.trim()) ?? 0
+    if pid == 0 {
+        // It was only just started.
+        return std.sys.Clock.wall().ns < written("$dir/pid") + 20_000_000_000
+    }
+    (std.sys.Fs.read_text("/proc/$pid/cmdline") ?? "").contains("bloodcast-update")
+}
+
+priv fn read_from(path: str, at: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let got = std.bytes.Bytes.new()
+    let _ = try {
+        let file = std.sys.Fs.open(path, .Read)?
+        let n = std.sys.Fs.read_at(file, at, 65536, mut got) ?? 0
+        std.sys.Fs.close(move file) ?? ()
+        n
+    } catch { _ => 0 }
+    (move got).into_vec()
+}

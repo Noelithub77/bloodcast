@@ -1,0 +1,279 @@
+/// Updating itself. A script of its own does it and writes down all it says, so an update goes on
+/// when the panel closes, and even when Bloodcast ends. We only read along.
+namespace bloodcast.updates
+
+/// Gets the folder to write to, "all" or "some", and for each update its place, name and the version
+/// from before. Our own lines start with `MARK`.
+pub const RUN: str = r#"
+dir=$1; mode=$2; shift 2
+trap '' HUP
+echo $$ >"$dir/pid"
+exec >>"$dir/log" 2>&1 </dev/null
+say() { printf '\n@@bloodcast %s\n' "$*"; }
+# Programs tell how far they are only to a terminal.
+term() { SHELL=/bin/bash script -qefc "stty cols 100 rows 40; $(printf '%q ' "$@")" /dev/null; }
+version() { pacman -Q "$1" 2>/dev/null | cut -d' ' -f2; }
+# A package that still has its old version was not updated, whatever the program said.
+prove() { if [ "$(version "$2")" != "$3" ]; then say "done $1:$2"; else say "fail $1:$2"; fi; }
+
+if sudo -n true 2>/dev/null; then root=(sudo) asks=() free=1; else root=(pkexec) asks=(--sudo pkexec) free=; fi
+helper=$(type -p yay || type -p paru)
+if type -p gearlever >/dev/null; then gear=(env PYTHONUNBUFFERED=1 gearlever); else gear=(flatpak run --env=PYTHONUNBUFFERED=1 it.mijorus.gearlever); fi
+# mise has a Go of its own, which must not build packages.
+unset GOROOT GOBIN
+
+one() {
+  say "start $1:$2"
+  case $1 in
+    pacman)
+      # Exactly this package. pacman refuses it when it needs something newer than what is here.
+      local db url
+      db="${TMPDIR:-/tmp}/checkup-db-$UID"
+      [ -d "$db/sync" ] || checkupdates >/dev/null
+      url=$(LC_ALL=C pacman -Spdd --dbpath "$db" --print-format %l "$2") && term "${root[@]}" pacman -U --noconfirm "$url"
+      prove "$@" ;;
+    aur)
+      term "$helper" -S --aur --noconfirm --cleanafter "${asks[@]}" "$2"
+      prove "$@" ;;
+    flatpak)
+      local what=("$2")
+      [ "$2" = runtimes ] && what=(--runtime)
+      if term flatpak update -y --noninteractive "${what[@]}"; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+    appimage)
+      if timeout 1800 "${gear[@]}" --update "$2" --yes | cat; [ "${PIPESTATUS[0]}" = 0 ]; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+    mise)
+      if MISE_MINIMUM_RELEASE_AGE=0 term mise up "$2"; then say "done $1:$2"; else say "fail $1:$2"; fi ;;
+  esac
+}
+
+omarchy=
+if [ "$mode" = all ]; then
+  if type -p omarchy-update >/dev/null; then
+    omarchy=1
+    # It asks for the password in the middle, which needs a window.
+    if [ -n "$free" ]; then term omarchy-update -y; else xdg-terminal-exec omarchy-update; fi
+  elif [ -n "$helper" ]; then term "$helper" -Syu --noconfirm "${asks[@]}"
+  elif type -p pacman >/dev/null; then term "${root[@]}" pacman -Syu --noconfirm; fi
+fi
+while [ $# -ge 3 ]; do
+  if [ "$mode" = all ] && { [ "$1" = pacman ] || [ "$1" = aur ]; }; then prove "$@"
+  elif [ -n "$omarchy" ] && [ "$1" = mise ]; then
+    if mise outdated --no-header 2>/dev/null | awk '{ print $1 }' | grep -qxF -- "$2"; then say "fail $1:$2"; else say "done $1:$2"; fi
+  else one "$1" "$2" "$3"; fi
+  shift 3
+done
+
+# The files of the running kernel are gone, or Omarchy asks for it.
+if type -p pacman >/dev/null && ! [ -f "/usr/lib/modules/$(uname -r)/modules.builtin" ] || [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then say restart; fi
+say end
+rm -f "$dir/pid"
+"#
+
+pub const MARK: str = "@@bloodcast "
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Starting, Downloading, Installing, Finishing, Ended }
+
+pub struct Run {
+    pub plan: Vec<Update> = []
+    pub all: bool = false
+    pub phase: Phase = .Starting
+    /// The id of the one at work; for something that is not in the plan its name is in `now_title`.
+    pub now: str = ""
+    pub now_title: str = ""
+    pub done: Vec<str> = []
+    pub failed: Vec<str> = []
+    /// The computer has to start again.
+    pub restart: bool = false
+    /// How much of the packages is here, of 100.
+    pub fetched: u64 = 0
+    /// The last things that were said, for a person.
+    pub tail: Vec<str> = []
+    /// What sounded like the reason for a failure. It may be long gone from `tail`.
+    pub why: Vec<str> = []
+    /// Never goes back.
+    priv most: f32 = 0.0
+    /// The part of a line that is still being said.
+    priv rest: str = ""
+}
+
+pub fn Run.new(plan: Vec<Update>, all: bool) -> Run { Run { plan: plan.clone(), all } }
+
+pub fn Run.ended(r: Run) -> bool { r.phase == .Ended }
+
+pub fn Run.planned(r: Run, id: str) -> Option<Update> {
+    for u in r.plan { if u.id == id { return .Some(u.clone()) } }
+    .None
+}
+
+/// Take in more of what the script wrote.
+pub fn Run.hear(mut r: Run, more: str) {
+    let text = "${r.rest}$more"
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' || text.byte(i) == '\r' {
+            r.line(text[from..i].clone())
+            from = i + 1
+        }
+    }
+    // Nobody says this much in one line; it is not worth keeping.
+    r.rest = if text.len() - from > 20_000 { "" } else { text[from..text.len()].clone() }
+}
+
+/// The script is gone without saying that it finished.
+pub fn Run.broke_off(mut r: Run) {
+    r.phase = .Ended
+    for u in r.plan {
+        if !r.done.contains(u.id) && !r.failed.contains(u.id) { r.failed.push(u.id.clone()) }
+    }
+}
+
+/// Without the signs that colour a terminal and move about in it.
+pub fn plain(line: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        i += 1
+        if c == 27 {
+            if i < line.len() && line.byte(i) == '[' {
+                i += 1
+                while i < line.len() && (line.byte(i) < 64 || line.byte(i) > 126) { i += 1 }
+            }
+            i += 1
+        } else if c >= 32 {
+            out.push_byte(c)
+        }
+    }
+    std.text.from_utf8_lossy((move out).into_vec())
+}
+
+/// "(3/29) upgrading chromium   [####] 40%" is 3, 29 and "upgrading chromium   [####] 40%".
+pub fn counted(line: str) -> Option<(u64, u64, str)> {
+    if !line.starts_with("(") { return .None }
+    let .Some(end) = (try line.find(")")).ok() else { return .None }
+    let p: Vec<str> = line[1..end].clone().split("/")
+    if p.len() != 2 { return .None }
+    let (at, of) = (std.num.parse_u64(p[0].trim()) ?? 0, std.num.parse_u64(p[1].trim()) ?? 0)
+    if of == 0 { .None } else { .Some((at, of, line[end + 1..line.len()].trim())) }
+}
+
+/// The number before a "%" at the end.
+priv fn percent(line: str) -> Option<u64> {
+    let t = line.trim()
+    if !t.ends_with("%") { return .None }
+    let from = t.len() - 1
+    while from > 0 && t.byte(from - 1) >= '0' && t.byte(from - 1) <= '9' { from -= 1 }
+    let n = (try std.num.parse_u64(t[from..t.len() - 1].clone())).ok()
+    if n is .Some(v) && v <= 100 { n } else { .None }
+}
+
+priv fn Run.line(mut r: Run, raw: str) {
+    let line = plain(raw).trim()
+    if line.is_empty() { return }
+    if line.starts_with(MARK) {
+        r.told(line[MARK.len()..line.len()].clone())
+        return
+    }
+    let how = percent(line)
+    if r.phase == .Downloading && how is .Some(n) {
+        // Of several files there is a line for all; the ones for each would jump about.
+        if line.starts_with("Total") || r.packages() < 2 { r.fetched = n }
+    }
+    if line.contains("Retrieving packages") {
+        r.phase = .Downloading
+        r.now = if r.all { "" } else { r.now }
+    } else if line.contains("Processing package changes") {
+        r.phase = .Installing
+        r.fetched = 100
+    } else if line.contains("Running post-transaction hooks") {
+        r.finish_now()
+        r.phase = .Finishing
+    } else if line.starts_with("==> Making package: ") {
+        let words: Vec<str> = line.split(" ")
+        r.start(words[3])
+        r.phase = .Installing
+    } else if counted(line) is .Some((_, _, what)) {
+        for verb in ["upgrading ", "reinstalling ", "installing "] {
+            if what.starts_with(verb) && r.phase == .Installing {
+                let words: Vec<str> = what[verb.len()..what.len()].clone().split(" ")
+                if r.now_title != words[0] {
+                    r.finish_now()
+                    r.start(words[0])
+                }
+            }
+        }
+    }
+    if how.is_none() && !line.contains("[") {
+        let low = line.lower()
+        if r.why.len() < 40 && (low.starts_with("error") || low.starts_with("==> error") || low.contains("failed")) { r.why.push(line.clone()) }
+        r.tail.push(line)
+        if r.tail.len() > 60 { r.tail = r.tail.slice(20, r.tail.len()) }
+    }
+}
+
+priv fn Run.packages(r: Run) -> u64 {
+    if !r.all { return 1 }
+    let n: u64 = 0
+    for u in r.plan { if u.source == "pacman" { n += 1 } }
+    n
+}
+
+/// A package by the name pacman gives it.
+priv fn Run.start(mut r: Run, name: str) {
+    r.now_title = name.clone()
+    for from in ["pacman", "aur"] {
+        if r.planned("$from:$name").is_some() { r.now = "$from:$name" }
+    }
+    if !r.now.ends_with(":$name") && r.all { r.now = "" }
+}
+
+/// The next one begins, so this one is there. Only when everything is updated; else the script says so.
+priv fn Run.finish_now(mut r: Run) {
+    if r.all && !r.now.is_empty() && !r.done.contains(r.now) { r.done.push(r.now.clone()) }
+    r.now = if r.all { "" } else { r.now }
+}
+
+priv fn Run.told(mut r: Run, what: str) {
+    let space = (try what.find(" ")).ok() ?? what.len()
+    let id = if space < what.len() { what[space + 1..what.len()].clone() } else { "" }
+    match what[0..space].clone() {
+        "start" => {
+            r.now = id
+            r.now_title = ""
+            r.fetched = 0
+            r.phase = .Starting
+        }
+        "done" => {
+            r.failed.retain(|f| f != id)
+            if !r.done.contains(id) { r.done.push(id) }
+            r.now = ""
+        }
+        "fail" => {
+            r.done.retain(|d| d != id)
+            if !r.failed.contains(id) { r.failed.push(id) }
+            r.now = ""
+        }
+        "restart" => r.restart = true
+        "end" => {
+            r.broke_off()
+        }
+        _ => {}
+    }
+}
+
+/// How far it is, 0 to 1. A package counts half once it is here, and whole once it is installed.
+pub fn Run.share(mut r: Run) -> f32 {
+    if r.ended() { return 1.0 }
+    if r.plan.is_empty() { return 0.0 }
+    let sum: f32 = 0.0
+    let half = r.fetched.to_f32() / 200.0
+    for u in r.plan {
+        let ready = r.done.contains(u.id) || r.failed.contains(u.id)
+        let coming = u.id == r.now || (r.all && u.source == "pacman")
+        sum += if ready { 1.0 } else if coming { half } else { 0.0 }
+    }
+    let now = sum / r.plan.len().to_f32()
+    if now > r.most { r.most = now }
+    r.most
+}

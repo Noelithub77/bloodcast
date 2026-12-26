@@ -28,6 +28,7 @@ pub enum Page {
     Themes
     Emoji
     Files
+    Updates
     /// A menu of Omarchy by its id; empty for the first one.
     Omarchy(str)
     Form { purpose: Purpose, from: u8 }
@@ -234,6 +235,9 @@ pub fn Launcher.confirmed(mut l: Launcher) -> Act {
     }
     if what == "omarchy-sure" {
         return if l.view.selected < l.found.len() { l.use_omarchy(l.omarchy.list[l.found[l.view.selected]].id) } else { .Redraw }
+    }
+    if what.starts_with("update-") {
+        return l.update_sure(what)
     }
     if what == "clips-delete" {
         return .DeleteClips

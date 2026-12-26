@@ -1,0 +1,17 @@
+namespace bloodcast.draw
+
+priv fn footer(mood: Mood) -> View {
+    View { island: .Some(Island { title: "1 failed", mood }), hover: .Island, buttons: Buttons { island: Strip { from: 18.0, button: 100.0, to: 180.0 } } }
+}
+
+priv fn spot(v: View, x: i32, y: i32) -> Spot { v.spot((x + MARGIN).to_f32(), (y + MARGIN).to_f32()) }
+
+test "the button can be reached from the island beside it" {
+    assert spot(footer(.Bad), 120, HEIGHT - 20) == .IslandButton
+    assert spot(footer(.Busy), 120, HEIGHT - 20) == .IslandButton
+}
+
+test "the open card stays while the pointer is on it, and a finished island has none" {
+    assert spot(footer(.Busy), 60, HEIGHT - FOOTER - 40) == .Island
+    assert spot(footer(.Good), 60, HEIGHT - FOOTER - 40) != .Island
+}

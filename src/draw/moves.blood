@@ -6,6 +6,7 @@ namespace bloodcast.draw
 /// The highlight and the list share one spring, so the highlight stays put while a list scrolls.
 priv const GLIDE: motion.Spring = motion.Spring { duration: 0.14, bounce: 0.0 }
 priv const TURN: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+priv const STREAM: motion.Spring = motion.Spring { duration: 0.6, bounce: 0.0 }
 priv const FADE: motion.Spring = motion.Spring { duration: 0.17, bounce: 0.0 }
 /// How far a new screen comes in from the side, and an Actions panel from below.
 priv const SLIDE: f32 = 18.0
@@ -28,6 +29,8 @@ pub struct Moves {
     /// The switch that was changed last, and how far on it is.
     pub flip: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
     pub flipped: str = ""
+    /// How far the island's line is filled, 0 to 1.
+    pub stream: motion.Value = motion.Value { x: 0.0, v: 0.0, to: 0.0 }
     /// From the picture before, 0, to the one now, 1.
     pub turn: motion.Value = motion.Value { x: 1.0, v: 0.0, to: 1.0 }
     pub before: Canvas = Canvas {}
@@ -55,11 +58,18 @@ pub struct Seen {
     pub menu_typed: str = ""
     pub question: bool = false
     pub toast: bool = false
+    /// The island's mood, and whether its card is open.
+    pub island: str = ""
+    pub card: bool = false
     pub switches: Vec<(str, bool)> = []
 }
 
 priv fn seen_of(v: View) -> Seen {
     let s = Seen { screen: v.screen.clone(), depth: v.depth, part: "${v.tab} ${v.choice}", typed: v.field.text.clone(), question: v.confirm.is_some(), toast: !v.toast.is_empty() }
+    if v.island is .Some(i) {
+        s.island = "${i.mood}"
+        s.card = v.hover == .Island && i.mood == .Busy && !s.question && v.menu.is_none()
+    }
     if v.menu is .Some(m) {
         s.menu = true
         s.menu_typed = m.field.text.clone()
@@ -105,6 +115,7 @@ pub fn Painter.follow(mut p: Painter, v: View) {
     glide(mut p.moves.h, h, other)
     glide(mut p.moves.scroll, (match v.prefs { .Some(f) => f.scroll, .None => v.scroll }).to_f32(), other)
     glide(mut p.moves.tab, (match v.prefs { .Some(f) => f.tab.to_i32() * TAB_HIGH, .None => v.tab.to_i32() * TAB_WIDE }).to_f32(), still || turned)
+    glide(mut p.moves.stream, match v.island { .Some(i) => i.share, .None => 0.0 }, still || old.island.is_empty())
     if v.menu is .Some(m) {
         let fresh = still || !old.menu || new.menu_typed != old.menu_typed
         glide(mut p.moves.menu_y, m.row_top(m.selected).to_f32(), fresh)
@@ -132,7 +143,7 @@ pub fn Painter.follow(mut p: Painter, v: View) {
     } else if still {
         p.moves.turn = motion.rest(1.0)
         p.moves.before = Canvas {}
-    } else if turned || parted || new.menu != old.menu || new.question != old.question || new.toast != old.toast || p.moves.recoloured {
+    } else if turned || parted || new.menu != old.menu || new.question != old.question || new.toast != old.toast || new.island != old.island || new.card != old.card || p.moves.recoloured {
         p.moves.before = std.mem.take(mut p.canvas)
         p.moves.turn = motion.Value { x: 0.0, v: 0.0, to: 1.0 }
         p.moves.side = if !turned || new.depth == old.depth { 0.0 } else if new.depth > old.depth { 1.0 } else { -1.0 }
@@ -142,7 +153,7 @@ pub fn Painter.follow(mut p: Painter, v: View) {
         } else if parted {
             Region { x0: p.at(if v.prefs.is_some() { SIDE + 1 } else { 1 }), y0: p.at(HEADER) + 1, x1: p.at(WIDTH - 1), y1: p.at(HEIGHT - FOOTER) }
         } else { Region {} }
-        p.moves.rising = !turned && ((new.menu && !old.menu) || (new.question && !old.question))
+        p.moves.rising = !turned && ((new.menu && !old.menu) || (new.question && !old.question) || (new.card && !old.card))
     }
     p.moves.arriving = p.moves.arriving && !first
     p.moves.recoloured = false
@@ -161,6 +172,7 @@ pub fn Painter.advance(mut p: Painter, seconds: f32) -> bool {
     busy = motion.advance(mut p.moves.tab, GLIDE, seconds, 0.3) || busy
     busy = motion.advance(mut p.moves.menu_scroll, GLIDE, seconds, 0.3) || busy
     busy = motion.advance(mut p.moves.menu_y, GLIDE, seconds, 0.3) || busy
+    busy = motion.advance(mut p.moves.stream, STREAM, seconds, 0.0005) || busy
     busy = motion.advance(mut p.moves.flip, FADE, seconds, 0.01) || busy
     busy = motion.advance(mut p.moves.turn, if p.moves.part.x1 == 0 { FADE } else { TURN }, seconds, 0.02) || busy
     if !motion.moving(p.moves.turn) { p.moves.before = Canvas {} }

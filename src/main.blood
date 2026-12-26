@@ -8,7 +8,7 @@ priv const HELP: str = "bloodcast: a launcher in pure Blood
   bloodcast          start and stay hidden
   bloodcast toggle   open or close it, starting it if needed
   bloodcast toggle clipboard|projects|snippets|windows|layouts|killer|ports|tray|
-                   files|emoji|quicklinks|themes|omarchy|settings
+                   files|emoji|quicklinks|themes|omarchy|updates|settings
                      the same for one of its pages
   bloodcast run ID   do what Enter does on an item, such as run processes
   bloodcast notes    open or close the notes window
@@ -47,6 +47,7 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                     "themes" => 'k'
                     "emoji" => 'e'
                     "files" => 'f'
+                    "updates" => 'u'
                     "omarchy" => 'm'
                     "quicklinks" => 'l'
                     "settings" => 'g'
@@ -107,6 +108,8 @@ priv struct App {
     returning: Vec<Returning> = []
     /// What runs was read since the panel opened. Linux does not ask; elsewhere icons come bit by bit.
     running_known: bool = false
+    /// Something was ended, so what runs has to be read again.
+    ended_one: bool = false
     dirty: bool = false
     /// How often the caret still blinks before it rests, so that a forgotten panel costs nothing.
     blinks: u64 = 0
@@ -330,6 +333,7 @@ priv fn App.show(mut a: App) needs { Host } {
     let glass = a.launcher.material() == "glass" || a.launcher.material() == "acrylic"
     // On macOS the blur is there at once, so the panel only fades in without it.
     a.painter.moves.arriving = !bloodcast.sys.blurs() || (std.os.target() is .MacOs && !glass)
+    let _ = a.follow_updates()
     if !readable {
         a.complain("settings.json has a mistake in it, so it was not used")
     }
@@ -536,6 +540,7 @@ priv fn App.tick(mut a: App) needs { Host } {
             a.complain("${back.program.title} did not quit, so it was not restarted")
         }
     }
+    let updating = a.follow_updates()
     let watching = a.open && a.launcher.letter() == 'p'
     if watching {
         a.ports = open_ports()
@@ -560,8 +565,9 @@ priv fn App.tick(mut a: App) needs { Host } {
         if !(std.os.target() is .Linux) { a.read_icons() }
         a.dirty = true
         a.window.tick_in(if first { 400 } else { 2000 })
-    } else if a.open {
+    } else if a.open && (!updating || a.ended_one || a.launcher.letter() == 'o') {
         // Something was ended, or the page of ports is open.
+        a.ended_one = false
         a.look = true
         a.running_known = false
         if a.launcher.letter() == 'o' { a.window.tick_in(2000) }
@@ -569,6 +575,50 @@ priv fn App.tick(mut a: App) needs { Host } {
     if !a.returning.is_empty() {
         a.window.tick_in(100)
     }
+}
+
+// ---- updates
+
+/// See how the updates go, as long as somebody looks. Whether there is more to come.
+priv fn App.follow_updates(mut a: App) -> bool needs { Host } {
+    if !(std.os.target() is .Linux) || !a.open { return false }
+    let fresh = a.launcher.keeper.follow()
+    let again = a.launcher.keeper.to_recheck()
+    if !again.is_empty() { launch(a.launcher.keeper.ask(again)) }
+    if !a.launcher.keeper.asking.is_empty() { fresh = a.read_updates() || fresh }
+    if fresh {
+        a.launcher.fresh_updates()
+        a.dirty = true
+    }
+    let more = a.launcher.keeper.busy() || !a.launcher.keeper.asking.is_empty()
+    if more { a.window.tick_in(500) }
+    more
+}
+
+/// Take in what the scripts found.
+priv fn App.read_updates(mut a: App) -> bool needs { Host } {
+    if !a.launcher.keeper.look() { return false }
+    a.launcher.keeper.dress(a.launcher.all())
+    true
+}
+
+priv fn App.check_updates(mut a: App) needs { Host } {
+    launch(a.launcher.keeper.ask(bloodcast.updates.SOURCES.split(" ")))
+    a.launcher.fresh_updates()
+    a.window.tick_in(300)
+    a.dirty = true
+}
+
+priv fn App.update(mut a: App, plan: Vec<bloodcast.updates.Update>, all: bool) needs { Host } {
+    if a.launcher.keeper.busy() {
+        a.complain("Wait until this update is finished")
+        return
+    }
+    if plan.is_empty() { return }
+    launch(a.launcher.keeper.begin(plan, all))
+    a.launcher.fresh_updates()
+    a.window.tick_in(300)
+    a.dirty = true
 }
 
 priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process, bloodcast.win32.Win } {
@@ -602,6 +652,7 @@ priv fn App.end(mut a: App, p: bloodcast.sources.Program, how: bloodcast.launche
         a.returning.push(Returning { program: p.clone(), until: std.sys.Clock.now() + 5_000_000_000 })
     }
     a.tell(if how == .Restart { "Restarting ${p.title}..." } else if how == .Force { "${p.title} Was Forced to Quit" } else { "Asked ${p.title} to Quit" })
+    a.ended_one = true
     a.window.tick_in(300)
 }
 
@@ -665,6 +716,8 @@ priv fn App.hide(mut a: App) needs { Host } {
     a.window.blink_in(0)
     a.moved = 0
     if a.unsaved { a.save_settings() }
+    // How it ended was in the footer.
+    a.launcher.keeper.forget()
     a.painter.rest()
     a.open = false
     a.closed = std.sys.Clock.now()
@@ -684,6 +737,7 @@ priv fn App.paint(mut a: App) needs { Host } {
     let since: f32 = if a.moved == 0 { 0.006 } else { (now - a.moved).to_f32() / 1_000_000_000.0 }
     a.painter.moves.on = a.launcher.settings.animations
     a.painter.icons.prefer_own(!a.launcher.themed_icons())
+    a.launcher.show_island()
     let (depth, screen) = a.launcher.place()
     a.launcher.view.depth = depth
     a.launcher.view.screen = screen
@@ -756,6 +810,12 @@ priv fn App.turn_to(mut a: App, page: u8) needs { Host } {
         'f' => {
             a.launcher.newest = bloodcast.files.recent(bloodcast.files.useful_folders(a.launcher.settings.search_folders), 40)
             a.launcher.show_files()
+        }
+        'u' => {
+            a.read_updates()
+            a.launcher.show_updates()
+            if a.launcher.keeper.stale() && !a.launcher.keeper.busy() { a.check_updates() }
+            let _ = a.follow_updates()
         }
         'k' => a.launcher.show_themes()
         'b' => a.launcher.show_section(bloodcast.sources.NOTES, "Search notes...")
@@ -892,6 +952,8 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
             a.usage.add("emoji:$text", seconds(), hour())
             a.use_snippet(text, [], paste)
         }
+        .Update { plan, all } => a.update(plan, all)
+        .CheckUpdates => a.check_updates()
         .Wear => a.dirty = true
         .OpenSettings => {
             let dir = bloodcast.snippets.library_dir()
@@ -996,6 +1058,7 @@ priv fn page_of(id: str) -> u8 {
         "themes" => 'k'
         "emoji" => 'e'
         "files" => 'f'
+        "updates" => 'u'
         "notes-search" => 'b'
         "omarchy" => 'm'
         "quicklinks" => 'l'

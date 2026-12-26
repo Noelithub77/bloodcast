@@ -231,6 +231,7 @@ pub fn Launcher.letter(l: Launcher) -> u8 {
         .Themes => 'k'
         .Emoji => 'e'
         .Files => 'f'
+        .Updates => 'u'
         .Omarchy(_) => 'm'
         _ => 't'
     }

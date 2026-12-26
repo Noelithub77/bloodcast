@@ -24,6 +24,8 @@ pub struct Confirm {
     pub title: str
     pub text: str
     pub button: str
+    /// Something else than throwing away gets the colour of our own things.
+    pub icon: str = "trash"
     /// Cancel has the focus.
     pub cancel: bool = false
 }
@@ -106,6 +108,10 @@ pub struct Detail {
     pub facts: Vec<(str, str)> = []
     /// A picture file to show in place of the text.
     pub picture: str = ""
+    /// Shown as a page of its own: a large icon, a title, `text` below it, then the facts.
+    pub head: Option<Head> = .None
+    /// The last lines of a program's output, in place of everything else.
+    pub log: Vec<str> = []
 }
 
 priv const FACT: i32 = 34
@@ -114,6 +120,14 @@ pub fn Painter.detail(mut p: Painter, d: Detail) needs { Disk } {
     let bottom = HEIGHT - FOOTER
     let (left, wide) = (LIST_SPLIT + 18, WIDTH - LIST_SPLIT - 36)
     p.box(LIST_SPLIT, HEADER, 1, bottom - HEADER, 0, p.look.line)
+    if !d.log.is_empty() {
+        p.log(d.log)
+        return
+    }
+    if d.head is .Some(h) {
+        p.head(h, d)
+        return
+    }
     let info = bottom - 38 - FACT * d.facts.len().to_i32()
     p.clip(HEADER + 1, info)
     let lines = if d.picture.is_empty() { p.wrap(d.text, 14.0, wide.to_f32(), 24) } else { [] }
@@ -165,7 +179,7 @@ pub fn Painter.confirm(mut p: Painter, c: Confirm) needs { Disk } {
     p.lift = p.rise()
     p.float(ASK_LEFT, ASK_TOP, ASK_WIDE, ASK_HIGH)
     let middle = (WIDTH / 2).to_f32()
-    p.glyph("trash", WIDTH / 2 - 13, ASK_TOP + 20, 26, p.look.danger)
+    p.glyph(c.icon, WIDTH / 2 - 13, ASK_TOP + 20, 26, p.look.danger)
     let w = p.width(c.title, 15.0, 600)
     p.text(c.title, middle - w / 2.0, ASK_TOP + 68, 15.0, 600, p.look.text, 0.0)
     let lines = p.wrap(c.text, 13.5, (ASK_WIDE - 48).to_f32(), 2)

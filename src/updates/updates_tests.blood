@@ -1,0 +1,58 @@
+namespace bloodcast.updates
+
+priv fn package(name: str) -> Update { Update { id: "pacman:$name", source: "pacman", name: name.clone(), title: name.clone() } }
+
+test "an answer with lines that make no sense keeps the good ones" {
+    let (answer, list) = read_answer("pacman", "ok\nU\tchromium\t1\t2\nU\tbroken\n\t\t\nS\tnobody\textra\t3 MB\nS\tchromium\textra\t90 MB\nQ\tchromium\n")
+    assert answer == .Known && list.len() == 1
+    assert list[0].size == "90 MB" && list[0].alone
+}
+
+test "a place that broke off is not taken for one without updates" {
+    assert read_answer("aur", "").0 == .Failed
+    assert read_answer("aur", "none\n").0 == .Missing
+}
+
+test "the kernel is never updated alone, even when no package needs it" {
+    let (_, list) = read_answer("pacman", "ok\nU\tlinux\t1\t2\nU\tlibreoffice-fresh\t1\t2\nU\tzlib\t1\t2\nQ\tlinux\nQ\tlibreoffice-fresh\n")
+    assert !list[0].alone && list[1].alone && !list[2].alone
+}
+
+test "a line of pacman counts when it comes in two pieces and with colours" {
+    let r = Run.new([package("tree"), package("jq")], true)
+    r.hear(":: Processing package changes...\r\n\u{1b}[1;34m(1/2) upgrading tr")
+    assert r.now.is_empty()
+    r.hear("ee\u{1b}[0m   [###] 40%\r(2/2) upgrading jq [#] 1%\r")
+    assert r.now == "pacman:jq" && r.done.contains("pacman:tree")
+}
+
+test "a script that went away leaves nothing at work, and what was installed stays installed" {
+    let r = Run.new([package("tree"), package("jq")], false)
+    r.hear("\n@@bloodcast start pacman:tree\n@@bloodcast done pacman:tree\n@@bloodcast start pacman:jq\n")
+    r.broke_off()
+    assert r.ended() && r.failed.len() == 1 && r.failed.contains("pacman:jq")
+}
+
+test "a package the script finds unchanged counts as failed although pacman named it" {
+    let r = Run.new([package("tree")], true)
+    r.hear(":: Processing package changes...\n(1/1) upgrading tree [#] 100%\n:: Running post-transaction hooks...\n")
+    assert r.done.contains("pacman:tree")
+    r.hear("@@bloodcast fail pacman:tree\n@@bloodcast end\n")
+    assert r.done.is_empty() && r.failed.contains("pacman:tree")
+}
+
+test "the reason of an early failure is still known after much was said" {
+    let r = Run.new([package("tree")], true)
+    r.hear("error: failed to commit transaction (conflicting files)\n")
+    for i in 0..200u64 { r.hear("line $i\n") }
+    assert r.why.len() == 1 && r.tail.len() <= 60
+}
+
+test "the line never goes back when the next download starts" {
+    let r = Run.new([package("tree"), package("jq")], false)
+    r.hear("@@bloodcast start pacman:tree\n:: Retrieving packages...\n tree 1 MiB [#] 100%\n")
+    let before = r.share()
+    assert before > 0.0
+    r.hear("@@bloodcast start pacman:jq\n")
+    assert r.share() >= before
+}

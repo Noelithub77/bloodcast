@@ -11,6 +11,9 @@ pub struct Launcher {
     /// Filled while their page is open.
     pub emoji: Vec<bloodcast.emoji.Emoji> = []
     pub links: bloodcast.quicklinks.Links = bloodcast.quicklinks.Links {}
+    /// Which programs have a newer version, and the update that goes on; whether its log is shown.
+    pub keeper: bloodcast.updates.Keeper = bloodcast.updates.Keeper.new()
+    priv log: bool = false
     pub picks: Picks = Picks {}
     /// The apps the person came from, the one in use first.
     pub in_front: Vec<str> = []
@@ -101,6 +104,9 @@ pub enum Act {
     OpenLink { link: str, with: str, answers: Vec<(str, str)> }
     /// Copy a file itself, as a file manager does.
     CopyFile(str)
+    /// Install these newer versions; `all` when it is the whole computer.
+    Update { plan: Vec<bloodcast.updates.Update>, all: bool }
+    CheckUpdates
     UseEmoji { text: str, paste: bool }
     /// Draw in another theme.
     Wear
@@ -183,7 +189,10 @@ priv fn Launcher.look_for(mut l: Launcher, words: str) {
     let want = words.clone()
     l.found = []
     l.view.rows = []
-    if l.page is .Snippets {
+    l.view.nothing = ""
+    if l.page is .Updates {
+        l.search_updates(want)
+    } else if l.page is .Snippets {
         l.search_snippets(want)
     } else if l.page is .Clips {
         l.search_clips(want)
@@ -366,6 +375,8 @@ pub fn Launcher.pick(mut l: Launcher, at: u64) {
         l.name_emoji()
     } else if l.page is .Files {
         l.describe_file()
+    } else if l.page is .Updates {
+        l.describe_update()
     }
 }
 
@@ -430,6 +441,9 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
         let some = l.view.selected < l.found.len()
         return snippet_actions(some, some && l.library.list[l.found[l.view.selected]].pinned)
     }
+    if l.page is .Updates {
+        return l.update_actions()
+    }
     if l.view.selected >= l.found.len() {
         return []
     }
@@ -480,6 +494,9 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     }
     if l.page is .Snippets {
         return l.snippet_act(action, if l.view.selected < l.found.len() { l.found[l.view.selected] } else { u64.MAX })
+    }
+    if l.page is .Updates {
+        return l.update_act(action)
     }
     if l.view.selected >= l.found.len() {
         return .None
@@ -549,7 +566,7 @@ priv fn Launcher.toggle_menu(mut l: Launcher) -> Act {
     if l.actions.is_empty() {
         return .None
     }
-    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else if l.chosen_setting() is .Some(s) { s.label } else { "Snippets" } })
+    l.view.menu = .Some(bloodcast.draw.Menu { title: if l.view.selected < l.view.rows.len() { l.view.rows[l.view.selected].title.clone() } else if l.chosen_setting() is .Some(s) { s.label } else if l.page is .Updates { "Updates" } else { "Snippets" } })
     l.filter()
     .Redraw
 }
@@ -896,6 +913,8 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
         }
         .Actions => l.toggle_menu()
         .Choice => l.open_choices()
+        .Island => l.use_island(false)
+        .IslandButton => l.use_island(true)
         .MenuRow(at) => {
             let _ = l.menu_pick(at, false)
             l.menu_enter()

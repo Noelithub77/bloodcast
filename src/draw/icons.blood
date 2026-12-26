@@ -183,6 +183,7 @@ pub fn canvas_of(pixels: Vec<u8>, w: u64, h: u64) -> Canvas {
 }
 
 priv fn draw_icon(data: Vec<u8>, size: u64) -> Canvas {
+    if data.is_empty() { return Canvas {} }
     let small = size.to_u32()
     let pixels: Vec<u8> = if data.len() > 8 && data[0] == 0x89 {
         try {

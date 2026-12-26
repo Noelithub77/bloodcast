@@ -77,6 +77,7 @@ priv fn commands() -> Vec<Item> {
         Item { id: "note-new", title: "Create Note", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Create Note", icon: "glyph:plus:smile" },
         Item { id: "note-daily", title: "Create Daily Note", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Note", icon: "glyph:pencil:smile", words: "today journal diary" },
         Item { id: "notes-search", title: "Search Notes", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:search:smile" },
+        Item { id: "updates", title: "Updates", subtitle: "System", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:up", words: "upgrade update upkeep pacman aur appimage flatpak mise system packages" },
         Item { id: "omarchy", title: "Omarchy Menu", subtitle: "Omarchy", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:menu:drop", words: "setup install remove update learn appearance system" },
         Item { id: "themes", title: "Switch Theme", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:drop", words: "colors appearance dark light glass mica acrylic" },
         Item { id: "settings", title: "Settings", subtitle: "Bloodcast", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:gear" },
@@ -84,8 +85,8 @@ priv fn commands() -> Vec<Item> {
         // Found only as the answer to a sum, which then fills it in.
         Item { id: CALCULATOR, title: "", kind: "", section: "", verb: "Copy Answer", page_only: true }
     ]
-    // Only Linux lets us read the menus of other programs.
-    list.retain(|i| i.id != "tray" || std.os.target() is .Linux)
+    // Only Linux lets us read the menus of other programs, and has one place for updates.
+    list.retain(|i| (i.id != "tray" && i.id != "updates") || std.os.target() is .Linux)
     list
 }
 

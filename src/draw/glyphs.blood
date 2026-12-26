@@ -49,7 +49,9 @@ priv fn glyph_lines(name: str) -> str {
         "power" => "<path d='M8 2.5V8M4.6 4.6a4.8 4.8 0 1 0 6.8 0'/>"
         "reset" => "<path d='M3 8a5 5 0 1 0 1.6-3.7L2.8 6M2.8 2.8V6H6'/>"
         "minus" => "<path d='M3.2 8h9.6'/>"
+        "alert" => "<path d='M8 3v6M8 12.6v.2'/>"
         _ if name.starts_with("part-") => part_lines(name)
+        _ if name.starts_with("ring-") => ring_lines(std.num.parse_u64(name[5..name.len()].clone()) ?? 0)
         _ => "<path d='M8 7.9v.2'/>"
     }
 }
@@ -63,6 +65,24 @@ priv fn part_lines(name: str) -> str {
     // In 240ths of a unit, because the numbers have to be whole.
     let (x, y, w, h) = (1080 + n[1] * 14, 1200 + n[2] * 12, n[3] * 14, n[4] * 12)
     "<path d='M4 3h8a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 3z'/><path transform='scale(.00416667)' fill='#fff' stroke='none' d='M$x ${y}h${w}v${h}h-${w}z'/>"
+}
+
+/// So many hundredths of a circle, from the top on.
+priv fn ring_lines(part: u64) -> str {
+    if part >= 100 {
+        return "<path d='M8 1.2a6.8 6.8 0 1 0 0 13.6 6.8 6.8 0 1 0 0-13.6'/>"
+    }
+    if part == 0 {
+        return ""
+    }
+    let turn = part.to_f32() / 100.0 * 6.2831853
+    let (x, y) = (8.0 + 6.8 * std.f32.sin(turn), 8.0 - 6.8 * std.f32.cos(turn))
+    "<path d='M8 1.2A6.8 6.8 0 ${if part > 50 { 1u64 } else { 0u64 }} 1 ${hundredths(x)} ${hundredths(y)}'/>"
+}
+
+priv fn hundredths(v: f32) -> str {
+    let n = (v * 100.0 + 0.5).to_i32()
+    "${n / 100}.${n / 10 % 10}${n % 10}"
 }
 
 priv fn glyph_svg(name: str) -> str {

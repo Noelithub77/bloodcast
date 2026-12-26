@@ -37,6 +37,7 @@ out/bloodcast quit; out/bloodcast show
 | `src/files/` | File search: which folders (`folders.blood`), reading them beside the drawing (`reader.blood`), the packed names (`index.blood`) and finding among them (`search.blood`) |
 | `src/notes/` | The notes window, a program of its own: files (`library.blood`), Markdown (`markdown.blood`), where letters stand (`layout.blood`), the window and its lists |
 | `src/omarchy/` | The Omarchy menu, read from its own file |
+| `src/updates/` | Updates: the script that asks every place (`check.blood`), the one that installs and how its log is read (`run.blood`), and the files between them and us (`keeper.blood`). The page is `src/launcher/update_page.blood`, the island in the footer `src/draw/island.blood` |
 | `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
 | `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
@@ -74,6 +75,7 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 | `~/.config/bloodcast/favorites` | Item ids, one a line, in order |
 | `~/.local/state/bloodcast/usage` | Times opened, last time, id |
 | `~/.local/state/bloodcast/picks` | What was chosen for which words |
+| `~/.local/state/bloodcast/updates/`, `update-run/` | What has a newer version, and the plan and log of the last update |
 | `~/.local/share/bloodcast/notes/` | One Markdown file for each note. Write one here and it is a note; an open window shows a change by itself. Private like the clipboard |
 | `~/.local/share/bloodcast/clipboard/` | The clipboard history. It is private: do not read or print it unless asked |
 
@@ -101,7 +103,7 @@ Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "lin
 
 ## Bind keys
 
-`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `layouts`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. `bloodcast run layout:left-half` moves the window in use; the ids are in `src/arrange/places.blood`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `layouts`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy`, `updates` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. `bloodcast run layout:left-half` moves the window in use; the ids are in `src/arrange/places.blood`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 

@@ -267,6 +267,7 @@ pub fn Painter.paint(mut p: Painter, v: View, scale120: u32) -> Buttons needs { 
         }
     }
     let buttons = p.footer(v)
+    if live && v.hover == .Island && v.island is .Some(i) && i.mood == .Busy { p.island_card(i, buttons.island.from) }
     if v.menu is .Some(m) {
         p.menu(m)
     }
@@ -312,8 +313,9 @@ priv fn Painter.tiles(mut p: Painter, v: View) needs { Disk } {
 
 priv fn Painter.list(mut p: Painter, v: View) needs { Disk } {
     if v.rows.is_empty() {
-        let w = p.width("No Results", 14.0, 500)
-        p.text("No Results", (v.list_width().to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, p.look.muted, 0.0)
+        let nothing = if v.nothing.is_empty() { "No Results" } else { v.nothing.clone() }
+        let w = p.width(nothing, 14.0, 500)
+        p.text(nothing, (v.list_width().to_f32() - w) / 2.0, (HEADER + HEIGHT - FOOTER) / 2, 14.0, 500, p.look.muted, 0.0)
         return
     }
     p.clip(HEADER, HEIGHT - FOOTER)
@@ -356,7 +358,7 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
     let title = p.width(r.title, 14.5, 500)
-    let room = right - 24.0 - left
+    let room = right - (if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
     p.text(r.title, left, cy, 14.5, 500, p.look.text, room)
     if !r.alias.is_empty() && title + 90.0 < room {
         let w = p.width(r.alias, 11.5, 500)
@@ -368,6 +370,15 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, room - title - 10.0)
     }
     p.text(r.kind, right, cy, 14.0, 400, p.look.muted, 0.0)
+    match r.mark {
+        "done" => p.glyph("check", wide - 36, cy - 8, 16, p.look.good)
+        "now" => {
+            p.glyph("ring-100", wide - 35, cy - 7, 14, p.look.edge)
+            p.glyph("ring-30", wide - 35, cy - 7, 14, BRIGHT)
+        }
+        "failed" => p.glyph("alert", wide - 36, cy - 8, 16, p.look.danger)
+        _ => {}
+    }
 }
 
 /// Until the picture is there a faint field holds its place, so that nothing jumps.
@@ -490,7 +501,8 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     let top = HEIGHT - FOOTER
     let cy = top + FOOTER / 2 + 1
     p.rule(0, top, WIDTH)
-    let spots = Buttons {}
+    if v.island is .Some(i) { p.stream(i) }
+    let spots = p.footer_buttons(v, cy)
     if !v.toast.is_empty() {
         p.box(18, cy - 4, 8, 8, 4, if v.failed { p.look.danger } else { p.look.good })
         p.text(v.toast, 35.0, cy, 13.5, 500, p.look.text, 360.0)
@@ -498,6 +510,17 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     if v.toast.is_empty() && !v.page.is_empty() {
         p.text(v.page, 18.0, cy, 13.5, 500, p.look.muted, 360.0)
     }
+    if v.toast.is_empty() && v.island is .Some(i) {
+        let x = if v.page.is_empty() { 18.0 } else { 18.0 + p.width(v.page, 13.5, 500) + 22.0 }
+        // Far enough from the buttons to be something of its own.
+        let end = if spots.primary < 9000.0 { spots.primary - 24.0 } else { (WIDTH - 18).to_f32() }
+        spots.island = p.island(i, x, end, cy, v.hover == .IslandButton)
+    }
+    spots
+}
+
+priv fn Painter.footer_buttons(mut p: Painter, v: View, cy: i32) -> Buttons needs { Disk } {
+    let spots = Buttons {}
     if v.primary.is_empty() {
         return spots
     }

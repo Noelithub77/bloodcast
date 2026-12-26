@@ -1,0 +1,165 @@
+/// What goes on in the background, in the footer: a line that fills, with a glow below it, and what
+/// is at work now. Pointed at, it opens into a card.
+namespace bloodcast.draw
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Busy, Good, Bad }
+
+pub struct Island {
+    pub title: str
+    /// Said more quietly after the title.
+    pub note: str = ""
+    pub icon: str = ""
+    /// What can be done about it, as a button; empty for nothing.
+    pub button: str = ""
+    pub mood: Mood = .Busy
+    /// How far it is, 0 to 1.
+    pub share: f32 = 0.0
+    /// On the card: what it does, and what comes next, as the icons and names of those.
+    pub step: str = ""
+    pub next: Vec<(str, str)> = []
+}
+
+/// Where the island lies in the footer, known once it is drawn. Nothing while `to` is 0.
+@derive(Copy)
+pub struct Strip { pub from: f32 = 0.0, pub button: f32 = 9999.0, pub to: f32 = 0.0 }
+
+priv const BLOOD: u32 = 0xffc4122f
+priv const BRIGHT: u32 = 0xffff5a52
+/// The card it opens into.
+priv const CARD_WIDE: i32 = 292
+priv const CARD_HIGH: i32 = 121
+
+/// Whether a point is on the open card or between it and the island.
+pub fn on_card(from: f32, x: f32, y: i32) -> bool {
+    let left = from - 8.0
+    x >= left && x < left + CARD_WIDE.to_f32() && y >= HEIGHT - FOOTER - 6 - CARD_HIGH && y < HEIGHT - FOOTER
+}
+
+/// The ground: a darker footer, a list that fades out above it, the line and its glow.
+pub fn Painter.stream(mut p: Painter, i: Island) {
+    let (x0, x1) = (p.at(0), p.at(WIDTH))
+    let (top, end) = (p.at(HEIGHT - FOOTER), p.at(HEIGHT))
+    let round = RADIUS.to_f32() * p.scale
+    p.fade_above(top)
+    // On a light theme the same dark would look like dirt.
+    let shade: u32 = if (p.look.text >> 16) & 255 > 128 { 0x48000000 } else { 0x0c000000 }
+    let whole = (x0, p.at(0), x1, end)
+    p.canvas.glow(x0, top, x1, end, whole, round, shade, shade)
+    let (deep, bright) = if i.mood == .Good { (over(p.look.good, 0xff000000, 110), p.look.good) } else { (BLOOD, BRIGHT) }
+    let full = (x1 - x0).to_f32()
+    let stop = x0 + (full * p.moves.stream.x + 0.5).to_i32()
+    if stop <= x0 { return }
+    p.canvas.glow(x0, top, stop, end, whole, round, (bright & 0xffffff) | 0x38000000, (bright & 0xffffff) | 0x08000000)
+    let thick = (2.0 * p.scale + 0.5).to_i32()
+    for x in x0..stop {
+        p.canvas.fill(x, top - thick / 2, x + 1, top - thick / 2 + thick, 0.0, over(deep, bright, ((x - x0) * 255 / (stop - x0)).to_u32()))
+    }
+}
+
+/// Let what is just above a height go over into the bare ground.
+priv fn Painter.fade_above(mut p: Painter, end: i32) {
+    let high = (26.0 * p.scale).to_i32()
+    if p.empty.w != p.canvas.w || end - high < 0 { return }
+    let (x0, x1) = (p.at(1), p.at(WIDTH - 1))
+    for y in end - high..end {
+        let part = ((y - end + high + 1) * 230 / high).to_u32()
+        let row = y.to_u64() * p.canvas.w.to_u64()
+        for x in x0..x1 {
+            let at = row + x.to_u64()
+            p.canvas.px[at] = mixed_pixel(p.canvas.px[at], p.empty.px[at], part)
+        }
+    }
+}
+
+/// The words, from `x` on and no further than `most`.
+pub fn Painter.island(mut p: Painter, i: Island, x: f32, most: f32, cy: i32, lit: bool) -> Strip needs { Disk } {
+    let at = x
+    if i.mood == .Busy {
+        if i.icon.is_empty() {
+            p.glyph("ring-${(i.share * 100.0).to_i32()}", at.to_i32(), cy - 8, 16, BRIGHT)
+        } else {
+            p.small_icon(i.icon, i.title, at.to_i32(), cy - 9, 18)
+        }
+    } else {
+        p.box(at.to_i32(), cy - 9, 18, 18, 9, if i.mood == .Good { over(p.look.good, 0xff000000, 60) } else { BLOOD })
+        p.glyph(if i.mood == .Good { "check" } else { "alert" }, at.to_i32() + 3, cy - 6, 12, 0xffffffff)
+    }
+    at += 25.0
+    let button = if i.button.is_empty() { 0.0 } else { p.width(i.button, 12.5, 500) + 28.0 }
+    let note = if i.note.is_empty() { 0.0 } else { p.width(i.note, 13.5, 400) + 8.0 }
+    let title = p.width(i.title, 13.5, 500)
+    let room = most - at - button - note
+    if room < 20.0 {
+        return Strip { from: x, to: at }
+    }
+    p.text(i.title, at, cy, 13.5, 500, p.look.text, room)
+    at += if title < room { title } else { room }
+    if note > 0.0 {
+        p.text(i.note, at + 8.0, cy, 13.5, 400, p.look.muted, 0.0)
+        at += note
+    }
+    if button == 0.0 {
+        return Strip { from: x, to: at }
+    }
+    let left = at + 10.0
+    p.box(left.to_i32(), cy - 13, (button - 10.0).to_i32(), 26, 7, if lit { p.look.edge } else { p.look.cap })
+    p.text(i.button, left + 9.0, cy, 12.5, 500, p.look.text, 0.0)
+    Strip { from: x, button: left, to: at + button }
+}
+
+/// What it opens into, just above the footer.
+pub fn Painter.island_card(mut p: Painter, i: Island, x: f32) needs { Disk } {
+    let left = x.to_i32() - 8
+    let top = HEIGHT - FOOTER - 6 - CARD_HIGH
+    p.lift = p.rise()
+    p.float(left, top, CARD_WIDE, CARD_HIGH)
+    let (x0, y0, x1, y1) = (p.at(left), p.down(top), p.at(left + CARD_WIDE), p.down(top + CARD_HIGH))
+    p.canvas.glow(x0, y0, x1, y1, (x0, y0, x1, y1), 10.0 * p.scale, 0x38c4122f, 0x00c4122f)
+    p.glyph("ring-100", left + 14, top + 14, 44, p.look.line)
+    p.glyph("ring-${(i.share * 100.0).to_i32()}", left + 14, top + 14, 44, BRIGHT)
+    p.small_icon(i.icon, i.title, left + 24, top + 24, 24)
+    let words = (left + 71).to_f32()
+    let far = (left + CARD_WIDE - 16).to_f32()
+    let note = p.width(i.note, 13.5, 500)
+    p.text(i.title, words, top + 27, 15.0, 600, p.look.text, far - note - 10.0 - words)
+    p.text(i.step, words, top + 46, 12.5, 400, p.look.muted, far - words)
+    p.text(i.note, far - note, top + 36, 13.5, 500, p.look.soft, 0.0)
+    p.box(left + 14, top + 73, CARD_WIDE - 28, 1, 0, p.look.line)
+    p.text(if i.next.is_empty() { "This is the last one" } else { "Up next" }, (left + 16).to_f32(), top + 97, 12.5, 400, p.look.muted, 0.0)
+    for k in 0..i.next.len() {
+        let (icon, name) = i.next[k].clone()
+        p.small_icon(icon, name, left + CARD_WIDE - 16 - 24 * (i.next.len() - k).to_i32() + 4, top + 87, 20)
+    }
+    p.lift = 0
+}
+
+/// An icon of any size, or the first letter on a tile.
+pub fn Painter.small_icon(mut p: Painter, icon: str, name: str, x: i32, y: i32, wide: i32) needs { Disk } {
+    let size = (wide.to_f32() * p.scale + 0.5).to_i32()
+    let (x0, y0) = (p.at(x), p.down(y))
+    if icon.starts_with("glyph:") || icon.starts_with("quiet:") {
+        let parts: Vec<str> = icon.split(":")
+        let own = icon.starts_with("glyph:")
+        if own {
+            let (top, below) = tint_of(if parts.len() > 2 { parts[2] } else { parts[1] })
+            p.canvas.shaded(x0, y0, x0 + size, y0 + size, size.to_f32() * 0.27, top, below)
+        } else {
+            p.box(x, y, wide, wide, wide / 4, p.look.edge)
+        }
+        p.glyph(parts[1], x + wide / 6, y + wide / 6, wide - 2 * (wide / 6), if own { 0xffffffff } else { p.look.soft })
+        return
+    }
+    let picture = if icon.is_empty() { Canvas {} } else { p.icons.get(icon, size.to_u64()) }
+    if picture.w > 0 {
+        p.canvas.picture(x0, y0, picture)
+        return
+    }
+    p.box(x, y, wide, wide, wide / 4, p.look.edge)
+    if !name.is_empty() {
+        let letter = name[0..std.text.decode_char(name, 0).len].clone().upper()
+        let s = wide.to_f32() * 0.55
+        let w = p.width(letter, s, 600)
+        p.text(letter, x.to_f32() + (wide.to_f32() - w) / 2.0, y + wide / 2, s, 600, p.look.soft, 0.0)
+    }
+}

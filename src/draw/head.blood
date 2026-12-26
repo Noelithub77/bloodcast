@@ -1,0 +1,56 @@
+/// The right side as a page about one thing: what it is, how far its update got, what is known.
+namespace bloodcast.draw
+
+pub struct Head {
+    pub icon: str = ""
+    pub title: str
+    /// What has to happen, in order, and which of them is at work. Empty for none.
+    pub steps: Vec<str> = []
+    pub at: u64 = 0
+}
+
+priv const LOG_LINE: i32 = 18
+
+pub fn Painter.head(mut p: Painter, h: Head, d: Detail) needs { Disk } {
+    let (left, wide) = (LIST_SPLIT + 26, WIDTH - LIST_SPLIT - 50)
+    let words = (left + 66).to_f32()
+    let room = (wide - 66).to_f32()
+    let y = HEADER + 26
+    p.small_icon(h.icon, h.title, left, y, 50)
+    let about = if d.text.is_empty() { [] } else { p.wrap(d.text, 13.5, room, 2) }
+    let middle = y + 25
+    p.text(h.title, words, if about.is_empty() { middle } else { middle - 12 }, 19.0, 600, p.look.text, room)
+    for i in 0..about.len() {
+        let (from, to) = about[i]
+        p.text(d.text[from..to].clone(), words, middle + 13 + i.to_i32() * 19, 13.5, 400, p.look.muted, 0.0)
+    }
+    y += 50 + (if about.len() > 1 { 34 } else { 22 })
+    if !h.steps.is_empty() {
+        let n = h.steps.len().to_i32()
+        let each = (wide - 8 * (n - 1)) / n
+        for i in 0..h.steps.len() {
+            let x = left + i.to_i32() * (each + 8)
+            p.box(x, y, each, 3, 2, if i < h.at { BLOOD } else if i == h.at { BRIGHT } else { p.look.edge })
+            p.text(h.steps[i], x.to_f32(), y + 19, 13.0, 500, if i <= h.at { p.look.text } else { p.look.muted }, each.to_f32())
+        }
+        y += 44
+    }
+    for i in 0..d.facts.len() {
+        let (name, value) = d.facts[i].clone()
+        let cy = y + i.to_i32() * 39 + 20
+        p.box(left, cy - 20, wide, 1, 0, p.look.line)
+        p.text(name, left.to_f32(), cy, 13.5, 400, p.look.muted, 0.0)
+        let most = (wide - 100).to_f32()
+        let w = p.width(value, 13.5, 500)
+        p.text(value, (left + wide).to_f32() - (if w > most { most } else { w }), cy, 13.5, 500, p.look.text, most)
+    }
+}
+
+/// As many of the last lines as there is room for.
+pub fn Painter.log(mut p: Painter, lines: Vec<str>) needs { Disk } {
+    let fit = ((LIST_HEIGHT - 28) / LOG_LINE).to_u64()
+    let first = if lines.len() > fit { lines.len() - fit } else { 0 }
+    for i in first..lines.len() {
+        p.text(lines[i], (LIST_SPLIT + 20).to_f32(), HEADER + 24 + (i - first).to_i32() * LOG_LINE, 12.5, 400, if i + 1 == lines.len() { p.look.text } else { p.look.muted }, (WIDTH - LIST_SPLIT - 40).to_f32())
+    }
+}

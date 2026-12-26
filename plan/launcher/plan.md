@@ -26,7 +26,7 @@ Wayland hands over keyboard layouts and pictures as open files beside the bytes 
 
 ## Order
 
-Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, notes, the Omarchy menu, themes, animation, GNOME through X11, Windows, macOS, window layouts and snippet expansion on Hyprland.
+Done: the window, apps, projects, Actions, snippets, clipboard history, windows, system commands, calculator, Killer, ports, tray, settings, aliases and hotkeys, emoji, quicklinks, file search, notes, the Omarchy menu, updates, themes, animation, GNOME through X11, Windows, macOS, window layouts and snippet expansion on Hyprland.
 
 Next, none of it settled:
 
@@ -73,6 +73,16 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - Nothing is saved. Reading the useful folders takes a few milliseconds and a whole home of 600,000 files a fraction of a second, so an index on the disk would only add something to go stale.
 - Folders are read beside the drawing, level by level, and what was found is shown while the rest is read. All of it is let go when the page closes.
 - Names are searched as one block of bytes, 32 at a time, and with several threads from 50,000 files on. A slip in a word is forgiven only when nothing fits.
+
+## Updates
+
+- A script asks pacman, the AUR, Flatpak, mise and Gear Lever at the same time and leaves one file for each, so the page opens with the last answers and none waits for the slowest. They are asked again after 15 minutes, or with Ctrl R.
+- Another script installs, on its own, and writes a log. Bloodcast only reads along while it is open, so an update goes on when the panel closes and even when Bloodcast ends.
+- Everything on Omarchy goes through `omarchy-update -y`, which takes a snapshot first. Elsewhere it is `yay`, `paru` or `pacman`.
+- One package from pacman can be updated alone if no other needs it, after a question. The kernel, drivers and other parts of the system (`SYSTEM` in `check.blood`) only come with everything. pacman still checks what the package needs, and the system's own package lists stay as they are.
+- A package counts as updated only when its version changed, whatever the program said.
+- How it goes is told in the footer, on every page but its own: a line that fills, and a card when pointed at. It stays inside our window, not on the desktop, and leaves once the end was seen.
+- Limits: if `sudo` asks for a password, a window of the system asks for it, and Omarchy's updater opens in a terminal. AppImages need Gear Lever. An update cannot be stopped halfway.
 
 ## Tray and processes
 

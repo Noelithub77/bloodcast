@@ -30,6 +30,8 @@ pub struct Row {
     pub live: bool = false
     /// The short word that finds it.
     pub alias: str = ""
+    /// How an update of it goes, at the right: "done", "now", "failed", or empty.
+    pub mark: str = ""
     /// Drawn as the calculator's answer instead of a line.
     pub card: Option<Card> = .None
     /// A picture file shown whole in place of the line, and its size in pixels.
@@ -84,6 +86,10 @@ pub struct View {
     pub toast: str = ""
     /// It went wrong.
     pub failed: bool = false
+    /// What goes on in the background, in the footer.
+    pub island: Option<Island> = .None
+    /// Said in an empty list, if it is not just that nothing was found.
+    pub nothing: str = ""
     /// Said in the empty search.
     pub hint: str = ""
     /// A screen inside the launcher, named at the bottom left; empty for the main one.
@@ -111,7 +117,7 @@ pub struct View {
 }
 
 @derive(Copy)
-pub struct Buttons { pub primary: f32 = 9999.0, pub actions: f32 = 9999.0 }
+pub struct Buttons { pub primary: f32 = 9999.0, pub actions: f32 = 9999.0, pub island: Strip = Strip {} }
 
 /// Something the pointer can be on.
 @derive(Copy, Eq, Show)
@@ -120,6 +126,9 @@ pub enum Spot {
     Row(u64)
     Primary
     Actions
+    /// What goes on in the background, and what can be done about it.
+    Island
+    IslandButton
     /// The filter in the header.
     Choice
     MenuRow(u64)
@@ -264,8 +273,15 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
             return found
         }
     }
+    let strip = v.buttons.island
+    if v.menu.is_none() && v.island is .Some(i) && i.mood == .Busy && v.hover == .Island && on_card(strip.from, across, down) {
+        return .Island
+    }
     if down >= HEIGHT - FOOTER {
-        return if across >= v.buttons.actions { .Actions } else if across >= v.buttons.primary { .Primary } else { .Nothing }
+        if across >= v.buttons.actions { return .Actions }
+        if across >= v.buttons.primary { return .Primary }
+        if v.menu.is_some() || v.island.is_none() || across < strip.from - 8.0 || across >= strip.to { return .Nothing }
+        return if across >= strip.button { .IslandButton } else { .Island }
     }
     if v.menu.is_none() && !v.page.is_empty() && down < HEADER && across > 0.0 && across < 50.0 {
         return .Back
