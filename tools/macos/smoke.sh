@@ -41,7 +41,7 @@ keys 'key code 53'; keys 'keystroke "a" using command down'; keys 'keystroke "12
 keys 'key code 36'; soon 'copying an answer closes it' shown 0
 soon 'the answer is on the clipboard' pbpaste 90
 keys 'key code 49 using option down'; sleep 0.5; check 'Option+Space opens it' "$(shown)" 1
-keys 'key code 53'; check 'Escape closes it' "$(shown)" 0
+keys 'key code 53'; soon 'Escape closes it' shown 0
 
 printf 'hello from bloodcast' | pbcopy; sleep 1; printf '#c4122f' | pbcopy; sleep 1
 screencapture -xc -R 0,0,200,100; sleep 1.5

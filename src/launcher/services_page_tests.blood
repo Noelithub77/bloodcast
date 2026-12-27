@@ -10,6 +10,8 @@ priv fn opened() -> Launcher {
 }
 
 test "news about services waits until the open menu closes" {
+    // Other systems have no such tab.
+    if !(std.os.target() is .Linux) { return }
     let l = opened()
     assert l.on_services() && l.questions.len() == 1
     let _ = l.answer_service("services:", TWO)
@@ -25,6 +27,7 @@ test "news about services waits until the open menu closes" {
 }
 
 test "a service is not restarted twice at once and says when it failed" {
+    if !(std.os.target() is .Linux) { return }
     let l = opened()
     let _ = l.answer_service("services:", TWO)
     let _ = l.key(RETURN, 0, "")
