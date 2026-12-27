@@ -40,9 +40,9 @@ out/bloodcast quit; out/bloodcast show
 | `src/updates/` | Updates: the script that asks every place (`check.blood`), the one that installs and how its log is read (`run.blood`), and the files between them and us (`keeper.blood`). The page is `src/launcher/update_page.blood`, the island in the footer `src/draw/island.blood` |
 | `src/settings/` | The settings file |
 | `src/edit/` | Text being edited |
-| `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`), text |
+| `src/draw/` | Sizes and what lies where (`view.blood`), painting and colours (`panel.blood`), the Actions panel (`menu.blood`), forms, details and questions (`form.blood`), our line icons (`glyphs.blood`, shapes in `shapes.blood`), text |
 | `src/draw/pictures.blood` | Pictures, made small beside the drawing |
-| `src/draw/moves.blood`, `pixels.blood`, `tints.blood` | Animation, fast pixel work and the colours of the tiles |
+| `src/draw/moves.blood`, `pixels.blood`, `tints.blood` | Animation, fast pixel work and the colours of our icons |
 | `src/themes/`, `src/emoji/`, `src/quicklinks/` | The themes, the emoji and the quicklink file |
 | `src/wayland/` | The window, the keyboard, the Wayland protocol, and hearing keys typed elsewhere (`listening.blood`) |
 | `src/x11/` | The same through X11, for GNOME and others without Wayland's layer shell |
