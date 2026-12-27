@@ -1,7 +1,7 @@
 /// Pages that show what runs now: programs with what they use, and menus from the tray.
 namespace bloodcast.launcher
 
-priv const HINT: str = "Search by name, number or :port..."
+priv fn hint() -> str { if std.os.target() is .Linux { "Search programs, services or :port..." } else { "Search by name, number or :port..." } }
 
 /// What the killer sorts by, and the services, which only systemd has.
 priv fn tabs() -> Vec<str> {
@@ -13,7 +13,7 @@ priv fn tabs() -> Vec<str> {
 // ---- processes
 
 pub fn Launcher.show_programs(mut l: Launcher) {
-    l.enter_page(.Programs, "Killer", HINT)
+    l.enter_page(.Programs, "Killer", hint())
     l.choose_from(tabs())
     l.view.tabs = tabs()
     if l.settings.processes_tab < l.choices.len() {
@@ -27,7 +27,7 @@ pub fn Launcher.show_programs(mut l: Launcher) {
 
 /// Another tab of the killer is open.
 pub fn Launcher.turned(mut l: Launcher) {
-    l.view.hint = if l.on_services() { "Search services..." } else { HINT }
+    l.view.hint = if l.on_services() { "Search services..." } else { hint() }
     l.ask_services()
 }
 
@@ -55,22 +55,9 @@ pub fn Launcher.fresh_programs(mut l: Launcher, move programs: Vec<bloodcast.sou
     if l.page is .Programs && l.held() {
         return
     }
-    let was = l.program()
+    let was = l.what_is_at(l.view.selected)
     l.programs = move programs
-    if !(l.page is .Programs) || l.on_services() {
-        return
-    }
-    let scroll = l.view.scroll
-    l.search()
-    if was is .Some(p) {
-        for row in 0..l.found.len() {
-            if l.programs[l.found[row]].key == p.key {
-                l.view.scroll = scroll
-                l.pick(row)
-                return
-            }
-        }
-    }
+    if !l.on_services() { l.show_again_on(was) }
 }
 
 pub fn Launcher.running(l: Launcher) -> Vec<bloodcast.sources.Program> { l.programs.clone() }
@@ -85,7 +72,7 @@ pub fn Launcher.behind(l: Launcher, key: str) -> Option<bloodcast.sources.Progra
 
 /// The selected program.
 priv fn Launcher.program(l: Launcher) -> Option<bloodcast.sources.Program> {
-    if l.page is .Programs && !l.on_services() && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
+    if l.page is .Programs && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
         return .Some(l.programs[l.found[l.view.selected]].clone())
     }
     .None
@@ -110,6 +97,7 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
         }
     }
     order.sort_by_key(|o| (o.0, o.1.clone()))
+    let first = true
     for (_, _, i) in order {
         let p = l.programs[i].clone()
         let said = p.script.clone()
@@ -117,12 +105,13 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
         for v in p.ports { said = if said.is_empty() { ":$v" } else { "$said  :$v" } }
         l.found.push(i)
         l.view.rows.push(bloodcast.draw.Row {
-            heading: if l.found.len() == 1 { "Running" } else { "" }
+            heading: if first { "Running" } else { "" }
             icon: p.icon
             title: p.title
             subtitle: said
             kind: if by == "CPU" { "${p.cpu / 10}.${p.cpu % 10}%   ${said_size(p.memory)}" } else if by == "Disk" { "${said_size(p.disk)}/s   ${said_size(p.memory)}" } else { said_size(p.memory) }
         })
+        first = false
     }
 }
 

@@ -5,12 +5,14 @@ pub const SERVICES: str = "Services"
 /// In front of the questions `answer_service` gets the answers to.
 priv const LISTING: str = "services:"
 priv const RESTARTING: str = "restart:"
+/// Rows of services count from here in `found`, since a search shows them among the programs.
+priv const SERVICE_ROWS: u64 = 1 << 40
 
 pub fn Launcher.on_services(l: Launcher) -> bool { l.page is .Programs && l.choice < l.choices.len() && l.choices[l.choice] == SERVICES }
 
-/// Look again how they are, unless that is being done.
+/// Look again how they are, unless that is being done. Every tab finds them.
 pub fn Launcher.ask_services(mut l: Launcher) {
-    if l.on_services() && !l.services_asked {
+    if l.page is .Programs && std.os.target() is .Linux && !l.services_asked {
         l.services_asked = true
         l.services_due = false
         l.questions.push((LISTING, bloodcast.sources.services_script()))
@@ -27,10 +29,10 @@ pub fn Launcher.answer_service(mut l: Launcher, what: str, said: str) -> (bool, 
     if what == LISTING {
         l.services_asked = false
         // The open panel is about a row.
-        if l.on_services() && l.held() { l.services_due = true } else {
+        if l.page is .Programs && l.held() { l.services_due = true } else {
             l.services = bloodcast.sources.services(said)
             l.services_known = true
-            l.show_services_again()
+            l.show_again()
         }
         return (true, "", false)
     }
@@ -40,40 +42,79 @@ pub fn Launcher.answer_service(mut l: Launcher, what: str, said: str) -> (bool, 
     l.services_due = true
     let title = id.clone()
     for s in l.services { if s.id == id { title = s.title.clone() } }
-    if !l.held() { l.show_services_again() }
+    if !l.held() { l.show_again() }
     l.services_again()
     if said.contains("@@ok") { (true, "$title Restarted", false) } else { (true, "$title could not be restarted", true) }
 }
 
-/// The rows anew, on the same service.
-priv fn Launcher.show_services_again(mut l: Launcher) {
-    if !l.on_services() { return }
-    let was = match l.service() { .Some(s) => s.id, .None => "" }
+/// The rows of the killer anew, on the same program or service.
+pub fn Launcher.show_again(mut l: Launcher) { l.show_again_on(l.what_is_at(l.view.selected)) }
+
+pub fn Launcher.show_again_on(mut l: Launcher, was: str) {
+    if !(l.page is .Programs) { return }
     let scroll = l.view.scroll
     l.search()
     for row in 0..l.found.len() {
-        if l.services[l.found[row]].id == was {
+        if !was.is_empty() && l.what_is_at(row) == was {
             l.view.scroll = scroll
             l.pick(row)
+            return
         }
     }
 }
 
-priv fn Launcher.service(l: Launcher) -> Option<bloodcast.sources.Service> {
-    if l.on_services() && l.view.selected < l.found.len() && l.found[l.view.selected] < l.services.len() {
-        return .Some(l.services[l.found[l.view.selected]].clone())
+/// Tells the programs and services in the rows apart, whatever their order.
+pub fn Launcher.what_is_at(l: Launcher, row: u64) -> str {
+    if !(l.page is .Programs) || row >= l.found.len() { return "" }
+    let at = l.found[row]
+    if at >= SERVICE_ROWS { return if at - SERVICE_ROWS < l.services.len() { "service ${l.services[at - SERVICE_ROWS].id}" } else { "" } }
+    if at < l.programs.len() { "program ${l.programs[at].key}" } else { "" }
+}
+
+/// The selected service.
+pub fn Launcher.service(l: Launcher) -> Option<bloodcast.sources.Service> {
+    if l.page is .Programs && l.view.selected < l.found.len() {
+        let at = l.found[l.view.selected]
+        if at >= SERVICE_ROWS && at - SERVICE_ROWS < l.services.len() { return .Some(l.services[at - SERVICE_ROWS].clone()) }
     }
     .None
+}
+
+/// How well a service fits; its other words count a little less than its name.
+priv fn Launcher.service_fit(l: Launcher, s: bloodcast.sources.Service, want: str) -> u64 {
+    let best = l.fits(s.title.lower(), want)
+    for text in [s.words.clone(), s.id.lower()] {
+        let f = l.fits(text, want) * 9 / 10
+        if f > best { best = f }
+    }
+    best
+}
+
+/// The programs, and what fits of the services: first if it clearly does and no program does.
+pub fn Launcher.search_killer(mut l: Launcher, want: str) {
+    let (services, programs) = (0u64, 0u64)
+    if !want.is_empty() {
+        for s in l.services { if l.service_fit(s, want) > services { services = l.service_fit(s, want) } }
+        for p in l.programs {
+            for text in [p.title.lower(), p.name.lower(), p.script.lower()] { if l.fits(text, want) > programs { programs = l.fits(text, want) } }
+        }
+    }
+    let first = services >= CLEAR && services > programs
+    if first { l.search_services(want) }
+    l.search_programs(want)
+    if !first && services > 0 { l.search_services(want) }
 }
 
 pub fn Launcher.search_services(mut l: Launcher, want: str) {
     let last = ""
     for i in 0..l.services.len() {
         let s = l.services[i].clone()
-        if !want.is_empty() && l.fits(s.title.lower(), want) == 0 && l.fits(s.words, want) == 0 && l.fits(s.id.lower(), want) == 0 { continue }
+        // Among the programs only what clearly fits.
+        let fitted = if want.is_empty() { CLEAR } else { l.service_fit(s, want) }
+        if fitted == 0 || (!l.on_services() && !l.loose && fitted < CLEAR) { continue }
         let heading = if s.hardware { "Hardware" } else { SERVICES }
         let busy = l.restarting.contains(s.id)
-        l.found.push(i)
+        l.found.push(SERVICE_ROWS + i)
         l.view.rows.push(bloodcast.draw.Row {
             heading: if heading == last { "" } else { heading.clone() }
             icon: s.icon
@@ -84,7 +125,7 @@ pub fn Launcher.search_services(mut l: Launcher, want: str) {
         })
         last = heading
     }
-    l.view.nothing = if l.services_known { "" } else { "Looking for Services..." }
+    if l.on_services() { l.view.nothing = if l.services_known { "" } else { "Looking for Services..." } }
 }
 
 pub fn Launcher.service_actions(l: Launcher) -> Vec<Action> {
@@ -104,7 +145,7 @@ pub fn Launcher.service_act(mut l: Launcher, action: str) -> Act {
             if !l.restarting.contains(s.id) {
                 l.restarting.push(s.id.clone())
                 l.questions.push(("$RESTARTING${s.id}", bloodcast.sources.restart_script(s)))
-                l.show_services_again()
+                l.show_again()
             }
             .Redraw
         }

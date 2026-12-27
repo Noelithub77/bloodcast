@@ -39,3 +39,26 @@ test "a service is not restarted twice at once and says when it failed" {
     l.fresh_programs([bloodcast.sources.Program { key: "x", name: "x" }])
     assert l.view.rows.len() == 3
 }
+
+test "a search in the killer finds services too, and Enter does what the row says" {
+    if !(std.os.target() is .Linux) { return }
+    let l = Launcher.new()
+    l.show_programs()
+    let _ = l.answer_service("services:", TWO)
+    let docker = bloodcast.sources.Program { key: "docker", name: "docker", title: "docker" }
+    let other = bloodcast.sources.Program { key: "wine-fix", name: "wine-fix", title: "wine-fix" }
+    l.fresh_programs([docker.clone(), other])
+    // Nothing typed: only programs.
+    assert l.view.rows.len() == 2
+    let _ = l.key(0, 0, "wifi")
+    assert l.view.rows[0].title == "Wi-Fi"
+    // Newer numbers leave the selection on the service.
+    l.fresh_programs([docker.clone()])
+    let _ = l.key(RETURN, 0, "")
+    assert l.questions[l.questions.len() - 1].0 == "restart:wifi"
+    // A program of that name comes first, so that Enter still quits it.
+    l.view.field.set("docker")
+    l.search()
+    assert l.view.rows.len() == 2 && l.view.rows[1].heading == "Services"
+    assert l.key(RETURN, 0, "") == .End { program: docker, how: .Ask }
+}

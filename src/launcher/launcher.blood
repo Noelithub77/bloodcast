@@ -204,7 +204,7 @@ priv fn Launcher.look_for(mut l: Launcher, words: str) {
     } else if l.on_services() {
         l.search_services(want)
     } else if l.page is .Programs {
-        l.search_programs(want)
+        l.search_killer(want)
     } else if l.page is .TrayMenu {
         l.search_tray(want)
     } else if l.page is .Settings {
@@ -473,7 +473,7 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
         return l.omarchy_actions()
     }
     let at = l.found[l.view.selected]
-    if l.on_services() {
+    if l.service().is_some() {
         return l.service_actions()
     }
     if l.page is .Programs {
@@ -514,7 +514,7 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     if l.page is .Omarchy(_) {
         return l.omarchy_act(action)
     }
-    if l.on_services() {
+    if l.service().is_some() {
         return l.service_act(action)
     }
     if l.page is .Programs {

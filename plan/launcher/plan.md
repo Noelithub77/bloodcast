@@ -93,6 +93,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 ## Services
 
 - The last tab of the killer restarts Wi-Fi, Bluetooth, sound and services of systemd. Listed are the well-known ones in `KNOWN` (`src/sources/services.blood`) and those the person set up in their own folder. The rest stays out, because restarting something like D-Bus ends the session.
+- A search in any tab of the killer finds them too. They come first only when they clearly fit better than every program, so that Enter on the name of a program still quits it.
 - Wi-Fi and Bluetooth are switched off and on again, which needs no password. Bluetooth devices that were connected are connected again. Services of the system ask for the password in a window of the system.
 - One waits for the other: they go through the same line of scripts as the Omarchy menu.
 

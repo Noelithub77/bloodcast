@@ -549,6 +549,7 @@ priv fn App.tick(mut a: App) needs { Host } {
         a.launcher.services_again()
         a.window.tick_in(1000)
     } else if watching {
+        a.launcher.services_again()
         a.ports = open_ports()
         let ports = a.ports.clone()
         let first = a.sample.when == 0
