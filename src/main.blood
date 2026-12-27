@@ -583,14 +583,18 @@ priv fn App.tick(mut a: App) needs { Host } {
 priv fn App.follow_updates(mut a: App) -> bool needs { Host } {
     if !(std.os.target() is .Linux) || !a.open { return false }
     let fresh = a.launcher.keeper.follow()
-    let again = a.launcher.keeper.to_recheck()
-    if !again.is_empty() { launch(a.launcher.keeper.ask(again)) }
-    if !a.launcher.keeper.asking.is_empty() { fresh = a.read_updates() || fresh }
+    // An open panel is about a row of the list as it is.
+    let held = a.launcher.letter() == 'u' && a.launcher.held()
+    if !held {
+        let again = a.launcher.keeper.to_recheck()
+        if !again.is_empty() { launch(a.launcher.keeper.ask(again)) }
+        if !a.launcher.keeper.asking.is_empty() { fresh = a.read_updates() || fresh }
+    }
     if fresh {
         a.launcher.fresh_updates()
         a.dirty = true
     }
-    let more = a.launcher.keeper.busy() || !a.launcher.keeper.asking.is_empty()
+    let more = held || a.launcher.keeper.busy() || !a.launcher.keeper.asking.is_empty()
     if more { a.window.tick_in(500) }
     more
 }

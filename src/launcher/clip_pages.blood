@@ -127,6 +127,9 @@ pub fn Launcher.reclip(mut l: Launcher) {
         return
     }
     let row = l.view.selected
+    // An open panel or question would now be about another copy.
+    l.view.menu = .None
+    l.view.confirm = .None
     l.search()
     if !l.found.is_empty() {
         l.pick(if row < l.found.len() { row } else { l.found.len() - 1 })

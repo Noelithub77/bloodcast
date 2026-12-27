@@ -1,0 +1,22 @@
+namespace bloodcast.launcher
+
+priv fn running(names: str) -> Vec<bloodcast.sources.Program> {
+    let out: Vec<bloodcast.sources.Program> = []
+    for n in names.split(" ") { out.push(bloodcast.sources.Program { key: n.clone(), name: n.clone(), title: n.clone(), memory: 1 }) }
+    out
+}
+
+test "a program that ends under the open menu neither crashes it nor changes who is meant" {
+    let l = Launcher.new()
+    l.show_programs()
+    l.fresh_programs(running("a b c"))
+    l.pick(2)
+    let _ = l.key('k', bloodcast.wayland.CTRL, "")
+    assert l.view.menu.is_some()
+    l.fresh_programs(running("d"))
+    assert l.key(RETURN, 0, "") == .End { program: running("c")[0].clone(), how: .Ask }
+    // Enter once more, which read past the end and crashed, before the next numbers arrive.
+    assert l.key(RETURN, 0, "") == .End { program: running("c")[0].clone(), how: .Ask }
+    l.fresh_programs(running("d"))
+    assert l.view.rows.len() == 1 && l.view.rows[0].title == "d"
+}

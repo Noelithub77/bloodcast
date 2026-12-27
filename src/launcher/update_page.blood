@@ -24,7 +24,7 @@ priv fn Launcher.places(l: Launcher) -> Vec<str> {
 
 /// There is news; the selection stays on its row.
 pub fn Launcher.fresh_updates(mut l: Launcher) {
-    if !(l.page is .Updates) || l.view.menu.is_some() || l.view.confirm.is_some() { return }
+    if !(l.page is .Updates) || l.held() { return }
     let was = match l.chosen_update() { .Some(u) => u.id, .None => "" }
     let (scroll, on) = (l.view.scroll, if l.choice < l.choices.len() { l.choices[l.choice].clone() } else { "" })
     l.choose_from(l.places())

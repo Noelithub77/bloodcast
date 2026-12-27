@@ -31,12 +31,18 @@ pub fn Launcher.enter_page(mut l: Launcher, page: Page, title: str, hint: str) {
     l.choose_from([])
 }
 
+/// Whether a panel or question is open. What it is about is known by its row, so until it closes
+/// neither the rows nor the list behind them may change.
+pub fn Launcher.held(l: Launcher) -> bool { l.view.menu.is_some() || l.view.confirm.is_some() }
+
 /// Newer numbers for the open page; the selection stays on its program.
 pub fn Launcher.fresh_programs(mut l: Launcher, move programs: Vec<bloodcast.sources.Program>) {
+    if l.page is .Programs && l.held() {
+        return
+    }
     let was = l.program()
     l.programs = move programs
-    // Rows must not move under an open panel or question.
-    if !(l.page is .Programs) || l.view.menu.is_some() || l.view.confirm.is_some() {
+    if !(l.page is .Programs) {
         return
     }
     let scroll = l.view.scroll
