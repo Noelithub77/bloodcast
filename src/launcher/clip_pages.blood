@@ -6,13 +6,7 @@ priv const MOST_CLIPS: u64 = 300
 priv const KINDS: str = "All Types,Text,Image,File,Link,Color"
 
 pub fn Launcher.show_clips(mut l: Launcher) {
-    l.page = .Clips
-    l.view.page = "Clipboard History"
-    l.view.hint = "Search clipboard..."
-    l.view.form = .None
-    l.view.menu = .None
-    l.view.confirm = .None
-    l.view.field.set("")
+    l.enter_page(.Clips, "Clipboard History", "Search clipboard...")
     l.choose_from(KINDS.split(","))
     l.search()
 }

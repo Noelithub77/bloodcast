@@ -52,13 +52,7 @@ pub fn Launcher.show_root(mut l: Launcher) {
 }
 
 pub fn Launcher.show_snippets(mut l: Launcher) {
-    l.page = .Snippets
-    l.view.page = "Snippets"
-    l.view.hint = "Search snippets..."
-    l.view.form = .None
-    l.view.menu = .None
-    l.view.confirm = .None
-    l.view.field.set("")
+    l.enter_page(.Snippets, "Snippets", "Search snippets...")
     let tags: Vec<str> = ["All Tags"]
     for s in l.library.list {
         for t in s.tags {

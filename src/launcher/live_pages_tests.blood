@@ -20,3 +20,13 @@ test "a program that ends under the open menu neither crashes it nor changes who
     l.fresh_programs(running("d"))
     assert l.view.rows.len() == 1 && l.view.rows[0].title == "d"
 }
+
+test "a page opened straight from the settings or the emoji shows nothing of them" {
+    let l = Launcher.new()
+    l.show_settings()
+    l.show_snippets()
+    assert l.view.prefs.is_none()
+    l.show_emoji()
+    l.show_clips()
+    assert !l.view.grid
+}
