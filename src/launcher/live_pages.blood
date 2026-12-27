@@ -1,19 +1,34 @@
 /// Pages that show what runs now: programs with what they use, and menus from the tray.
 namespace bloodcast.launcher
 
-priv const ORDERS: str = "CPU,Memory,Disk,Ports"
+priv const HINT: str = "Search by name, number or :port..."
+
+/// What the killer sorts by, and the services, which only systemd has.
+priv fn tabs() -> Vec<str> {
+    let out = ["CPU", "Memory", "Disk", "Ports"]
+    if std.os.target() is .Linux { out.push(SERVICES.clone()) }
+    out
+}
 
 // ---- processes
 
 pub fn Launcher.show_programs(mut l: Launcher) {
-    l.enter_page(.Programs, "Killer", "Search by name, process number or :port...")
-    l.choose_from(ORDERS.split(","))
-    l.view.tabs = ORDERS.split(",")
+    l.enter_page(.Programs, "Killer", HINT)
+    l.choose_from(tabs())
+    l.view.tabs = tabs()
     if l.settings.processes_tab < l.choices.len() {
         l.choice = l.settings.processes_tab
         l.view.tab = l.choice
+        l.view.choice = l.choices[l.choice].clone()
     }
+    l.turned()
     l.search()
+}
+
+/// Another tab of the killer is open.
+pub fn Launcher.turned(mut l: Launcher) {
+    l.view.hint = if l.on_services() { "Search services..." } else { HINT }
+    l.ask_services()
 }
 
 /// Leave whatever was open for a page with an empty search.
@@ -42,7 +57,7 @@ pub fn Launcher.fresh_programs(mut l: Launcher, move programs: Vec<bloodcast.sou
     }
     let was = l.program()
     l.programs = move programs
-    if !(l.page is .Programs) {
+    if !(l.page is .Programs) || l.on_services() {
         return
     }
     let scroll = l.view.scroll
@@ -70,7 +85,7 @@ pub fn Launcher.behind(l: Launcher, key: str) -> Option<bloodcast.sources.Progra
 
 /// The selected program.
 priv fn Launcher.program(l: Launcher) -> Option<bloodcast.sources.Program> {
-    if l.page is .Programs && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
+    if l.page is .Programs && !l.on_services() && l.view.selected < l.found.len() && l.found[l.view.selected] < l.programs.len() {
         return .Some(l.programs[l.found[l.view.selected]].clone())
     }
     .None

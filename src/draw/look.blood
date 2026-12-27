@@ -25,6 +25,14 @@ pub struct Look {
     pub accent: u32 = 0xffb3202f
     pub marked: u32 = 0x55ff6363
     pub caret: u32 = 0xffff6363
+    /// For our own icons.
+    pub red: u32 = 0xffff6363
+    pub orange: u32 = 0xfff88d4e
+    pub yellow: u32 = 0xffffc531
+    pub green: u32 = 0xff59d499
+    pub blue: u32 = 0xff56c2ff
+    pub purple: u32 = 0xffcf2f98
+    pub magenta: u32 = 0xffff6cd2
 }
 
 priv fn clear(color: u32, part: u32) -> u32 { (color & 0xffffff) | (part << 24) }
@@ -33,6 +41,9 @@ priv fn clear(color: u32, part: u32) -> u32 { (color & 0xffffff) | (part << 24) 
 priv fn bright(c: u32) -> u32 { (((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114) / 1000 }
 
 priv fn contrast(a: u32, b: u32) -> u32 { if bright(a) > bright(b) { bright(a) - bright(b) } else { bright(b) - bright(a) } }
+
+/// A colour too close to the ground to be seen moves towards the text.
+priv fn seen(c: u32, ground: u32, text: u32) -> u32 { if contrast(c, ground) >= 60 { c } else { over(c, text, 130) } }
 
 pub fn look_of(t: bloodcast.themes.Theme) -> Look {
     let c = t.colors.clone()
@@ -60,5 +71,12 @@ pub fn look_of(t: bloodcast.themes.Theme) -> Look {
         marked: clear(red, 0x55)
         // Always easy to find: an accent too close to the ground gives way to the theme's red.
         caret: if contrast(accent, ground) >= 60 { accent } else if contrast(red, ground) >= 60 { red } else { text }
+        red: seen(red, ground, text)
+        orange: seen(bloodcast.themes.color(c.orange, 0xfff88d4e), ground, text)
+        yellow: seen(bloodcast.themes.color(c.yellow, 0xffffc531), ground, text)
+        green: seen(bloodcast.themes.color(c.green, 0xff59d499), ground, text)
+        blue: seen(bloodcast.themes.color(c.blue, 0xff56c2ff), ground, text)
+        purple: seen(bloodcast.themes.color(c.purple, 0xffcf2f98), ground, text)
+        magenta: seen(bloodcast.themes.color(c.magenta, 0xffff6cd2), ground, text)
     }
 }

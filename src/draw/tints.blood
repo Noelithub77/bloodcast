@@ -1,61 +1,56 @@
-/// The coloured tiles behind our own icons. Commands of one kind share a colour, so they can be told
-/// apart at a glance; what belongs to the computer itself is grey or red.
+/// The colours of our own icons. They come from the theme, and things of one kind share one, so they
+/// can be told apart at a glance; what belongs to the computer itself is grey or red.
 namespace bloodcast.draw
 
-/// Icons, then their colour at the top and at the bottom of the tile.
-priv const TINTS: str = "paste text|ff7a6b d92d3a
-snippet import export|ffa24a e8630c
-smile|ffd04d f09a0a
-folder|4fb0ff 1470e0
-search file|7aa2ff 3f5bea
-window|4ccdf5 0c8fc7
-plug play|3fd8c2 0b9484
-pulse|5fdc8c 169a50
-image|c58bff 8439e0
-link|ff86bb dc3b85
-globe open|5cb8ff 2370ec
-drop|ff6f91 a51dc4
-menu command|a493ff 6246e8
-moon|8f93f5 4a43c9
-speaker|ffb35c e07a10
-lock check|62d6a4 1d9468
-reset|ffb04f dd6c0a
-up power logout trash|ff7070 c81e32
-gear info|a2a9b8 5d6473"
+/// A colour of the theme, then the icons that have it.
+priv const TINTS: str = "red|paste text power logout trash warning
+orange|pulse snippet import export speaker layers
+yellow|up refresh folder smile star bolt reset
+green|plug play lock check shield database
+blue|search find file globe open wifi window link cloud docker network
+purple|bluetooth menu command moon image wallpaper screen
+magenta|note pencil drop microphone"
 
-/// The colours of an icon's tile, top and bottom.
-pub fn tint_of(name: str) -> (u32, u32) {
+priv fn kind_of_colour(name: str) -> str {
     for line in TINTS.split("\n") {
         let p: Vec<str> = line.split("|")
-        for n in p[0].split(" ") {
-            if n == name {
-                let c: Vec<str> = p[1].split(" ")
-                return (hex_color(c[0]), hex_color(c[1]))
-            }
-        }
+        if p[1].split(" ").contains(name) { return p[0].clone() }
     }
-    (0xffa2a9b8, 0xff5d6473)
+    ""
 }
 
-/// "glyph:plus", or "glyph:plus:snippet" for the colour of another icon.
-pub fn Painter.tile(mut p: Painter, icon: str, x: i32, y: i32) {
+/// The colour of "glyph:plus", or of "glyph:plus:note", which has that of the other icon.
+pub fn Look.tint(l: Look, icon: str) -> u32 {
     let c: Vec<str> = icon.split(":")
-    if !p.tints.contains(icon) {
-        p.tints.insert(icon.clone(), tint_of(if c.len() > 2 { c[2] } else { c[1] }))
+    if c[0] != "glyph" { return l.soft }
+    match kind_of_colour(if c.len() > 2 { c[2] } else { c[1] }) {
+        "red" => l.red
+        "orange" => l.orange
+        "yellow" => l.yellow
+        "green" => l.green
+        "blue" => l.blue
+        "purple" => l.purple
+        "magenta" => l.magenta
+        _ => l.soft
     }
-    let (top, below) = p.tints.get(icon) ?? (0, 0)
-    let (x0, y0) = (p.at(x), p.down(y))
-    let size = (24.0 * p.scale + 0.5).to_i32()
-    let r = 6.5 * p.scale
-    p.canvas.shaded(x0, y0, x0 + size, y0 + size, r, top, below)
-    // Light from above.
-    p.canvas.outline(x0, y0, x0 + size, y0 + size, r, p.scale, 0x24ffffff)
-    p.glyph(c[1], x + 4, y + 4, 16, 0xffffffff)
 }
 
-/// "quiet:globe": for lists of the person's own things, where a filled tile on every row would be
-/// louder than the words.
-pub fn Painter.quiet_tile(mut p: Painter, name: str, x: i32, y: i32) {
-    p.box(x, y, 24, 24, 6, p.look.edge)
-    p.glyph(name, x + 4, y + 4, 16, p.look.soft)
+/// "glyph:folder" in its colour, or "quiet:folder" in that of the text: for lists of the person's own
+/// things, where a colour on every row would be louder than the words.
+pub fn Painter.sign(mut p: Painter, icon: str, x: i32, y: i32, wide: i32) {
+    let c: Vec<str> = icon.split(":")
+    let inside = wide * 11 / 12
+    p.glyph("${c[1]}+", x + (wide - inside) / 2, y + (wide - inside) / 2, inside, p.look.tint(icon))
+}
+
+/// The first letter in a frame, for what has no icon.
+pub fn Painter.initial(mut p: Painter, name: str, x: i32, y: i32, wide: i32) needs { Disk } {
+    let (x0, y0) = (p.at(x + 1), p.down(y + 1))
+    let size = ((wide - 2).to_f32() * p.scale + 0.5).to_i32()
+    p.canvas.outline(x0, y0, x0 + size, y0 + size, wide.to_f32() * 0.27 * p.scale, 1.5 * p.scale, p.look.edge)
+    if name.is_empty() { return }
+    let letter = name[0..std.text.decode_char(name, 0).len].clone().upper()
+    let s = wide.to_f32() * 0.5
+    let w = p.width(letter, s, 600)
+    p.text(letter, x.to_f32() + (wide.to_f32() - w) / 2.0, y + wide / 2, s, 600, p.look.soft, 0.0)
 }

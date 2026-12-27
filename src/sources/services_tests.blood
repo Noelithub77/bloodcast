@@ -1,0 +1,26 @@
+namespace bloodcast.sources
+
+priv fn told(id: str, state: str, file: str, more: str) -> str {
+    "Id=$id\nDescription=About $id\nLoadState=loaded\nActiveState=$state\nFragmentPath=$file\n$more\n\n"
+}
+
+test "services keep the running one of two and leave out what is not the person's" {
+    let own = "/home/a/.config/systemd/user"
+    let text = "home=/home/a\nradio=bluetooth 1 0\nradio=wlan 0 0\nradio=wlan 0 1\n\nscope=user\n${told("docker.service", "active", "$own/docker.service", "Type=notify")}${told("drive-mount.service", "failed", "$own/drive-mount.service", "Type=notify")}${told("tidy.service", "inactive", "$own/tidy.service", "Type=oneshot")}${told("dconf.service", "active", "/usr/lib/systemd/user/dconf.service", "Type=dbus")}${told("bloodcast.service", "active", "$own/bloodcast.service", "Type=simple")}${told("it's.service", "active", "$own/x", "Type=simple")}${told("pipewire.service", "active", "/usr/lib/x", "Type=simple")}\nscope=system\n${told("docker.service", "inactive", "/usr/lib/x", "Type=notify")}${told("cups.service", "active", "/usr/lib/x", "Type=notify")}"
+    let all = services(text)
+    let names = ""
+    for s in all { names = "$names${s.title}," }
+    assert names == "Wi-Fi,Bluetooth,Sound,Docker,Drive Mount,Printing,"
+    assert all[0].on && !all[1].on
+    // The rootless one runs, so that one is restarted and no password is asked for.
+    assert all[3].on && all[3].ours
+    assert all[4].failed && all[4].icon == "glyph:cloud"
+    assert !all[5].ours
+}
+
+test "only a service of the system is restarted as the system's" {
+    let s = Service { id: "a@b.service", title: "" }
+    assert restart_script(s).contains("systemctl restart 'a@b.service'")
+    let mine = Service { id: "a@b.service", title: "", ours: true }
+    assert restart_script(mine).contains("systemctl --user restart 'a@b.service'")
+}

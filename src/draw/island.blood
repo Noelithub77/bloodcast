@@ -134,20 +134,12 @@ pub fn Painter.island_card(mut p: Painter, i: Island, x: f32) needs { Disk } {
     p.lift = 0
 }
 
-/// An icon of any size, or the first letter on a tile.
+/// An icon of any size, or the first letter in a frame.
 pub fn Painter.small_icon(mut p: Painter, icon: str, name: str, x: i32, y: i32, wide: i32) needs { Disk } {
     let size = (wide.to_f32() * p.scale + 0.5).to_i32()
     let (x0, y0) = (p.at(x), p.down(y))
     if icon.starts_with("glyph:") || icon.starts_with("quiet:") {
-        let parts: Vec<str> = icon.split(":")
-        let own = icon.starts_with("glyph:")
-        if own {
-            let (top, below) = tint_of(if parts.len() > 2 { parts[2] } else { parts[1] })
-            p.canvas.shaded(x0, y0, x0 + size, y0 + size, size.to_f32() * 0.27, top, below)
-        } else {
-            p.box(x, y, wide, wide, wide / 4, p.look.edge)
-        }
-        p.glyph(parts[1], x + wide / 6, y + wide / 6, wide - 2 * (wide / 6), if own { 0xffffffff } else { p.look.soft })
+        p.sign(icon, x, y, wide)
         return
     }
     let picture = if icon.is_empty() { Canvas {} } else { p.icons.get(icon, size.to_u64()) }
@@ -155,11 +147,5 @@ pub fn Painter.small_icon(mut p: Painter, icon: str, name: str, x: i32, y: i32, 
         p.canvas.picture(x0, y0, picture)
         return
     }
-    p.box(x, y, wide, wide, wide / 4, p.look.edge)
-    if !name.is_empty() {
-        let letter = name[0..std.text.decode_char(name, 0).len].clone().upper()
-        let s = wide.to_f32() * 0.55
-        let w = p.width(letter, s, 600)
-        p.text(letter, x.to_f32() + (wide.to_f32() - w) / 2.0, y + wide / 2, s, 600, p.look.soft, 0.0)
-    }
+    p.initial(name, x, y, wide)
 }

@@ -248,7 +248,10 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
         }
         while std.sync.Channel.try_recv(answers).ok() is .Some((what, said)) {
             a.asking -= 1
-            a.launcher.answer_omarchy(what, said)
+            let (ours, told, bad) = a.launcher.answer_service(what, said)
+            if !ours { a.launcher.answer_omarchy(what, said) } else if !told.is_empty() {
+                if bad { a.complain(told) } else { a.tell(told) }
+            }
             a.dirty = true
         }
         for q in std.mem.take(mut a.launcher.questions) {
@@ -542,7 +545,10 @@ priv fn App.tick(mut a: App) needs { Host } {
     }
     let updating = a.follow_updates()
     let watching = a.open && a.launcher.letter() == 'p'
-    if watching {
+    if watching && a.launcher.on_services() {
+        a.launcher.services_again()
+        a.window.tick_in(1000)
+    } else if watching {
         a.ports = open_ports()
         let ports = a.ports.clone()
         let first = a.sample.when == 0

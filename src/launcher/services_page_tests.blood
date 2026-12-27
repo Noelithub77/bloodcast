@@ -1,0 +1,38 @@
+namespace bloodcast.launcher
+
+priv const TWO: str = "home=/h\nradio=wlan 0 0\n\nscope=system\nId=cups.service\nLoadState=loaded\nActiveState=active\n\nId=docker.service\nLoadState=loaded\nActiveState=inactive"
+
+priv fn opened() -> Launcher {
+    let l = Launcher.new()
+    l.show_programs()
+    let _ = l.key(BACK_TAB, 0, "")
+    l
+}
+
+test "news about services waits until the open menu closes" {
+    let l = opened()
+    assert l.on_services() && l.questions.len() == 1
+    let _ = l.answer_service("services:", TWO)
+    assert l.view.rows.len() == 3
+    l.pick(2)
+    let _ = l.key('k', bloodcast.wayland.CTRL, "")
+    l.services_due = true
+    l.services_again()
+    assert l.questions.len() == 1
+    let _ = l.answer_service("services:", "home=/h")
+    assert l.key(RETURN, 0, "") == .Redraw
+    assert l.questions[1].0 == "restart:cups.service"
+}
+
+test "a service is not restarted twice at once and says when it failed" {
+    let l = opened()
+    let _ = l.answer_service("services:", TWO)
+    let _ = l.key(RETURN, 0, "")
+    let _ = l.key(RETURN, 0, "")
+    assert l.questions.len() == 2 && l.view.rows[0].kind == "Restarting..."
+    assert l.answer_service("restart:wifi", "@@failed\n") == (true, "Wi-Fi could not be restarted", true)
+    assert l.view.rows[0].kind == "On"
+    // The processes under it did not change what the rows stand for.
+    l.fresh_programs([bloodcast.sources.Program { key: "x", name: "x" }])
+    assert l.view.rows.len() == 3
+}

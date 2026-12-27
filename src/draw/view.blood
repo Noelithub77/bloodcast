@@ -32,6 +32,8 @@ pub struct Row {
     pub alias: str = ""
     /// How an update of it goes, at the right: "done", "now", "failed", or empty.
     pub mark: str = ""
+    /// A dot before `kind`: "on", "off", "busy", "bad", or empty.
+    pub light: str = ""
     /// Drawn as the calculator's answer instead of a line.
     pub card: Option<Card> = .None
     /// A picture file shown whole in place of the line, and its size in pixels.
@@ -147,7 +149,7 @@ pub enum Spot {
 priv const CHOICE: i32 = 150
 
 /// How wide one tab in the header is.
-priv const TAB_WIDE: i32 = 68
+priv const TAB_WIDE: i32 = 74
 
 pub fn View.tabs_left(v: View) -> i32 { WIDTH - 18 - 4 - v.tabs.len().to_i32() * TAB_WIDE }
 

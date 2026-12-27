@@ -43,6 +43,11 @@ pub struct Launcher {
     pub settings: bloodcast.settings.Settings = bloodcast.settings.Settings {}
     pub history: bloodcast.clips.History = bloodcast.clips.History {}
     priv programs: Vec<bloodcast.sources.Program> = []
+    priv services: Vec<bloodcast.sources.Service> = []
+    priv services_known: bool = false
+    priv services_asked: bool = false
+    priv services_due: bool = false
+    priv restarting: Vec<str> = []
     /// The tray program whose menu is open.
     priv tray: Option<bloodcast.sources.TrayApp> = .None
     /// The program a paste would go to.
@@ -196,6 +201,8 @@ priv fn Launcher.look_for(mut l: Launcher, words: str) {
         l.search_snippets(want)
     } else if l.page is .Clips {
         l.search_clips(want)
+    } else if l.on_services() {
+        l.search_services(want)
     } else if l.page is .Programs {
         l.search_programs(want)
     } else if l.page is .TrayMenu {
@@ -466,8 +473,11 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
         return l.omarchy_actions()
     }
     let at = l.found[l.view.selected]
+    if l.on_services() {
+        return l.service_actions()
+    }
     if l.page is .Programs {
-        return program_actions(l.programs[at])
+        return if at < l.programs.len() { program_actions(l.programs[at]) } else { [] }
     }
     if l.page is .TrayMenu {
         return [Action { id: "tray-click", title: "Choose", icon: "open", keys: "↵" }]
@@ -503,6 +513,9 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     }
     if l.page is .Omarchy(_) {
         return l.omarchy_act(action)
+    }
+    if l.on_services() {
+        return l.service_act(action)
     }
     if l.page is .Programs {
         return l.program_act(action)

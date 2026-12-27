@@ -90,6 +90,17 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - A tray program that is an installed application is one entry with that application.
 - Applications are ended together, but every script of an interpreter is an entry of its own. Quitting one Python server by its port must not end the others.
 
+## Services
+
+- The last tab of the killer restarts Wi-Fi, Bluetooth, sound and services of systemd. Listed are the well-known ones in `KNOWN` (`src/sources/services.blood`) and those the person set up in their own folder. The rest stays out, because restarting something like D-Bus ends the session.
+- Wi-Fi and Bluetooth are switched off and on again, which needs no password. Bluetooth devices that were connected are connected again. Services of the system ask for the password in a window of the system.
+- One waits for the other: they go through the same line of scripts as the Omarchy menu.
+
+## Icons
+
+- **[chosen]** No tiles. Our icons are lines with a soft fill, in the colours of the theme, one for each kind of thing. White on coloured tiles, as in Raycast, looked out of place beside themed app icons.
+- The shapes in `src/draw/shapes.blood` are Tabler's (MIT); which colour goes with which is in `tints.blood`. A colour too close to the background moves towards that of the text.
+
 ## Systems
 
 - **Wayland with layer shell** (`src/wayland`): paced by the compositor's frame callback.
@@ -122,6 +133,8 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 Pasting puts the text on the clipboard, presses Shift+Insert through a virtual keyboard, and puts the old text back after 0.7 seconds.
 
 ## Traps
+
+What an open panel or question is about is known by its row. Whatever refreshes a list has to wait while `Launcher.held()`, or the action goes to another entry, or past the end, which is a crash. Blood ends with code 101 then and leaves no core dump, only a line in the journal.
 
 `uwsm-app` starts programs through systemd, which replaces `$name` and `${name}` in their arguments. `launch` doubles every `$` for that reason. A stand-in for `uwsm-app` in a test hides this.
 

@@ -1,0 +1,189 @@
+/// Wi-Fi, Bluetooth, sound and the services of systemd, and how each is restarted.
+namespace bloodcast.sources
+
+@derive(Eq, Show)
+pub struct Service {
+    /// The unit, or "wifi", "bluetooth" and "sound".
+    pub id: str
+    pub title: str
+    pub note: str = ""
+    pub icon: str = "glyph:gear"
+    pub words: str = ""
+    pub hardware: bool = false
+    /// It belongs to this person, so no password is needed.
+    pub ours: bool = false
+    pub on: bool = false
+    pub failed: bool = false
+}
+
+/// Unit, name, icon and other words for it. More than one name in front stand for the same thing.
+priv const KNOWN: str = "NetworkManager systemd-networkd|Network|network|internet ethernet dns
+systemd-resolved|DNS|globe|names resolver network
+warp-svc|Cloudflare WARP|cloud|vpn
+tailscaled|Tailscale|shield|vpn
+proton.VPN|Proton VPN|shield|vpn
+mullvad-daemon|Mullvad VPN|shield|vpn
+docker|Docker|docker|containers
+podman|Podman|docker|containers
+libvirtd|Virtual Machines|screen|libvirt qemu kvm
+cups|Printing|printer|cups printer
+sshd|SSH|command|remote login
+keyd|Keyboard Remapping|keyboard|keyd
+power-profiles-daemon|Power Profiles|bolt|battery performance
+systemd-timesyncd chronyd|Clock Sync|clock|time ntp
+postgresql|PostgreSQL|database|postgres sql
+mariadb mysqld|MariaDB|database|mysql sql
+redis valkey|Redis|database|valkey cache
+nginx|nginx|server|web
+httpd apache2 caddy|Web Server|server|apache caddy
+ollama|Ollama|server|ai models
+syncthing|Syncthing|refresh|sync
+xdg-desktop-portal|Desktop Portal|window|screen sharing file dialog
+hex|Hex|microphone|dictation voice
+owed|Wallpaper|wallpaper|owe background
+espanso|Espanso|snippet|text expander"
+
+/// What a service of one's own is about, for its icon. The first that fits counts.
+priv const ABOUT: str = "drive|cloud
+cloud|cloud
+tunnel|cloud
+docker|docker
+vpn|shield
+warp|shield
+wifi|wifi
+bluetooth|bluetooth
+audio|speaker
+calendar|clock
+backup|box
+browser|globe
+display|screen
+proxy|network
+build|box
+alert|warning
+disk|database"
+
+/// Prints whose home this is, the radios, then what systemd says about each service.
+pub fn services_script() -> str {
+    let units = ""
+    for line in KNOWN.split("\n") {
+        for u in line.split("|")[0].split(" ") { units = "$units $u.service" }
+    }
+    let asks = "-p Id,Description,LoadState,ActiveState,Type,FragmentPath"
+    "echo \"home=$$HOME\"
+for r in /sys/class/rfkill/*; do echo \"radio=$$(cat $$r/type) $$(cat $$r/soft) $$(cat $$r/hard)\"; done 2>/dev/null
+export LC_ALL=C
+echo; echo scope=user; systemctl --user show '*.service' $asks 2>/dev/null
+echo; echo scope=system; systemctl show$units $asks 2>/dev/null"
+}
+
+priv fn known(unit: str) -> Option<(str, str, str)> {
+    for line in KNOWN.split("\n") {
+        let p: Vec<str> = line.split("|")
+        if p[0].split(" ").contains(unit) { return .Some((p[1].clone(), "glyph:${p[2]}", p[3].clone())) }
+    }
+    .None
+}
+
+/// "rclone-gdrive-mount" as "Rclone Gdrive Mount".
+priv fn spoken(unit: str) -> str {
+    let out = ""
+    for w in unit.replace("_", "-").split("-") {
+        if w.is_empty() { continue }
+        let first = std.text.decode_char(w, 0).len
+        out = "$out${if out.is_empty() { "" } else { " " }}${w[0..first].clone().upper()}${w[first..w.len()].clone()}"
+    }
+    out
+}
+
+priv fn about(text: str) -> str {
+    for line in ABOUT.split("\n") {
+        let p: Vec<str> = line.split("|")
+        if text.lower().contains(p[0]) { return "glyph:${p[1]}" }
+    }
+    "glyph:gear"
+}
+
+/// What `services_script` printed: the hardware first, then the rest by name.
+pub fn services(text: str) -> Vec<Service> {
+    let (home, scope) = ("", "")
+    let radios: Vec<Service> = []
+    let sound: Vec<Service> = []
+    let rest: Vec<Service> = []
+    for part in text.split("\n\n") {
+        let v: Map<str, str> = Map.new()
+        for line in part.split("\n") {
+            let .Some(at) = (try line.find("=")).ok() else { continue }
+            let (key, value) = (line[0..at].clone(), line[at + 1..line.len()].clone())
+            match key {
+                "home" => home = value
+                "scope" => scope = value
+                "radio" => {
+                    let w: Vec<str> = value.split(" ")
+                    if w.len() != 3 { continue }
+                    let id = if w[0] == "wlan" { "wifi" } else { w[0].clone() }
+                    let on = w[1] == "0" && w[2] == "0"
+                    let there = false
+                    for i in 0..radios.len() {
+                        if radios[i].id == id {
+                            there = true
+                            radios[i].on = radios[i].on || on
+                        }
+                    }
+                    if there { continue }
+                    if id == "wifi" { radios.insert(0, Service { id: id.clone(), title: "Wi-Fi", icon: "glyph:wifi", words: "wifi wireless internet wlan", hardware: true, ours: true, on }) ?? () }
+                    if id == "bluetooth" { radios.push(Service { id, title: "Bluetooth", icon: "glyph:bluetooth", words: "headphones", hardware: true, ours: true, on }) }
+                }
+                _ => v.insert(key, value)
+            }
+        }
+        let id = v.get("Id") ?? ""
+        // A quote would end the word in the script that restarts it.
+        if !id.ends_with(".service") || id.contains("'") || (v.get("LoadState") ?? "") != "loaded" { continue }
+        let unit = id[0..id.len() - 8].clone()
+        let state = v.get("ActiveState") ?? ""
+        let s = Service { id: id.clone(), title: "", ours: scope == "user", on: state == "active" || state == "activating" || state == "reloading", failed: state == "failed" }
+        if s.ours && (unit == "pipewire" || unit == "pulseaudio") {
+            if sound.is_empty() { sound.push(Service { id: "sound", title: "Sound", icon: "glyph:speaker", words: "audio pipewire pulseaudio speaker microphone", hardware: true, ours: true, on: s.on, failed: s.failed }) }
+            continue
+        }
+        if known(unit) is .Some((title, icon, words)) {
+            s.title = title
+            s.icon = icon
+            s.words = "$unit $words"
+        } else {
+            // Of the others only what this person set up, and not what runs once and ends.
+            let file = v.get("FragmentPath") ?? ""
+            if !s.ours || home.is_empty() || !file.starts_with("$home/") || (v.get("Type") ?? "") == "oneshot" || unit == "bloodcast" || unit.ends_with("@") { continue }
+            s.title = spoken(unit)
+            s.note = v.get("Description") ?? ""
+            s.icon = about("$unit ${s.note}")
+        }
+        // The same thing can exist for the person and for the system; the one in use counts.
+        let place = rest.len()
+        for i in 0..rest.len() { if rest[i].title == s.title { place = i } }
+        if place == rest.len() { rest.push(s) } else if s.on && !rest[place].on { rest[place] = s }
+    }
+    rest.sort_by_key(|s| s.title.lower())
+    let out = radios
+    for s in sound { out.push(s.clone()) }
+    for s in rest { out.push(s.clone()) }
+    out
+}
+
+/// Prints "@@ok" once it is back, else "@@failed".
+pub fn restart_script(s: Service) -> str {
+    let how = match s.id {
+        // A radio that was switched off comes on.
+        "wifi" => "if command -v nmcli >/dev/null; then nmcli radio wifi off; sleep 1; rfkill unblock wlan; nmcli radio wifi on; else rfkill block wlan; sleep 1; rfkill unblock wlan; fi"
+        // Headphones and the like do not come back by themselves.
+        "bluetooth" => "devices=$$(bluetoothctl devices Connected | cut -d' ' -f2)
+rfkill block bluetooth; sleep 1; rfkill unblock bluetooth; sleep 1
+bluetoothctl power on || { sleep 2; bluetoothctl power on; } || exit 1
+(for d in $$devices; do timeout 15 bluetoothctl connect $$d; done) &"
+        "sound" => "units=$$(systemctl --user list-units --plain --no-legend pipewire.service pipewire-pulse.service wireplumber.service pulseaudio.service | cut -d' ' -f1)
+timeout 30 systemctl --user restart $$units"
+        _ => "timeout 120 systemctl ${if s.ours { "--user " } else { "" }}restart '${s.id}'"
+    }
+    "if ( $how
+) >/dev/null 2>&1; then echo @@ok; else echo @@failed; fi"
+}

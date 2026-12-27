@@ -60,7 +60,7 @@ pub fn Launcher.search_updates(mut l: Launcher, want: str) {
     let source = if l.choice > 0 && l.choice < l.choices.len() { l.choices[l.choice].clone() } else { "" }
     if want.is_empty() && source.is_empty() {
         l.found.push(ALL)
-        let row = bloodcast.draw.Row { icon: "glyph:up", title: "Update Everything", kind: "${list.len()}" }
+        let row = bloodcast.draw.Row { icon: "glyph:refresh", title: "Update Everything", kind: "${list.len()}" }
         if l.keeper.busy() && l.keeper.run is .Some(r) && r.all {
             row.title = "Updating Everything"
             row.kind = counted(r)
@@ -129,7 +129,7 @@ pub fn Launcher.describe_update(mut l: Launcher) {
         l.view.detail = .Some(bloodcast.draw.Detail { text: "", head: .Some(bloodcast.draw.Head { icon: "quiet:search", title: "No Results" }) })
         return
     }
-    let head = bloodcast.draw.Head { icon: "glyph:up", title: "Update Everything" }
+    let head = bloodcast.draw.Head { icon: "glyph:refresh", title: "Update Everything" }
     if run is .Some(r) && !r.ended() && r.all {
         let (steps, at) = steps_of(r)
         head.title = "Updating Everything"

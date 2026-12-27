@@ -1,0 +1,114 @@
+/// The tab of the killer with Wi-Fi, Bluetooth, sound and services.
+namespace bloodcast.launcher
+
+pub const SERVICES: str = "Services"
+/// In front of the questions `answer_service` gets the answers to.
+priv const LISTING: str = "services:"
+priv const RESTARTING: str = "restart:"
+
+pub fn Launcher.on_services(l: Launcher) -> bool { l.page is .Programs && l.choice < l.choices.len() && l.choices[l.choice] == SERVICES }
+
+/// Look again how they are, unless that is being done.
+pub fn Launcher.ask_services(mut l: Launcher) {
+    if l.on_services() && !l.services_asked {
+        l.services_asked = true
+        l.services_due = false
+        l.questions.push((LISTING, bloodcast.sources.services_script()))
+    }
+}
+
+/// Once more after a restart, or when the last answer came under an open panel.
+pub fn Launcher.services_again(mut l: Launcher) {
+    if l.services_due && !l.held() { l.ask_services() }
+}
+
+/// Whether the answer was for this page, and what to tell: the words, and whether they are bad news.
+pub fn Launcher.answer_service(mut l: Launcher, what: str, said: str) -> (bool, str, bool) {
+    if what == LISTING {
+        l.services_asked = false
+        // The open panel is about a row.
+        if l.on_services() && l.held() { l.services_due = true } else {
+            l.services = bloodcast.sources.services(said)
+            l.services_known = true
+            l.show_services_again()
+        }
+        return (true, "", false)
+    }
+    if !what.starts_with(RESTARTING) { return (false, "", false) }
+    let id = what[RESTARTING.len()..what.len()].clone()
+    l.restarting.retain(|r| r != id)
+    l.services_due = true
+    let title = id.clone()
+    for s in l.services { if s.id == id { title = s.title.clone() } }
+    if !l.held() { l.show_services_again() }
+    l.services_again()
+    if said.contains("@@ok") { (true, "$title Restarted", false) } else { (true, "$title could not be restarted", true) }
+}
+
+/// The rows anew, on the same service.
+priv fn Launcher.show_services_again(mut l: Launcher) {
+    if !l.on_services() { return }
+    let was = match l.service() { .Some(s) => s.id, .None => "" }
+    let scroll = l.view.scroll
+    l.search()
+    for row in 0..l.found.len() {
+        if l.services[l.found[row]].id == was {
+            l.view.scroll = scroll
+            l.pick(row)
+        }
+    }
+}
+
+priv fn Launcher.service(l: Launcher) -> Option<bloodcast.sources.Service> {
+    if l.on_services() && l.view.selected < l.found.len() && l.found[l.view.selected] < l.services.len() {
+        return .Some(l.services[l.found[l.view.selected]].clone())
+    }
+    .None
+}
+
+pub fn Launcher.search_services(mut l: Launcher, want: str) {
+    let last = ""
+    for i in 0..l.services.len() {
+        let s = l.services[i].clone()
+        if !want.is_empty() && l.fits(s.title.lower(), want) == 0 && l.fits(s.words, want) == 0 && l.fits(s.id.lower(), want) == 0 { continue }
+        let heading = if s.hardware { "Hardware" } else { SERVICES }
+        let busy = l.restarting.contains(s.id)
+        l.found.push(i)
+        l.view.rows.push(bloodcast.draw.Row {
+            heading: if heading == last { "" } else { heading.clone() }
+            icon: s.icon
+            title: s.title
+            subtitle: s.note
+            kind: if busy { "Restarting..." } else if s.failed { "Failed" } else if s.hardware { if s.on { "On" } else { "Off" } } else if s.on { "Running" } else { "Stopped" }
+            light: if busy { "busy" } else if s.failed { "bad" } else if s.on { "on" } else { "off" }
+        })
+        last = heading
+    }
+    l.view.nothing = if l.services_known { "" } else { "Looking for Services..." }
+}
+
+pub fn Launcher.service_actions(l: Launcher) -> Vec<Action> {
+    let .Some(s) = l.service() else { return [] }
+    let verb = if s.on || s.failed { "Restart" } else if s.hardware { "Turn On" } else { "Start" }
+    [
+        Action { id: "service-restart", title: "$verb ${s.title}", icon: "reset", keys: "↵" },
+        Action { id: "service-name", title: "Copy Name", icon: "copy", keys: "Alt Shift C", divider: true }
+    ]
+}
+
+pub fn Launcher.service_act(mut l: Launcher, action: str) -> Act {
+    let .Some(s) = l.service() else { return .None }
+    match action {
+        "service-restart" => {
+            // One at a time for each.
+            if !l.restarting.contains(s.id) {
+                l.restarting.push(s.id.clone())
+                l.questions.push(("$RESTARTING${s.id}", bloodcast.sources.restart_script(s)))
+                l.show_services_again()
+            }
+            .Redraw
+        }
+        "service-name" => .Say(if s.hardware { s.title } else { s.id })
+        _ => .None
+    }
+}

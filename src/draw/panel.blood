@@ -25,8 +25,6 @@ pub struct Painter {
     pub icons: Icons = Icons {}
     pub pictures: Pictures = Pictures {}
     pub canvas: Canvas = Canvas {}
-    /// The colours of tiles looked up so far.
-    pub tints: Map<str, (u32, u32)> = Map.new()
 }
 
 pub fn Painter.new() -> Painter { Painter {} }
@@ -358,7 +356,7 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
     let title = p.width(r.title, 14.5, 500)
-    let room = right - (if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
+    let room = right - (if !r.light.is_empty() { 40.0 } else if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
     p.text(r.title, left, cy, 14.5, 500, p.look.text, room)
     if !r.alias.is_empty() && title + 90.0 < room {
         let w = p.width(r.alias, 11.5, 500)
@@ -370,6 +368,9 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, room - title - 10.0)
     }
     p.text(r.kind, right, cy, 14.0, 400, p.look.muted, 0.0)
+    if !r.light.is_empty() {
+        p.box(right.to_i32() - 16, cy - 4, 8, 8, 4, match r.light { "on" => p.look.good, "bad" => p.look.danger, "busy" => p.look.yellow, _ => p.look.edge })
+    }
     match r.mark {
         "done" => p.glyph("check", wide - 36, cy - 8, 16, p.look.good)
         "now" => {
@@ -450,7 +451,7 @@ pub fn Painter.photo(mut p: Painter, path: str, x: i32, y: i32, wide: i32, high:
     p.canvas.picture(x0, y0, picture)
 }
 
-/// 24 units square. Without a usable icon, the first letter on a tile stands in.
+/// 24 units square. Without a usable icon, the first letter in a frame stands in.
 pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
     let (x0, y0) = (p.at(x), p.down(y))
     let size = (24.0 * p.scale + 0.5).to_i32()
@@ -468,20 +469,15 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         p.box(x + 5, y + 14, 9, 4, 2, hex_color(c[3]))
         return
     }
-    if r.icon.starts_with("glyph:") {
-        p.tile(r.icon, x, y)
+    if r.icon.starts_with("glyph:") || r.icon.starts_with("quiet:") {
+        p.sign(r.icon, x, y, 24)
         return
     }
     if r.icon.starts_with("sign:") {
         let part: Vec<str> = r.icon.split(":")
         if part.len() == 3 {
-            p.box(x, y, 24, 24, 6, p.look.edge)
-            p.fonts.sign(mut p.canvas, part[2], part[1], x0.to_f32() + size.to_f32() / 2.0, y0.to_f32() + size.to_f32() / 2.0, 14.5 * p.scale, p.look.soft)
+            p.fonts.sign(mut p.canvas, part[2], part[1], x0.to_f32() + size.to_f32() / 2.0, y0.to_f32() + size.to_f32() / 2.0, 18.0 * p.scale, p.look.soft)
         }
-        return
-    }
-    if r.icon.starts_with("quiet:") {
-        p.quiet_tile(r.icon[6..r.icon.len()].clone(), x, y)
         return
     }
     let picture = p.icons.get(r.icon, size.to_u64())
@@ -489,12 +485,7 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         p.canvas.picture(x0, y0, picture)
         return
     }
-    p.canvas.fill(x0, y0, x0 + size, y0 + size, 5.0 * p.scale, p.look.edge)
-    if !r.title.is_empty() {
-        let letter = r.title[0..std.text.decode_char(r.title, 0).len].clone().upper()
-        let w = p.width(letter, 13.0, 600)
-        p.text(letter, x.to_f32() + (24.0 - w) / 2.0, y + 12, 13.0, 600, p.look.soft, 0.0)
-    }
+    p.initial(r.title, x, y, 24)
 }
 
 priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
