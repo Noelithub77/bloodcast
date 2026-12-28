@@ -88,7 +88,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 
 - `src/sys/dbus.blood` speaks D-Bus itself. The tray is read after the first picture is on the screen, and shown from memory until then.
 - A tray program that is an installed application is one entry with that application.
-- **[chosen]** An app with a tray menu has an arrow. Shift+Enter unfolds the menu below its row (`src/launcher/tray_group.blood`), and Shift+Enter or Escape folds it. It took the place of Ctrl+T; the page with its own search stays under Tray Menus.
+- **[chosen]** An app with a tray menu has an arrow. Shift+Enter unfolds the menu below its row (`src/launcher/tray_group.blood`), and Shift+Enter, from any row, or Escape folds it. It took the place of Ctrl+T; the page with its own search stays under Tray Menus.
 - A program in the killer is matched to its app by window class or command, then by the unit the desktop started it in, then by the id of the app, such as `net.blip.Blip`. Only the first program of a unit counts, because tools an app starts are in it too. The rest get an icon of the theme by name, else the sign of a command or service.
 - Applications are ended together, but every script of an interpreter is an entry of its own. Quitting one Python server by its port must not end the others.
 

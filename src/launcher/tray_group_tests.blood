@@ -48,6 +48,15 @@ test "shift enter and escape fold the menu and go back to its app before anythin
     }
 }
 
+test "shift enter closes the menu from a row outside it, and the page of a menu too" {
+    let l = unfolded()
+    l.pick(5)
+    assert l.key(RETURN, bloodcast.wayland.SHIFT, "") == .Redraw
+    assert titles(l) == "Alarm Chat Zebra" && l.view.selected == 1
+    l.show_tray(menu(["Lock"]))
+    assert l.key(RETURN, bloodcast.wayland.SHIFT, "") == .Redraw && l.at_root()
+}
+
 test "newer items keep the menu open and the entry chosen, and drop it when the app left the tray" {
     let l = unfolded()
     l.pick(4)

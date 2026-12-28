@@ -487,7 +487,7 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
         return if at < l.programs.len() { program_actions(l.programs[at]) } else { [] }
     }
     if l.page is .TrayMenu {
-        return [Action { id: "tray-click", title: "Choose", icon: "open", keys: "↵" }]
+        return [Action { id: "tray-click", title: "Choose", icon: "open", keys: "↵" }, Action { id: "tray-group", title: "Close Tray Menu", icon: "menu", keys: "Shift ↵" }]
     }
     if l.entry().is_some() {
         return entry_actions()
@@ -543,6 +543,7 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
         return l.file_act(action)
     }
     if l.page is .TrayMenu {
+        if action == "tray-group" { return l.back() }
         let .Some(a) = l.tray.clone() else { return .None }
         let e = a.entries[l.found[l.view.selected]].clone()
         return if e.enabled { .ClickTray { app: a, entry: e } } else { .None }
@@ -553,7 +554,7 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
         return if e.enabled { .ClickTray { app: g.app, entry: e } } else { .None }
     }
     let i = l.items[l.found[l.view.selected]].clone()
-    if action == "tray-group" && l.group is .Some(g) && g.id == i.id {
+    if action == "tray-group" && l.group is .Some(g) && (g.id == i.id || i.tray.is_empty()) {
         return l.fold()
     }
     if i.id == bloodcast.sources.CALCULATOR {
@@ -838,6 +839,8 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         }
     }
     if sym == RETURN || sym == KEYPAD_ENTER {
+        // From any other row too, unless Shift+Enter means something there.
+        if held == bloodcast.wayland.SHIFT && l.group.is_some() { return l.fold() }
         return .None
     }
     let was = l.view.field.text.clone()
