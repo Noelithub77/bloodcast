@@ -34,19 +34,6 @@ test "leaving the themes brings back the one from before" {
     assert l.settings.theme == "a"
 }
 
-test "enter on a running program asks before it is quit" {
-    let l = Launcher.new()
-    let p = bloodcast.sources.Program { key: "node 5", name: "node", title: "node" }
-    l.programs = [p]
-    let items = bloodcast.sources.program_items(l.programs)
-    l.open(move items, [0], [])
-    assert l.view.rows.is_empty()
-    let _ = l.key(0, 0, "kill node")
-    assert l.view.rows.len() == 1
-    assert l.key(RETURN, 0, "") == .Redraw && l.view.confirm.is_some()
-    assert l.key(RETURN, 0, "") == .Quit { key: "node 5", how: .Ask }
-}
-
 test "left walks the sidebar of the settings and right returns to the rows" {
     let l = Launcher.new()
     l.show_settings()
@@ -58,4 +45,9 @@ test "left walks the sidebar of the settings and right returns to the rows" {
     let _ = l.key(DOWN, 0, "")
     let g = l.view.prefs.clone() ?? bloodcast.draw.Prefs {}
     assert !g.side && g.tab == 1 && g.selected == 1
+}
+
+test "a file with a setting that is gone is still read" {
+    let read = (try std.json.decode<bloodcast.settings.Settings>("{\"show_running\": true, \"theme\": \"Nord\"}")).ok()
+    assert read is .Some(s) && s.theme == "Nord"
 }

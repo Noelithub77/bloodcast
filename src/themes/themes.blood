@@ -29,6 +29,9 @@ pub struct Theme {
     pub colors: Colors = Colors {}
 }
 
+/// For whoever chose nothing.
+pub const USUAL: str = "Convergence"
+
 /// Follows the colours of the desktop, whatever its theme is now.
 pub const DESKTOP: str = "Omarchy"
 

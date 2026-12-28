@@ -93,11 +93,11 @@ On Windows these are in `%APPDATA%\bloodcast` and `%LOCALAPPDATA%\bloodcast`.
 - `commands` replaces what `lock`, `suspend`, `logout`, `reboot` and `shutdown` run.
 - `search_folders`: folders that file search looks in besides Downloads, Desktop, Documents, Pictures, Videos and Music, such as `["~/Work"]`.
 - `search_seconds`: how long a closed search is kept.
-- `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Raycast's look, or the desktop's own on Omarchy.
+- `theme` is a theme's name; `material` is `solid`, `glass`, `acrylic` or `mica`; `icons` is `themed` or `own`. Empty picks Convergence, with glass and themed icons on Omarchy. The theme `Omarchy` follows the desktop.
 - `aliases` and `hotkeys` by item id, such as `{"processes": "ps"}` and `{"processes": "Super Shift K"}`; `hidden` is a list of ids.
 - `expand_snippets` replaces a snippet's keyword with its text wherever it is typed. It is off at first, see below.
 - `web` is the address of the web search, with `{query}`. `animations` turns movement off.
-- `show_ports`, `show_running`, `show_snippets`, `show_projects`, `show_omarchy`: what the main search holds besides apps and commands.
+- `show_ports`, `show_snippets`, `show_projects`, `show_omarchy`: what the main search holds besides apps and commands.
 
 Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "link": "https://github.com/search?q={argument name=\"query\"}" }]`, with an optional `openWith`.
 
@@ -113,6 +113,7 @@ Edit `~/.config/bloodcast/snippets.json`; the launcher reads it on every opening
 [{ "name": "Reply", "text": "Hi {argument name=\"who\" default=\"there\"},\n\n{cursor}", "keyword": "!re", "tags": ["mail"] }]
 ```
 
+- Snippets with the same `group`, such as `"group": "Email"`, are one entry in the list that unfolds. A search goes straight to what is inside.
 - Only `name` and `text` are required. Keep fields you do not know, keywords unique, and the file valid: the launcher refuses to save over a file it cannot read.
 - Placeholders: `{clipboard}`, `{selection}`, `{cursor}`, `{date}`, `{time}`, `{datetime}`, `{day}`, `{uuid}`, `{argument name="" default="" options="a,b"}`, `{snippet name=""}`.
 - Dates take `offset="+3h -1d"` (`m`, `h`, `d`, `M` months, `y`) and `format="yyyy-MM-dd"`.

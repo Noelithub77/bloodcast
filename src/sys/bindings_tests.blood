@@ -1,0 +1,12 @@
+namespace bloodcast.sys
+
+test "keys for our pages are found in both kinds of settings, and not in what is switched off" {
+    let lua = "o.bind(\"SUPER + K\", \"Processes\", \"/x/bloodcast toggle killer\")\n-- o.bind(\"SUPER + J\", \"Old\", \"bloodcast toggle tray\")\no.rebind(\"ALT + SPACE\", \"Main\", \"bloodcast toggle\")"
+    assert bindings_in(lua) == [("processes", "Super K")]
+    assert bindings_in("bind = SUPER SHIFT, V, exec, bloodcast toggle clipboard\nbind = $$mod, V, exec, bloodcast toggle tray") == [("clipboard", "Super Shift V")]
+}
+
+test "a key counts only while the desktop has it with the same held keys" {
+    assert same_keys("Super Shift V", 65, "V") && !same_keys("Super V", 65, "V")
+    assert same_keys("Alt Shift Space", 9, "SPACE")
+}

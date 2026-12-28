@@ -35,8 +35,12 @@ pub struct Row {
     pub group: str = ""
     /// It is in the menu of the row above: "more" follow, or it is the "last"; else empty.
     pub inside: str = ""
+    /// It is there, but cannot be chosen now.
+    pub off: bool = false
     /// The short word that finds it.
     pub alias: str = ""
+    /// The keys that open it from anywhere, such as "Super K".
+    pub keys: str = ""
     /// How an update of it goes, at the right: "done", "now", "failed", or empty.
     pub mark: str = ""
     /// A dot before `kind`: "on", "off", "busy", "bad", or empty.

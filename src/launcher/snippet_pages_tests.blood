@@ -67,3 +67,53 @@ test "actions on an empty list only offer to make snippets" {
     assert l.key(RETURN, 0, "") == .Redraw
     assert l.view.form.is_some()
 }
+
+priv fn mails() -> Launcher {
+    let list: Vec<bloodcast.snippets.Snippet> = [snip("a@x.org", "a@x.org", "@@"), snip("lab", "text", ""), snip("b@x.org", "b@x.org", "")]
+    list[0].group = "Email"
+    list[2].group = "Email"
+    library(list)
+}
+
+priv fn names(l: Launcher) -> str {
+    let out = ""
+    for r in l.view.rows { out = if out.is_empty() { r.title.clone() } else { "$out ${r.title}" } }
+    out
+}
+
+test "a group is one entry that opens to its snippets, and those paste themselves" {
+    let l = mails()
+    assert names(l) == "Email lab"
+    assert l.key(RETURN, 0, "") == .Redraw
+    assert names(l) == "Email a@x.org b@x.org lab"
+    let _ = l.key(DOWN, 0, "")
+    assert l.key(RETURN, 0, "") == .Use { text: "b@x.org", answers: [], paste: true }
+    let _ = l.key(DOWN, 0, "")
+    assert l.key(RETURN, bloodcast.wayland.SHIFT, "") == .Redraw
+    assert names(l) == "Email lab" && l.view.selected == 0
+}
+
+test "a group itself cannot be deleted, pinned or edited by the keys of a snippet" {
+    let l = mails()
+    let keys: Vec<u32> = ['d', 'e', '.']
+    for key in keys { let _ = l.key(key, bloodcast.wayland.CTRL, "") }
+    assert l.view.confirm.is_none() && l.view.form.is_none() && l.library.list.len() == 3
+    assert names(l) == "Email lab"
+}
+
+test "a search finds what is in a group, by its own name and by that of the group" {
+    let l = mails()
+    let _ = l.key(0, 0, "b@")
+    assert names(l) == "b@x.org"
+    l.show_snippets()
+    let _ = l.key(0, 0, "ema")
+    assert names(l) == "a@x.org b@x.org"
+}
+
+test "changing a snippet keeps its group, which stays open on it" {
+    let l = mails()
+    let _ = l.key(RETURN, 0, "")
+    let _ = l.key('e', bloodcast.wayland.CTRL, "")
+    assert l.key(RETURN, bloodcast.wayland.CTRL, "") == .Save("Snippet Updated")
+    assert l.library.list[0].group == "Email" && l.view.rows[l.view.selected].title == "a@x.org"
+}

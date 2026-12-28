@@ -30,7 +30,6 @@ pub struct Settings {
     /// What the main search shows besides apps and commands.
     pub show_ports: bool = true
     pub show_omarchy: bool = true
-    pub show_running: bool = true
     pub show_snippets: bool = true
     pub show_projects: bool = true
     /// Folders that file search looks in besides Downloads, Documents and the like; `~/` is the home.
@@ -38,7 +37,7 @@ pub struct Settings {
     /// Where "Search the Web" goes; `{query}` becomes what was typed.
     pub web: str = "https://www.google.com/search?q={query}"
     /// The name of a theme, and what the panel is made of: solid, glass, acrylic or mica. Empty for
-    /// Raycast's look, or the desktop's own on Omarchy.
+    /// Convergence, in glass on Omarchy.
     pub theme: str = ""
     pub material: str = ""
     /// "themed" for the desktop's icon theme, "own" for the icons apps bring; empty goes with the look.

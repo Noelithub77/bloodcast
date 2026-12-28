@@ -8,6 +8,8 @@ pub struct Snippet {
     pub text: str
     @std.Json(omit_empty: true) pub keyword: str = ""
     @std.Json(omit_empty: true) pub tags: Vec<str> = []
+    /// Those with the same are one entry in the list.
+    @std.Json(omit_empty: true) pub group: str = ""
     pub pinned: bool = false
     /// Seconds since 1970, or 0 when nobody wrote it down.
     pub created: u64 = 0

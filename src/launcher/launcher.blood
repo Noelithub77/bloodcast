@@ -52,6 +52,10 @@ pub struct Launcher {
     priv tray: Option<bloodcast.sources.TrayApp> = .None
     /// The one unfolded in the list.
     priv group: Option<Group> = .None
+    /// The keys that open an item, as the desktop has them.
+    pub bound: Map<str, str> = Map.new()
+    /// The group of snippets that is unfolded, or empty.
+    priv opened: str = ""
     /// The program a paste would go to.
     pub target: str = ""
     /// What the filter in the header offers, and which of it is on.
@@ -228,26 +232,20 @@ priv fn Launcher.look_for(mut l: Launcher, words: str) {
         l.overview()
     } else {
         l.add_answer()
-        // "kill node" means running programs only.
-        let ending = want.starts_with("kill ") || want.starts_with("quit ")
-        let typed = want.clone()
-        if ending { want = want[5..want.len()].trim().clone() }
         let scores: Vec<(u64, u64)> = []
-        let (chosen, likely) = l.picks.of(typed)
+        let (chosen, likely) = l.picks.of(want)
         let clear = false
         for i in 0..l.items.len() {
-            if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only || l.off(l.items[i].id) || (ending && !l.items[i].id.starts_with("program:")) {
+            if l.items[i].id.starts_with(FALLBACK) || l.items[i].page_only || l.off(l.items[i].id) {
                 continue
             }
-            let title = l.items[i].title.lower()
-            let running = l.items[i].id.starts_with("program:")
-            let name = if running { title[5..title.len()].clone() } else { title }
+            let name = l.items[i].title.lower()
             let fitted = l.fits(name, want)
             clear = clear || fitted >= CLEAR
-            let score = fitted * (if l.items[i].quiet && !ending { 2 } else { 4 })
+            let score = fitted * (if l.items[i].quiet { 2 } else { 4 })
             let alias = l.settings.aliases.get(l.items[i].id) ?? ""
             if !alias.is_empty() {
-                if alias == typed || (l.items[i].id.starts_with("quicklink:") && typed.starts_with("$alias ")) { score = 9000 } else if alias.starts_with(typed) && score < 3700 { score = 3700 }
+                if alias == want || (l.items[i].id.starts_with("quicklink:") && want.starts_with("$alias ")) { score = 9000 } else if alias.starts_with(want) && score < 3700 { score = 3700 }
             }
             // A port is asked for by its number.
             if l.items[i].section == bloodcast.sources.PORTS && fit(l.items[i].words.lower(), want) == 0 { score = 0 }
@@ -270,7 +268,7 @@ priv fn Launcher.look_for(mut l: Launcher, words: str) {
         // Letters scattered over a long name are often a coincidence, and a slip the better guess.
         if !clear && !l.loose && want.len() > 3 {
             l.loose = true
-            l.look_for(typed)
+            l.look_for(want)
             return
         }
         scores.sort_by_key(|s| (1_000_000 - s.0, s.1))
@@ -352,6 +350,7 @@ pub fn Launcher.add(mut l: Launcher, at: u64, section: str) {
         live: !i.open.is_empty()
         group: if i.tray.is_empty() { "" } else { "closed" }
         alias: l.settings.aliases.get(i.id) ?? ""
+        keys: l.settings.hotkeys.get(i.id) ?? (l.bound.get(i.id) ?? "")
     })
 }
 
@@ -453,7 +452,16 @@ priv fn Launcher.section(mut l: Launcher, down: bool) -> Act {
 priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
     if l.page is .Snippets {
         let some = l.view.selected < l.found.len()
-        return snippet_actions(some, some && l.library.list[l.found[l.view.selected]].pinned)
+        let group = l.on_group()
+        if !group.is_empty() {
+            let rest = snippet_actions(false, false)
+            let _ = rest.insert(0, Action { id: "snippet-group", title: if group == l.opened { "Close Group" } else { "Open Group" }, icon: "layers", keys: "↵" }) ?? ()
+            rest[1].divider = true
+            return rest
+        }
+        let all = snippet_actions(some, some && l.library.list[l.found[l.view.selected]].pinned)
+        if l.in_group() { let _ = all.insert(2, Action { id: "snippet-group", title: "Close Group", icon: "layers", keys: "Shift ↵" }) ?? () }
+        return all
     }
     if l.page is .Updates {
         return l.update_actions()
@@ -566,10 +574,6 @@ priv fn Launcher.carry(mut l: Launcher, action: str) -> Act {
     }
     if !i.program.is_empty() {
         match action {
-            "run" if i.id.starts_with("program:") => {
-                l.confirm("quit:${i.program}", i.verb, i.ask, "Quit")
-                return .Redraw
-            }
             "program-quit" => return .Quit { key: i.program, how: .Ask }
             "program-restart" => return .Quit { key: i.program, how: .Restart }
             "program-force" => return .Quit { key: i.program, how: .Force }
@@ -797,6 +801,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         // Escape clears first and closes second.
         ESCAPE => {
             if l.group.is_some() { return l.fold() }
+            if l.in_group() { return l.turn_group() }
             if l.view.field.text.is_empty() {
                 return if l.page is .Root { .Hide } else { l.back() }
             }
@@ -841,6 +846,7 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     if sym == RETURN || sym == KEYPAD_ENTER {
         // From any other row too, unless Shift+Enter means something there.
         if held == bloodcast.wayland.SHIFT && l.group.is_some() { return l.fold() }
+        if held == bloodcast.wayland.SHIFT && (!l.on_group().is_empty() || (l.page is .Snippets && !l.opened.is_empty() && l.view.field.text.is_empty())) { return l.turn_group() }
         return .None
     }
     let was = l.view.field.text.clone()
@@ -925,7 +931,7 @@ pub fn Launcher.click(mut l: Launcher, x: f32, y: f32) -> Act {
             }
         }
         .Primary => if l.view.form.is_some() { l.submit() } else { l.enter(0) }
-        .Group => l.carry("tray-group")
+        .Group => l.carry(if l.page is .Snippets { "snippet-group" } else { "tray-group" })
         .Back => l.back()
         .Field(at) => {
             if l.view.form.clone() is .Some(f) {

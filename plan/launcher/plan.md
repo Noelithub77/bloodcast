@@ -92,6 +92,13 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - A program in the killer is matched to its app by window class or command, then by the unit the desktop started it in, then by the id of the app, such as `net.blip.Blip`. Only the first program of a unit counts, because tools an app starts are in it too. The rest get an icon of the theme by name, else the sign of a command or service.
 - Applications are ended together, but every script of an interpreter is an entry of its own. Quitting one Python server by its port must not end the others.
 
+## Main search
+
+- **[chosen]** No rows to quit programs in the main search: one for every script drowned everything else. The killer does that.
+- A command shows the keys that open it. Hyprland does not say what a key set from Lua runs, so `src/sys/bindings.blood` reads its files for that and asks it only which keys exist.
+- **[chosen]** Convergence is the theme of whoever chose none, also on Omarchy.
+- **[chosen]** Snippets are filled in from their own page, opened with a key such as Alt+Shift+Space. Those of one `group` are one entry that unfolds. Each stays a snippet of its own, so keywords, pins and older files keep working.
+
 ## Services
 
 - The last tab of the killer restarts Wi-Fi, Bluetooth, sound and services of systemd. Listed are the well-known ones in `KNOWN` (`src/sources/services.blood`) and those the person set up in their own folder. The rest stays out, because restarting something like D-Bus ends the session.

@@ -62,6 +62,7 @@ pub fn Launcher.add_group(mut l: Launcher) {
                     icon: entry_icon(e)
                     title: e.title
                     subtitle: e.under
+                    off: !e.enabled
                     kind: if e.enabled { "" } else { "Not Available" }
                     inside: if i + 1 == n { "last" } else { "more" }
                 }) ?? ()
@@ -100,7 +101,7 @@ pub fn entry_actions() -> Vec<Action> {
 
 /// What Shift+Enter does with the selected row, for the footer.
 pub fn Launcher.group_hint(l: Launcher) -> str {
-    if l.page is .TrayMenu { return "Close Group" }
+    if l.page is .TrayMenu || l.in_group() { return "Close Group" }
     if !(l.page is .Root || l.page is .Section(_)) || l.view.selected >= l.found.len() {
         return ""
     }

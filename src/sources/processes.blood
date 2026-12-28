@@ -49,8 +49,9 @@ pub fn interprets(name: str) -> bool {
 pub fn script_of(command: Vec<str>) -> str {
     for i in 1..command.len() {
         if !command[i].starts_with("-") {
-            let parts: Vec<str> = command[i].split("/")
-            return parts[parts.len() - 1].clone()
+            // After "bash -c" comes a whole script.
+            let lines: Vec<str> = command[i].trim().split("\n")
+            return if lines.len() > 1 { lines[0].clone() } else { last_part(command[i], "/") }
         }
     }
     ""

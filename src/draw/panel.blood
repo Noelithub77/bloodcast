@@ -359,8 +359,9 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
     }
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
+    let end = if r.keys.is_empty() { right } else { p.caps(r.keys, right - 12.0, cy) }
     let title = p.width(r.title, 14.5, 500)
-    let room = right - (if !r.light.is_empty() { 40.0 } else if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
+    let room = end - (if !r.light.is_empty() { 40.0 } else if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
     p.text(r.title, left, cy, 14.5, 500, p.look.text, room)
     if !r.alias.is_empty() && title + 90.0 < room {
         let w = p.width(r.alias, 11.5, 500)
@@ -398,7 +399,7 @@ priv fn Painter.entry(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk 
     p.glyph(r.icon.replace("quiet:", ""), x, cy - 8, 16, p.look.soft)
     let left = (x + 28).to_f32()
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
-    p.text(r.title, left, cy, 14.5, 500, if r.kind.is_empty() { p.look.text } else { p.look.muted }, right - left - 24.0)
+    p.text(r.title, left, cy, 14.5, 500, if r.off { p.look.muted } else { p.look.text }, right - left - 24.0)
     let title = p.width(r.title, 14.5, 500)
     if !r.subtitle.is_empty() && left + title + 60.0 < right {
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, right - left - title - 34.0)

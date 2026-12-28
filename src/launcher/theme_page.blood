@@ -49,7 +49,7 @@ pub fn Launcher.theme(l: Launcher) -> bloodcast.themes.Theme {
     bloodcast.themes.Theme {}
 }
 
-/// On Omarchy, whoever chose nothing gets the look of their desktop.
+/// Omarchy has blur and icons that go with its theme.
 priv fn Launcher.on_omarchy(l: Launcher) -> bool {
     for t in l.themes {
         if t.name == "Omarchy" { return true }
@@ -60,7 +60,7 @@ priv fn Launcher.on_omarchy(l: Launcher) -> bool {
 pub fn Launcher.theme_name(l: Launcher) -> str { l.name_or_usual(l.settings.theme) }
 
 priv fn Launcher.name_or_usual(l: Launcher, name: str) -> str {
-    if !name.is_empty() { name.clone() } else if l.on_omarchy() { "Omarchy" } else { "Raycast Dark" }
+    if name.is_empty() { bloodcast.themes.USUAL } else { name.clone() }
 }
 
 pub fn Launcher.material(l: Launcher) -> str {

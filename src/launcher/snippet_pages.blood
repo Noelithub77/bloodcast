@@ -52,6 +52,7 @@ pub fn Launcher.show_root(mut l: Launcher) {
 }
 
 pub fn Launcher.show_snippets(mut l: Launcher) {
+    l.opened = ""
     l.enter_page(.Snippets, "Snippets", "Search snippets...")
     let tags: Vec<str> = ["All Tags"]
     for s in l.library.list {
@@ -93,9 +94,9 @@ pub fn Launcher.back(mut l: Launcher) -> Act {
     .Redraw
 }
 
-/// Pinned first, then what changed last.
+/// Pinned first, then groups in their own order, then the newest.
 pub fn Launcher.search_snippets(mut l: Launcher, want: str) {
-    let order: Vec<(u64, u64, u64)> = []
+    let order: Vec<(u64, u64, u64, u64)> = []
     for i in 0..l.library.list.len() {
         let s = l.library.list[i].clone()
         if l.choice > 0 {
@@ -112,22 +113,17 @@ pub fn Launcher.search_snippets(mut l: Launcher, want: str) {
             for t in s.tags {
                 tags = tags || t.lower().starts_with(want)
             }
+            tags = tags || l.fits(s.group.lower(), want) > 0
             let name = l.fits(s.name.lower(), want) * 4
             if s.keyword.lower() == want { 5000 } else if name > 0 { name } else if tags || (!s.keyword.is_empty() && s.keyword.lower().starts_with(want)) { 1000 } else if s.text.lower().contains(want) { 100 } else { 0 }
         }
         if score > 0 {
-            order.push((if s.pinned { 0 } else { 1 }, 1_000_000 - score, u64.MAX - i))
+            order.push((if s.pinned { 0 } else { 1 }, 1_000_000 - score, if s.group.is_empty() { u64.MAX - i } else { i }, i))
         }
     }
     order.sort_by_key(|o| (o.0, o.1, o.2))
-    for (group, _, back) in order {
-        let i = u64.MAX - back
-        let s = l.library.list[i].clone()
-        let heading = if group == 0 { "Pinned" } else { "Snippets" }
-        let same = !l.view.rows.is_empty() && l.last_heading() == heading
-        l.found.push(i)
-        l.view.rows.push(bloodcast.draw.Row { heading: if same { "" } else { heading }, icon: "quiet:snippet", title: s.name, kind: s.keyword })
-    }
+    // A search goes straight to what is in the groups.
+    l.add_snippets(order.map(|o| o.3), want.is_empty())
 }
 
 /// Fill the right side for the selected snippet.
@@ -136,10 +132,18 @@ pub fn Launcher.describe(mut l: Launcher) {
         l.view.detail = .Some(bloodcast.draw.Detail { text: "" })
         return
     }
+    let group = l.on_group()
+    if !group.is_empty() {
+        l.describe_group(group)
+        return
+    }
     let s = l.library.list[l.found[l.view.selected]].clone()
     let facts: Vec<(str, str)> = [("Name", s.name), ("Content Type", "Text")]
     if !s.keyword.is_empty() {
         facts.push(("Keyword", s.keyword))
+    }
+    if !s.group.is_empty() {
+        facts.push(("Group", s.group))
     }
     if !s.tags.is_empty() {
         facts.push(("Tags", listed(s.tags)))
@@ -171,6 +175,7 @@ pub fn Launcher.snippet_act(mut l: Launcher, action: str, at: u64) -> Act {
             l.ask_import()
             return .Redraw
         }
+        "snippet-group" => return l.turn_group()
         _ => {}
     }
     if at >= l.library.list.len() {
@@ -221,9 +226,6 @@ pub fn Launcher.confirmed(mut l: Launcher) -> Act {
         l.again()
         return .SaveSettings
     }
-    if what.starts_with("quit:") {
-        return .Quit { key: what[5..what.len()].clone(), how: .Ask }
-    }
     if what.starts_with("link:") {
         return l.delete_link(what[5..what.len()].clone())
     }
@@ -262,6 +264,7 @@ pub fn Launcher.confirm(mut l: Launcher, action: str, title: str, text: str, but
 
 /// Sort again and select snippet `at`.
 priv fn Launcher.refound(mut l: Launcher, at: u64) {
+    l.opened = l.library.list[at].group.clone()
     l.search()
     for row in 0..l.found.len() {
         if l.found[row] == at {
@@ -358,7 +361,8 @@ pub fn Launcher.write(mut l: Launcher, at: Option<u64>, s: bloodcast.snippets.Sn
         bloodcast.draw.FormField { label: "Snippet", hint: "Hi {argument name=\"name\"},", field: text, x: 62, y: 97, w: 339, h: 300 },
         bloodcast.draw.FormField { label: "Name", hint: "Snippet name", field: line(s.name), x: 426, y: 97, w: 340 },
         bloodcast.draw.FormField { label: "Keyword", hint: "Optional, such as !hi", field: line(s.keyword), x: 426, y: 184, w: 340 },
-        bloodcast.draw.FormField { label: "Tags", hint: "Separated by commas", field: line(listed(s.tags)), x: 426, y: 272, w: 340 }
+        bloodcast.draw.FormField { label: "Tags", hint: "Separated by commas", field: line(listed(s.tags)), x: 426, y: 272, w: 340 },
+        bloodcast.draw.FormField { label: "Group", hint: "Optional, such as Email", field: line(s.group), x: 426, y: 360, w: 340 }
     ]
     l.open_form(.Write(at), fields, if at.is_some() { "Edit Snippet" } else { "Create Snippet" }, "Save Snippet")
 }
@@ -415,7 +419,7 @@ priv fn Launcher.keep(mut l: Launcher, at: Option<u64>, form: bloodcast.draw.For
             tags.push(t.trim().clone())
         }
     }
-    let s = bloodcast.snippets.Snippet { name, text, keyword, tags, created: l.now, modified: l.now }
+    let s = bloodcast.snippets.Snippet { name, text, keyword, tags, group: f.fields[4].field.text.trim().clone(), created: l.now, modified: l.now }
     let place = l.library.list.len()
     if at is .Some(old) {
         s.pinned = l.library.list[old].pinned

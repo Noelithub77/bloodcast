@@ -1,0 +1,86 @@
+/// The keys the person gave our pages in the settings of Hyprland, to show them where the page is.
+namespace bloodcast.sys
+
+/// Hyprland does not say what a key set from Lua runs, so its files are read for that, and it is
+/// only asked which keys there are.
+@derive(std.Json)
+priv struct Bound { modmask: u64 = 0, key: str = "" }
+
+/// Item ids with the shortest keys for them, such as "processes" and "Super K".
+pub fn page_keys() -> Vec<(str, str)> needs { Sockets, std.sys.Fs } {
+    let now: Vec<Bound> = (try std.json.decode<Vec<Bound>>(hyprland("j/binds"))).ok() ?? []
+    if now.is_empty() { return [] }
+    let dir = "${config_dir()}/hypr"
+    let files: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    let out: Vec<(str, str)> = []
+    for f in files {
+        if !f.name.ends_with(".lua") && !f.name.ends_with(".conf") { continue }
+        for (id, keys) in bindings_in(std.sys.Fs.read_text("$dir/${f.name}") ?? "") {
+            let there = false
+            for b in now { there = there || same_keys(keys, b.modmask, b.key) }
+            if !there { continue }
+            let known = false
+            for i in 0..out.len() {
+                if out[i].0 == id {
+                    known = true
+                    if keys.split(" ").len() < out[i].1.split(" ").len() { out[i] = (id.clone(), keys.clone()) }
+                }
+            }
+            if !known { out.push((id.clone(), keys.clone())) }
+        }
+    }
+    out
+}
+
+priv fn same_keys(keys: str, mask: u64, key: str) -> bool {
+    let want: u64 = 0
+    let last = ""
+    for w in keys.split(" ") {
+        match w {
+            "Shift" => want |= 1
+            "Ctrl" => want |= 4
+            "Alt" => want |= 8
+            "Super" => want |= 64
+            _ => last = w.lower()
+        }
+    }
+    want == mask && last == key.lower()
+}
+
+/// What opens our pages in one file: `bind = SUPER, K, exec, bloodcast toggle killer`, or a call in
+/// Lua whose first text is the keys.
+pub fn bindings_in(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for raw in text.split("\n") {
+        let line = raw.trim().clone()
+        if line.starts_with("--") || line.starts_with("#") { continue }
+        let .Some(at) = (try line.find("bloodcast toggle ")).ok() else { continue }
+        let rest: Vec<str> = line[at + 17..line.len()].clone().replace("\"", " ").replace("'", " ").replace(")", " ").split(" ")
+        let page = if rest[0] == "killer" { "processes" } else { rest[0].clone() }
+        let before = line[0..at].clone()
+        let quoted: Vec<str> = before.replace("'", "\"").split("\"")
+        let conf: Vec<str> = before.split("=")
+        let said = if quoted.len() > 2 { quoted[1].clone() } else if conf.len() > 1 {
+            let parts: Vec<str> = conf[1].split(",")
+            if parts.len() > 1 { "${parts[0]} ${parts[1]}" } else { "" }
+        } else { "" }
+        let keys = key_names(said)
+        if !page.is_empty() && !keys.is_empty() { out.push((page, keys)) }
+    }
+    out
+}
+
+/// "SUPER + ALT + T" is "Super Alt T"; empty when a variable is in it.
+priv fn key_names(said: str) -> str {
+    if said.contains("$$") { return "" }
+    let out = ""
+    for w in said.replace("+", " ").replace("_", " ").split(" ") {
+        if w.is_empty() { continue }
+        let name = match w.upper() {
+            "CONTROL" | "CTRL" => "Ctrl"
+            _ => if w.is_char_boundary(1) { "${w[0..1].clone().upper()}${w[1..w.len()].clone().lower()}" } else { w.clone() }
+        }
+        out = if out.is_empty() { name } else { "$out $name" }
+    }
+    out
+}

@@ -440,9 +440,6 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
         port.page_only = !s.show_ports
         items.push(port)
     }
-    if s.show_running {
-        for i in bloodcast.sources.program_items(running) { items.push(i.clone()) }
-    }
     // The notes window needs a desktop with layers.
     if !(std.os.target() is .Linux) || a.window.panel_x.on() {
         items.retain(|i| !i.id.starts_with("notes") && i.id != "note-new" && i.id != "note-daily")
@@ -454,7 +451,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     if s.show_snippets {
         for n in a.launcher.library.list {
-            items.push(bloodcast.sources.Item { id: "snip:${n.name}", title: n.name.clone(), subtitle: n.keyword.clone(), kind: "Snippet", section: "Snippets", verb: "Paste", icon: "glyph:snippet", words: n.keyword.clone(), quiet: true })
+            items.push(bloodcast.sources.Item { id: "snip:${n.name}", title: n.name.clone(), subtitle: n.keyword.clone(), kind: "Snippet", section: "Snippets", verb: "Paste", icon: "glyph:snippet", words: "${n.keyword} ${n.group}", quiet: true })
         }
     }
     items
@@ -475,6 +472,8 @@ priv fn App.read_tray(mut a: App) needs { Host } {
         return
     }
     a.read_running()
+    a.launcher.bound = Map.new()
+    for (id, keys) in bloodcast.sys.page_keys() { a.launcher.bound.insert(id.clone(), keys.clone()) }
     let now = bloodcast.sources.tray(mut a.bus)
     let same = now.len() == a.tray.len()
     for i in 0..now.len() {

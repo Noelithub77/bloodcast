@@ -27,7 +27,7 @@ pub fn Picks.learn(mut p: Picks, typed: str, id: str) -> bool {
     if want.is_empty() || want.len() > LONGEST || want.contains("\t") || want.contains("\n") || id.contains("\n") || id.contains("\t") {
         return false
     }
-    for passing in [FALLBACK, "program:", "window:", "port:", bloodcast.sources.CALCULATOR] {
+    for passing in [FALLBACK, "window:", "port:", bloodcast.sources.CALCULATOR] {
         if id.starts_with(passing) { return false }
     }
     p.list.retain(|k| k.0 != want)
