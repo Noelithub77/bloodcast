@@ -1,0 +1,70 @@
+namespace bloodcast.launcher
+
+priv fn menu(titles: Vec<str>) -> bloodcast.sources.TrayApp {
+    let a = bloodcast.sources.TrayApp { key: "chat", name: "Chat", service: "s", path: "p", menu: "m" }
+    for i in 0..titles.len() { a.entries.push(bloodcast.sources.TrayEntry { id: i.to_i64(), title: titles[i].clone(), enabled: titles[i] != "Off" }) }
+    a
+}
+
+priv fn apps() -> Vec<bloodcast.sources.Item> {
+    let out: Vec<bloodcast.sources.Item> = []
+    for name in ["Alarm", "Chat", "Zebra"] {
+        out.push(bloodcast.sources.Item { id: name.clone(), title: name.clone(), kind: "Application", section: "Applications", verb: "Open", tray: if name == "Chat" { "chat" } else { "" } })
+    }
+    out
+}
+
+priv fn unfolded() -> Launcher {
+    let l = Launcher {}
+    l.open(apps(), [0, 0, 0], [])
+    l.pick(1)
+    assert l.key(RETURN, bloodcast.wayland.SHIFT, "") == .Do { action: "tray-group", id: "Chat" }
+    l.unfold("Chat", menu(["Lock", "Off", "Quit"]))
+    l
+}
+
+priv fn titles(l: Launcher) -> str {
+    let out = ""
+    for r in l.view.rows { out = if out.is_empty() { r.title.clone() } else { "$out ${r.title}" } }
+    out
+}
+
+test "enter in the open menu chooses there, below it the items are still themselves" {
+    let l = unfolded()
+    assert titles(l) == "Alarm Chat Lock Off Quit Zebra" && l.view.selected == 2
+    assert l.key(RETURN, 0, "") is .ClickTray { app: _, entry: e } && e.title == "Lock"
+    l.pick(3)
+    assert l.key(RETURN, 0, "") == .None
+    l.pick(5)
+    assert l.key(RETURN, 0, "") == .Do { action: "run", id: "Zebra" }
+}
+
+test "shift enter and escape fold the menu and go back to its app before anything else" {
+    for (sym, mods) in [(RETURN, bloodcast.wayland.SHIFT), (ESCAPE, 0u32)] {
+        let l = unfolded()
+        l.pick(4)
+        assert l.key(sym, mods, "") == .Redraw
+        assert titles(l) == "Alarm Chat Zebra" && l.view.selected == 1
+    }
+}
+
+test "newer items keep the menu open and the entry chosen, and drop it when the app left the tray" {
+    let l = unfolded()
+    l.pick(4)
+    let more = apps()
+    more.insert(0, bloodcast.sources.Item { id: "Aa", title: "Aa", kind: "Application", section: "Applications", verb: "Open" }) ?? ()
+    l.renew(move more, [0, 0, 0, 0])
+    assert l.view.rows[l.view.selected].title == "Quit"
+    let gone = apps()
+    gone[1].tray = ""
+    l.renew(move gone, [0, 0, 0])
+    assert titles(l) == "Alarm Chat Zebra"
+}
+
+test "typing closes the menu, so its rows never mix with other results" {
+    let l = unfolded()
+    let _ = l.key('z', 0, "z")
+    assert titles(l) == "Zebra"
+    let _ = l.key(ESCAPE, 0, "")
+    assert titles(l) == "Alarm Chat Zebra"
+}

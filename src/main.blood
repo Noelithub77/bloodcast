@@ -696,6 +696,19 @@ priv fn App.open_tray(mut a: App, key: str) needs { Host } {
     a.complain("It is no longer in the tray")
 }
 
+/// The same menu below its row in the list.
+priv fn App.unfold_tray(mut a: App, id: str, key: str) needs { Host } {
+    a.dirty = true
+    for i in 0..a.tray.len() {
+        if a.tray[i].key == key {
+            bloodcast.sources.tray_refresh(mut a.bus, mut a.tray[i])
+            a.launcher.unfold(id, a.tray[i])
+            return
+        }
+    }
+    a.complain("It is no longer in the tray")
+}
+
 priv fn App.weigh(a: App, items: Vec<bloodcast.sources.Item>) -> Vec<u64> needs { std.sys.Clock } {
     let (now, at) = (seconds(), hour())
     let weights: Vec<u64> = []
@@ -991,7 +1004,10 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
     if action == "run" && a.launcher.at_root() && a.launcher.picks.learn(a.launcher.view.field.text, id) { a.launcher.picks.save() }
     match action {
         "run" => a.run(item)
-        "tray-menu" => a.open_tray(item.tray)
+        "tray-group" => {
+            a.unfold_tray(id, item.tray)
+            return
+        }
         "focus" => a.switch_to(item.open[0])
         "close" => {
             for w in item.open { bloodcast.sys.close_window(w) }

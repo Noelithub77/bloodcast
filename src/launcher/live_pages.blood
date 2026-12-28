@@ -106,13 +106,22 @@ pub fn Launcher.search_programs(mut l: Launcher, want: str) {
         l.found.push(i)
         l.view.rows.push(bloodcast.draw.Row {
             heading: if first { "Running" } else { "" }
-            icon: p.icon
+            icon: icon_for(p)
             title: p.title
             subtitle: said
             kind: if by == "CPU" { "${p.cpu / 10}.${p.cpu % 10}%   ${said_size(p.memory)}" } else if by == "Disk" { "${said_size(p.disk)}/s   ${said_size(p.memory)}" } else { said_size(p.memory) }
         })
         first = false
     }
+}
+
+/// Its own, else one the icon theme has for a program of that name, else the sign of a service or a
+/// command.
+pub fn icon_for(p: bloodcast.sources.Program) -> str {
+    if !p.icon.is_empty() { return p.icon.clone() }
+    let name = bloodcast.sources.bare_name(p.name)
+    let named = if name == "node" { "nodejs|node" } else { name }
+    "$named|omarchy-agent-$name|${if p.service.is_empty() { "glyph:command" } else { "glyph:gear" }}"
 }
 
 /// Enter asks a program to quit; the other two are for one that does not or should come back.
@@ -165,7 +174,7 @@ pub fn Launcher.search_tray(mut l: Launcher, want: str) {
         l.found.push(i)
         l.view.rows.push(bloodcast.draw.Row {
             heading: if heading == last { "" } else { heading.clone() }
-            icon: if e.checked { "quiet:check" } else if e.id == -1 { "quiet:open" } else { "quiet:menu" }
+            icon: entry_icon(e)
             title: e.title
             kind: if e.enabled { "" } else { "Not Available" }
         })
@@ -220,7 +229,7 @@ pub fn Launcher.renew(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, 
         return
     }
     let plain = l.page is .Root || l.page is .Section(_)
-    let was = if plain && l.view.selected < l.found.len() { l.items[l.found[l.view.selected]].id.clone() } else { "" }
+    let was = if plain && l.view.selected < l.found.len() { l.row_id(l.view.selected) } else { "" }
     let (scroll, first) = (l.view.scroll, l.view.selected == 0)
     l.items = move items
     l.weights = move weights
@@ -232,7 +241,7 @@ pub fn Launcher.renew(mut l: Launcher, move items: Vec<bloodcast.sources.Item>, 
         return
     }
     for row in 0..l.found.len() {
-        if l.items[l.found[row]].id == was {
+        if l.row_id(row) == was {
             l.view.scroll = scroll
             l.pick(row)
             return

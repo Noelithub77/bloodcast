@@ -12,6 +12,9 @@ priv const FOOTER: i32 = 45
 priv const SECTION: i32 = 30
 priv const ROW: i32 = 42
 priv const CARD: i32 = 137
+/// A row in the menu of another, and how far it is moved in.
+priv const ENTRY: i32 = 38
+priv const ENTRY_IN: i32 = 33
 /// Between a row and the side of the window.
 priv const INSET: i32 = 9
 /// Above the first and below the last row, and above a later section.
@@ -28,6 +31,10 @@ pub struct Row {
     pub kind: str
     /// It has a window open.
     pub live: bool = false
+    /// It has a menu that can be shown below it: "closed", "open", or empty.
+    pub group: str = ""
+    /// It is in the menu of the row above: "more" follow, or it is the "last"; else empty.
+    pub inside: str = ""
     /// The short word that finds it.
     pub alias: str = ""
     /// How an update of it goes, at the right: "done", "now", "failed", or empty.
@@ -47,6 +54,9 @@ pub struct Card { pub question: str, pub answer: str, pub left: str, pub right: 
 pub fn Row.high(r: Row) -> i32 {
     if r.card.is_some() {
         return CARD
+    }
+    if !r.inside.is_empty() {
+        return ENTRY
     }
     if r.picture.is_empty() {
         return ROW
@@ -84,6 +94,8 @@ pub struct View {
     pub scroll: i32 = 0
     /// What Enter does, or empty.
     pub primary: str = ""
+    /// What Shift+Enter does with a menu below the row, or empty.
+    pub group: str = ""
     /// What just happened, or empty.
     pub toast: str = ""
     /// It went wrong.
@@ -119,7 +131,7 @@ pub struct View {
 }
 
 @derive(Copy)
-pub struct Buttons { pub primary: f32 = 9999.0, pub actions: f32 = 9999.0, pub island: Strip = Strip {} }
+pub struct Buttons { pub primary: f32 = 9999.0, pub group: f32 = 9999.0, pub actions: f32 = 9999.0, pub island: Strip = Strip {} }
 
 /// Something the pointer can be on.
 @derive(Copy, Eq, Show)
@@ -127,6 +139,7 @@ pub enum Spot {
     Nothing
     Row(u64)
     Primary
+    Group
     Actions
     /// What goes on in the background, and what can be done about it.
     Island
@@ -235,7 +248,8 @@ pub fn View.mark(v: View) -> (f32, f32, f32, f32) {
     if v.grid {
         return (v.tiles()[v.selected].0.to_f32(), top, TILE.to_f32(), TILE.to_f32())
     }
-    (INSET.to_f32(), top, (v.list_width() - 2 * INSET).to_f32(), v.rows[v.selected].high().to_f32())
+    let left = if v.rows[v.selected].inside.is_empty() { INSET } else { INSET + ENTRY_IN }
+    (left.to_f32(), top, (v.list_width() - INSET - left).to_f32(), v.rows[v.selected].high().to_f32())
 }
 
 /// The furthest it makes sense to scroll.
@@ -282,6 +296,7 @@ pub fn View.spot(v: View, x: f32, y: f32) -> Spot {
     if down >= HEIGHT - FOOTER {
         if across >= v.buttons.actions { return .Actions }
         if across >= v.buttons.primary { return .Primary }
+        if across >= v.buttons.group { return .Group }
         if v.menu.is_some() || v.island.is_none() || across < strip.from - 8.0 || across >= strip.to { return .Nothing }
         return if across >= strip.button { .IslandButton } else { .Island }
     }

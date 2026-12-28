@@ -1,0 +1,110 @@
+/// The tray menu of an app, unfolded below its row in the list.
+namespace bloodcast.launcher
+
+/// Which item is unfolded, for which search, and what is in its menu.
+pub struct Group { pub id: str, pub text: str, pub app: bloodcast.sources.TrayApp }
+
+/// Rows of the menu are told from items by this, added to their place in it.
+priv const GROUP_ROWS: u64 = 1 << 41
+
+/// Unfold the menu of an item and go to its first entry.
+pub fn Launcher.unfold(mut l: Launcher, id: str, app: bloodcast.sources.TrayApp) {
+    let scroll = l.view.scroll
+    l.group = .Some(Group { id: id.clone(), text: l.view.field.text.clone(), app: app.clone() })
+    l.search()
+    l.view.scroll = scroll
+    let (first, last): (Option<u64>, u64) = (.None, 0)
+    for row in 0..l.found.len() {
+        if l.found[row] >= GROUP_ROWS {
+            if first.is_none() { first = .Some(row) }
+            last = row
+        }
+    }
+    if first is .Some(row) {
+        // As much of the menu as fits is brought into sight.
+        l.view.selected = last
+        l.view.reveal()
+        l.pick(row)
+    }
+}
+
+/// Fold it again and go back to its item.
+pub fn Launcher.fold(mut l: Launcher) -> Act {
+    let .Some(g) = l.group.clone() else { return .None }
+    let scroll = l.view.scroll
+    l.group = .None
+    l.search()
+    for row in 0..l.found.len() {
+        if l.row_id(row) == g.id {
+            l.view.scroll = if scroll > l.view.scroll_most() { l.view.scroll_most() } else { scroll }
+            l.pick(row)
+            break
+        }
+    }
+    .Redraw
+}
+
+/// Put the open menu below its item. Another search or page closes it.
+pub fn Launcher.add_group(mut l: Launcher) {
+    let .Some(g) = l.group.clone() else { return }
+    l.group = .None
+    if !(l.page is .Root || l.page is .Section(_)) || l.view.field.text != g.text {
+        return
+    }
+    for row in 0..l.found.len() {
+        if l.row_id(row) == g.id && !l.items[l.found[row]].tray.is_empty() {
+            l.view.rows[row].group = "open"
+            let n = g.app.entries.len()
+            for i in 0..n {
+                let e = g.app.entries[i].clone()
+                l.found.insert(row + 1 + i, GROUP_ROWS + i) ?? ()
+                l.view.rows.insert(row + 1 + i, bloodcast.draw.Row {
+                    icon: entry_icon(e)
+                    title: e.title
+                    subtitle: e.under
+                    kind: if e.enabled { "" } else { "Not Available" }
+                    inside: if i + 1 == n { "last" } else { "more" }
+                }) ?? ()
+            }
+            l.group = .Some(g)
+            return
+        }
+    }
+}
+
+pub fn entry_icon(e: bloodcast.sources.TrayEntry) -> str {
+    if e.checked { "quiet:check" } else if e.id == -1 { "quiet:open" } else { "quiet:menu" }
+}
+
+/// The selected entry of the open menu.
+pub fn Launcher.entry(l: Launcher) -> Option<bloodcast.sources.TrayEntry> {
+    if l.view.selected >= l.found.len() || l.found[l.view.selected] < GROUP_ROWS || !(l.page is .Root || l.page is .Section(_)) {
+        return .None
+    }
+    let .Some(g) = l.group.clone() else { return .None }
+    .Some(g.app.entries[l.found[l.view.selected] - GROUP_ROWS].clone())
+}
+
+/// What a row of the main search is, the same after the list changed.
+pub fn Launcher.row_id(l: Launcher, row: u64) -> str {
+    let at = l.found[row]
+    if at >= GROUP_ROWS { "entry:${at - GROUP_ROWS}" } else { l.items[at].id.clone() }
+}
+
+pub fn entry_actions() -> Vec<Action> {
+    [
+        Action { id: "entry-choose", title: "Choose", icon: "open", keys: "↵" },
+        Action { id: "tray-group", title: "Close Tray Menu", icon: "menu", keys: "Shift ↵" }
+    ]
+}
+
+/// What Shift+Enter does with the selected row, for the footer.
+pub fn Launcher.group_hint(l: Launcher) -> str {
+    if !(l.page is .Root || l.page is .Section(_)) || l.view.selected >= l.found.len() {
+        return ""
+    }
+    if l.entry().is_some() { return "Close Group" }
+    let i = l.items[l.found[l.view.selected]].clone()
+    if i.tray.is_empty() { return "" }
+    if l.group is .Some(g) && g.id == i.id { "Close Group" } else { "Tray Menu" }
+}

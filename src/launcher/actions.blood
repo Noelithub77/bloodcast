@@ -18,8 +18,8 @@ pub fn actions_for(i: bloodcast.sources.Item, favorite: bool, used: bool) -> Vec
     if !i.open.is_empty() {
         out.push(Action { id: "focus", title: "Switch to Window", icon: "window", keys: "Ctrl ↵" })
     }
-    if !i.tray.is_empty() && i.section != bloodcast.sources.TRAY {
-        out.push(Action { id: "tray-menu", title: "Show Tray Menu", icon: "menu", keys: "Ctrl T" })
+    if !i.tray.is_empty() {
+        out.push(Action { id: "tray-group", title: "Show Tray Menu", icon: "menu", keys: "Shift ↵" })
     }
     if i.section == bloodcast.sources.PORTS || i.section == bloodcast.sources.RUNNING {
         if i.section == bloodcast.sources.PORTS {

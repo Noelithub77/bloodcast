@@ -111,7 +111,7 @@ pub fn Painter.text(mut p: Painter, s: str, x: f32, cy: i32, size: f32, weight: 
 /// What a key is called on its cap. On macOS those have signs, and Command does what Ctrl does elsewhere.
 priv fn cap(key: str) -> str {
     if !(std.os.target() is .MacOs) {
-        return key.clone()
+        return if key == "Shift" { "⇧" } else { key.clone() }
     }
     match key { "Ctrl" => "⌘", "Alt" => "⌥", "Shift" => "⇧", "Super" => "⌃", _ => key.clone() }
 }
@@ -349,6 +349,10 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         p.whole_picture(r, top)
         return
     }
+    if !r.inside.is_empty() {
+        p.entry(r, top, wide)
+        return
+    }
     p.icon(r, 18, cy - 12)
     if r.live {
         p.box(28, cy + 14, 4, 4, 2, p.look.muted)
@@ -363,6 +367,10 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         p.box((left + title + 10.0).to_i32(), cy - 10, (w + 13.0).to_i32(), 20, 6, p.look.cap)
         p.text(r.alias, left + title + 16.0, cy, 11.5, 500, p.look.soft, 0.0)
         title += w + 23.0
+    }
+    if !r.group.is_empty() && title + 30.0 < room {
+        p.glyph(if r.group == "open" { "below" } else { "right" }, (left + title + 8.0).to_i32(), cy - 7, 15, p.look.soft)
+        title += 20.0
     }
     if !r.subtitle.is_empty() && title + 60.0 < room {
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, room - title - 10.0)
@@ -380,6 +388,22 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
         "failed" => p.glyph("alert", wide - 36, cy - 8, 16, p.look.danger)
         _ => {}
     }
+}
+
+/// A row in the menu of the one above, held together by a line below that one's icon.
+priv fn Painter.entry(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } {
+    let cy = top + ENTRY / 2
+    p.box(30, top, 1, if r.inside == "last" { ENTRY / 2 } else { ENTRY }, 0, p.look.edge)
+    let x = INSET + ENTRY_IN + 12
+    p.glyph(r.icon.replace("quiet:", ""), x, cy - 8, 16, p.look.soft)
+    let left = (x + 28).to_f32()
+    let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
+    p.text(r.title, left, cy, 14.5, 500, if r.kind.is_empty() { p.look.text } else { p.look.muted }, right - left - 24.0)
+    let title = p.width(r.title, 14.5, 500)
+    if !r.subtitle.is_empty() && left + title + 60.0 < right {
+        p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, right - left - title - 34.0)
+    }
+    p.text(r.kind, right, cy, 14.0, 400, p.look.muted, 0.0)
 }
 
 /// Until the picture is there a faint field holds its place, so that nothing jumps.
@@ -480,10 +504,17 @@ pub fn Painter.icon(mut p: Painter, r: Row, x: i32, y: i32) needs { Disk } {
         }
         return
     }
-    let picture = p.icons.get(r.icon, size.to_u64())
-    if picture.w > 0 {
-        p.canvas.picture(x0, y0, picture)
-        return
+    // "java|glyph:command": the first of them that there is.
+    for name in r.icon.split("|") {
+        if name.starts_with("glyph:") {
+            p.sign(name, x, y, 24)
+            return
+        }
+        let picture = p.icons.get(name, size.to_u64())
+        if picture.w > 0 {
+            p.canvas.picture(x0, y0, picture)
+            return
+        }
     }
     p.initial(r.title, x, y, 24)
 }
@@ -504,7 +535,7 @@ priv fn Painter.footer(mut p: Painter, v: View) -> Buttons needs { Disk } {
     if v.toast.is_empty() && v.island is .Some(i) {
         let x = if v.page.is_empty() { 18.0 } else { 18.0 + p.width(v.page, 13.5, 500) + 22.0 }
         // Far enough from the buttons to be something of its own.
-        let end = if spots.primary < 9000.0 { spots.primary - 24.0 } else { (WIDTH - 18).to_f32() }
+        let end = if spots.group < 9000.0 { spots.group - 24.0 } else if spots.primary < 9000.0 { spots.primary - 24.0 } else { (WIDTH - 18).to_f32() }
         spots.island = p.island(i, x, end, cy, v.hover == .IslandButton)
     }
     spots
@@ -523,6 +554,11 @@ priv fn Painter.footer_buttons(mut p: Painter, v: View, cy: i32) -> Buttons need
     let line = spots.actions.to_i32() - 5
     p.box(line, cy - 8, 1, 16, 0, p.look.edge)
     spots.primary = p.button(v.primary, "↵", (line - 5).to_f32(), cy, v.hover == .Primary)
+    if !v.group.is_empty() {
+        let next = spots.primary.to_i32() - 5
+        p.box(next, cy - 8, 1, 16, 0, p.look.edge)
+        spots.group = p.button(v.group, "Shift ↵", (next - 5).to_f32(), cy, v.hover == .Group)
+    }
     spots
 }
 

@@ -24,6 +24,8 @@ pub struct Program {
     pub command: Vec<str> = []
     /// The service it belongs to, which then has to start it again.
     pub service: str = ""
+    /// The unit the desktop started it in as the first program, or empty.
+    pub unit: str = ""
 }
 
 /// The processor time of each process at some moment, and the bytes it read and wrote until then.
@@ -161,7 +163,10 @@ pub fn programs(mut before: Sample, ports: Vec<(u64, u64)>) -> Vec<Program> need
         }
         if (names.get(p.parent) ?? "") != p.name {
             if out[at].heads.is_empty() {
-                out[at].service = service_of(std.sys.Fs.read_text("/proc/${p.pid}/cgroup") ?? "")
+                let group = std.sys.Fs.read_text("/proc/${p.pid}/cgroup") ?? ""
+                out[at].service = service_of(group)
+                // What an app starts is in its unit too, but is not the app.
+                if group.contains("/app-") && group != (std.sys.Fs.read_text("/proc/${p.parent}/cgroup") ?? "") { out[at].unit = last_part(group.trim(), "/") }
                 for w in (std.sys.Fs.read_text("/proc/${p.pid}/cmdline") ?? "").split("\0") {
                     if !w.is_empty() { out[at].command.push(w.clone()) }
                 }
@@ -203,8 +208,7 @@ pub fn dress(mut programs: Vec<Program>, items: Vec<Item>) {
             if items[i].section != APPS || items[i].run.is_empty() {
                 continue
             }
-            let parts: Vec<str> = items[i].run[0].split("/")
-            let program = parts[parts.len() - 1].lower()
+            let program = last_part(items[i].run[0], "/").lower()
             let s: u64 = if items[i].class == name { 3 } else if program == name && items[i].run.len() < 3 { 2 } else if name.len() > 3 && items[i].class.ends_with("-$name") { 1 } else { 0 }
             if s > score {
                 best = i
@@ -215,8 +219,54 @@ pub fn dress(mut programs: Vec<Program>, items: Vec<Item>) {
             programs[k].title = items[best].title.clone()
             programs[k].icon = items[best].icon.clone()
             programs[k].command = items[best].run.clone()
+        } else if inferred(programs[k], items) is .Some(i) {
+            // How it was started stays as it was, because the app's own command may be another one.
+            programs[k].title = items[i].title.clone()
+            programs[k].icon = items[i].icon.clone()
         }
     }
+}
+
+priv fn last_part(text: str, by: str) -> str {
+    let parts: Vec<str> = text.split(by)
+    parts[parts.len() - 1].clone()
+}
+
+/// "zen-bin" and "Zen" are "zen", "python3.14" is "python".
+pub fn bare_name(name: str) -> str {
+    let out = name.lower()
+    if interprets(out) {
+        while out.len() > 0 && (out.ends_with(".") || (out.byte(out.len() - 1) >= '0' && out.byte(out.len() - 1) <= '9')) { out = out[0..out.len() - 1].clone() }
+    }
+    if out.len() > 4 && out.ends_with("-bin") { out[0..out.len() - 4].clone() } else { out }
+}
+
+/// The app a program is, where neither its class nor its command is the program's name: by the unit
+/// the desktop started it in, then by the id, such as "net.blip.Blip" for "blip".
+priv fn inferred(p: Program, items: Vec<Item>) -> Option<u64> {
+    let ids = ids_in(p.unit)
+    let name = bare_name(p.name)
+    let found: Option<u64> = .None
+    for i in 0..items.len() {
+        if items[i].section != APPS || !items[i].id.starts_with("app:") { continue }
+        let id = items[i].id[4..items[i].id.len()].clone().replace(".desktop", "").lower()
+        if ids.contains(id) { return .Some(i) }
+        let own = id == name || items[i].class == name || (id.split(".").len() > 2 && last_part(id, ".") == name)
+        if own && !interprets(name) && found.is_none() { found = .Some(i) }
+    }
+    found
+}
+
+/// The ids that the name of a unit may hold: "app-Hyprland-org.example.App-1a2b.scope" has that of the
+/// app between that of the desktop and a number, with dashes inside written as "\x2d".
+pub fn ids_in(unit: str) -> Vec<str> {
+    if !unit.starts_with("app-") { return [] }
+    let name = unit[4..unit.len()].clone().replace(".scope", "").replace(".service", "")
+    let halves: Vec<str> = name.split("@")
+    let bare = halves[0].clone()
+    let out: Vec<str> = [bare.replace("\\x2d", "-").lower()]
+    for part in bare.split("-") { out.push(part.replace("\\x2d", "-").lower()) }
+    out
 }
 
 /// Whether a process is still the program it was; numbers are used again.

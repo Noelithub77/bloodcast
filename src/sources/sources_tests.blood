@@ -51,3 +51,31 @@ test "each address lsof prints belongs to the process above it" {
     assert listed_ports("p501\nf12\nn*:5173\nn[::1]:5173\np77\nf3\nn127.0.0.1:8080\n") == [(5173, 501), (8080, 77)]
     assert listed_ports("p1\nnlocalhost\n").is_empty()
 }
+
+priv fn dressed(p: Program) -> Program {
+    let apps: Vec<Item> = []
+    for (id, title, class, run) in [("zen", "Zen Browser", "zen", "zen-open-link"), ("net.blip.Blip", "Blip", "mainkt", "blip-clipboard"), ("nolvio", "Nolvio", "com-nuvio-app-mainkt", "nolvio"), ("remote-viewer", "Remote Viewer", "remote-viewer", "remote-viewer")] {
+        apps.push(Item { id: "app:$id.desktop", title: title.clone(), kind: "Application", section: APPS, verb: "Open", icon: id.clone(), class: class.clone(), run: [run.clone()] })
+    }
+    let list: Vec<Program> = [p.clone()]
+    list[0].title = p.name.clone()
+    list[0].command = ["as", "started"]
+    dress(mut list, apps)
+    list[0].clone()
+}
+
+test "a program whose file has another name than its app is still that app, and is started again as it was" {
+    let zen = dressed(Program { key: "1", name: "zen-bin", unit: "app-Hyprland-zen\\x2dbrowser\\x2dsingle-bb5b.scope" })
+    assert zen.title == "Zen Browser" && zen.icon == "zen" && zen.command == ["as", "started"]
+    assert dressed(Program { key: "1", name: "blip" }).icon == "net.blip.Blip"
+    assert dressed(Program { key: "1", name: "java", unit: "app-Hyprland-nolvio-78d1.scope" }).title == "Nolvio"
+    assert dressed(Program { key: "1", name: "x", unit: "app-remote\\x2dviewer-12.scope" }).title == "Remote Viewer"
+}
+
+test "what an app or a terminal starts does not pass for the app" {
+    // Without a unit of its own, a runtime or a tool says nothing about whose it is.
+    for name in ["java", "node", "git"] {
+        let p = dressed(Program { key: "1", name: name.clone() })
+        assert p.title == name && p.icon.is_empty()
+    }
+}
