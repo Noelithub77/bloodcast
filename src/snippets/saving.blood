@@ -1,0 +1,74 @@
+/// Saving the selected text as a snippet, without asking anything.
+namespace bloodcast.snippets
+
+@derive(Eq, Show)
+pub enum Kept {
+    /// The place in the library of the new snippet, or of the one that says the same already.
+    New(u64)
+    Known(u64)
+    Nothing
+}
+
+pub fn Library.keep(mut l: Library, marked: str, now: u64) -> Kept {
+    let bare = marked.trim().clone()
+    if bare.is_empty() { return .Nothing }
+    for i in 0..l.list.len() { if l.list[i].text.trim() == bare { return .Known(i) } }
+    // The first line of several may be indented like the others.
+    let s = Snippet { name: "", text: if bare.contains("\n") { marked.clone() } else { bare.clone() }, created: now, modified: now }
+    let kind = s.kind()
+    let name = if kind == "Email" { bare.clone() } else { first_words(bare) }
+    s.name = name.clone()
+    let n: u64 = 2
+    while l.has_name(s.name) {
+        s.name = "$name $n"
+        n += 1
+    }
+    if kind == "Email" { s.group = l.email_group() }
+    l.list.push(s)
+    .New(l.list.len() - 1)
+}
+
+/// Take back what `keep` added. `false` when it is not there any more.
+pub fn Library.take_back(mut l: Library, name: str, text: str) -> bool {
+    for i in 0..l.list.len() {
+        if l.list[i].name == name && l.list[i].text == text {
+            let _ = l.list.remove(i) ?? Snippet { name: "", text: "" }
+            return true
+        }
+    }
+    false
+}
+
+priv fn Library.has_name(l: Library, name: str) -> bool {
+    for s in l.list { if s.name == name { return true } }
+    false
+}
+
+/// The group most addresses are in, whatever the person called it.
+priv fn Library.email_group(l: Library) -> str {
+    let best = "Email"
+    let most: u64 = 0
+    for s in l.list {
+        if s.group.is_empty() || s.kind() != "Email" { continue }
+        let n: u64 = 0
+        for o in l.list { if o.group == s.group && o.kind() == "Email" { n += 1 } }
+        if n > most {
+            most = n
+            best = s.group.clone()
+        }
+    }
+    best
+}
+
+/// Enough of the first line to know a text by.
+priv fn first_words(text: str) -> str {
+    let line = text.split("\n")[0].trim().clone()
+    let out = ""
+    for w in line.split(" ") {
+        if w.is_empty() { continue }
+        if out.is_empty() { out = w.clone() } else if out.len() + w.len() < 32 { out = "$out $w" } else { break }
+    }
+    if out.len() > 48 { out = out[0..out.floor_char_boundary(48)].clone() }
+    while out.len() > 1 && (out.ends_with(",") || out.ends_with(".") || out.ends_with(":") || out.ends_with(";")) { out = out[0..out.len() - 1].clone() }
+    out
+}

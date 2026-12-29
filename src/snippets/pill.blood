@@ -1,0 +1,112 @@
+/// The short note after saving: a program of its own for four seconds, because the launcher's
+/// window would take the keyboard from the program in use.
+namespace bloodcast.snippets
+
+priv bundle Desktop = { bloodcast.wayland.System, bloodcast.draw.Disk, std.sys.Process, std.sys.Stdio }
+
+priv const HIGH: i32 = 44
+priv const WIDEST: i32 = 460
+priv const SIDE: i32 = 15
+priv const TEXT: i32 = 44
+priv const UNDO: i32 = 52
+priv const EDGE: i32 = bloodcast.draw.MARGIN
+/// How long it stays, and how long the key takes the snippet back.
+pub const STAY_MS: u64 = 4000
+
+priv struct Pill {
+    window: bloodcast.wayland.Window
+    painter: bloodcast.draw.Painter
+    theme: bloodcast.themes.Theme
+    material: str
+    icon: str = ""
+    text: str = ""
+    undo: bool = false
+    wide: i32 = 0
+    over: bool = false
+    dirty: bool = true
+    quit: bool = false
+}
+
+/// What `show_pill` is given: an icon, whether it can be undone, and the text.
+pub fn pill_words(icon: str, undo: bool, text: str) -> str { "$icon|${if undo { "undo" } else { "" }}|$text" }
+
+pub fn show_pill(what: str) -> u8 needs { Desktop } {
+    if bloodcast.sys.control_send("bloodcast-pill", 'x', what) { return 0 }
+    let .Yes(control) = bloodcast.sys.control_listen("bloodcast-pill") else { return 1 }
+    defer bloodcast.sys.control_close("bloodcast-pill", control)
+    let .Ok(window) = bloodcast.wayland.Window.open(control) else { return 1 }
+    if !(std.os.target() is .Linux) || window.panel_x.on() { return 1 }
+    let l = bloodcast.launcher.Launcher.new()
+    l.settings = bloodcast.settings.load().settings.clone()
+    l.themes = bloodcast.themes.load()
+    let p = Pill { window: move window, painter: bloodcast.draw.Painter.new(), theme: l.theme(), material: l.material() }
+    p.window.floating = true
+    p.window.passing = true
+    bloodcast.sys.dress_pill()
+    p.say(what)
+    while !p.quit {
+        if p.dirty { p.paint() }
+        let .Some(events) = p.window.wait() else { return 1 }
+        for e in events { p.take(e) }
+    }
+    p.window.hide()
+    0
+}
+
+priv fn Pill.say(mut p: Pill, what: str) needs { Desktop } {
+    let parts: Vec<str> = what.split("|")
+    if parts.len() < 3 { return }
+    p.icon = parts[0].clone()
+    p.undo = parts[1] == "undo"
+    p.text = what[parts[0].len() + parts[1].len() + 2..what.len()].clone()
+    // Measured before there is a scale to draw in.
+    p.painter.prepare(120)
+    let words = p.painter.width(p.text, 13.5, 500).to_i32() + 1
+    let ends = if p.undo { UNDO + 22 } else { 17 }
+    p.wide = if TEXT + words + ends > WIDEST { WIDEST } else { TEXT + words + ends }
+    p.window.hide()
+    p.quit = !p.window.show(p.wide + 2 * EDGE, HIGH + 2 * EDGE, EDGE)
+    p.window.wake_in(STAY_MS)
+    p.dirty = true
+}
+
+priv fn Pill.on_undo(p: Pill, x: f32) -> bool { p.undo && x - EDGE.to_f32() >= (p.wide - UNDO - 14).to_f32() }
+
+priv fn Pill.take(mut p: Pill, e: bloodcast.wayland.Event) needs { Desktop } {
+    match e {
+        .Run(what) => p.say(what)
+        .Move { x, .. } => {
+            let over = p.on_undo(x)
+            p.dirty = p.dirty || over != p.over
+            p.over = over
+        }
+        .Click { x, .. } => {
+            if p.on_undo(x) { let _ = bloodcast.sys.control_send("bloodcast", 'x', "snippet-unsave") } else { p.quit = true }
+        }
+        .Redraw => p.dirty = true
+        .Alarm | .Dismiss => p.quit = true
+        .Command(_) => p.quit = true
+        _ => {}
+    }
+}
+
+priv fn Pill.paint(mut p: Pill) needs { Desktop } {
+    p.dirty = false
+    let blurs = bloodcast.sys.blurs()
+    let material = if p.material != "solid" && !blurs { "solid" } else { p.material.clone() }
+    let scale = p.window.scale120
+    p.painter.resize(p.wide, HIGH)
+    p.painter.wear(p.theme, material, blurs, "")
+    p.painter.prepare(scale)
+    let look = p.painter.look
+    p.painter.sign("glyph:${p.icon}", SIDE, (HIGH - 20) / 2, 20)
+    let room = p.wide - TEXT - (if p.undo { UNDO + 22 } else { 14 })
+    p.painter.text(p.text, TEXT.to_f32(), HIGH / 2, 13.5, 500, look.text, room.to_f32())
+    if p.undo {
+        let x = p.wide - UNDO - 10
+        p.painter.box(x, 10, UNDO, HIGH - 20, 6, if p.over { look.selected } else { look.field })
+        let w = p.painter.width("Undo", 12.5, 500)
+        p.painter.text("Undo", x.to_f32() + (UNDO.to_f32() - w) / 2.0, HIGH / 2, 12.5, 500, look.text, 0.0)
+    }
+    p.window.present(p.painter.canvas.px, p.painter.canvas.w, p.painter.canvas.h)
+}

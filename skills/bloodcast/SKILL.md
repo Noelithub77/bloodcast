@@ -31,7 +31,7 @@ out/bloodcast quit; out/bloodcast show
 |---|---|
 | `src/sources/` | What can be found: one file for each source |
 | `src/launcher/` | Search, ranking, selection and keys, without drawing or system access |
-| `src/snippets/` | The snippet file, its placeholders, and spotting a keyword while it is typed (`typing.blood`) |
+| `src/snippets/` | The snippet file, its placeholders, spotting a keyword while it is typed (`typing.blood`), and saving the selection (`saving.blood`) with its short note (`pill.blood`) |
 | `src/clips/` | The clipboard history |
 | `src/arrange/` | Window layouts: the places (`places.blood`) and moving windows on Hyprland |
 | `src/files/` | File search: which folders (`folders.blood`), reading them beside the drawing (`reader.blood`), the packed names (`index.blood`) and finding among them (`search.blood`) |
@@ -103,7 +103,7 @@ Quicklinks are in `quicklinks.json` beside it: `[{ "name": "Search GitHub", "lin
 
 ## Bind keys
 
-`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `layouts`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy`, `updater` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. `bloodcast run layout:left-half` moves the window in use; the ids are in `src/arrange/places.blood`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
+`bloodcast toggle` opens the launcher; add `clipboard`, `projects`, `snippets`, `windows`, `layouts`, `killer`, `ports`, `tray`, `files`, `emoji`, `quicklinks`, `themes`, `omarchy`, `updater` or `settings` for one page. `bloodcast notes` opens and closes the notes window; add `new`, `daily` or a note's file name without `.md`. `bloodcast run snippet-save` saves the text selected in any program as a snippet. `bloodcast run layout:left-half` moves the window in use; the ids are in `src/arrange/places.blood`. Run `bloodcast` as a user service so that the clipboard history is always recorded, and stop other clipboard managers.
 
 ## Write or port snippets
 

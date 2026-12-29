@@ -54,8 +54,10 @@ pub fn bindings_in(text: str) -> Vec<(str, str)> {
     for raw in text.split("\n") {
         let line = raw.trim().clone()
         if line.starts_with("--") || line.starts_with("#") { continue }
-        let .Some(at) = (try line.find("bloodcast toggle ")).ok() else { continue }
-        let rest: Vec<str> = line[at + 17..line.len()].clone().replace("\"", " ").replace("'", " ").replace(")", " ").split(" ")
+        let toggles = (try line.find("bloodcast toggle ")).ok()
+        let runs = (try line.find("bloodcast run ")).ok()
+        let .Some(at) = (if toggles.is_some() { toggles } else { runs }) else { continue }
+        let rest: Vec<str> = line[at + (if toggles.is_some() { 17 } else { 14 })..line.len()].clone().replace("\"", " ").replace("'", " ").replace(")", " ").split(" ")
         let page = if rest[0] == "killer" { "processes" } else { rest[0].clone() }
         let before = line[0..at].clone()
         let quoted: Vec<str> = before.replace("'", "\"").split("\"")

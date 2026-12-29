@@ -71,6 +71,7 @@ priv fn commands() -> Vec<Item> {
         Item { id: "layouts", title: bloodcast.arrange.SECTION, subtitle: "Navigation", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:part-0-0-60-120:window", words: "window management tile snap halves thirds quarters resize" },
         Item { id: "snippets", title: "Search Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:snippet" },
         Item { id: "snippet-new", title: "Create Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:plus:snippet" },
+        Item { id: "snippet-save", title: "Save Selection as Snippet", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Save Snippet", icon: "glyph:plus:snippet", words: "selected highlighted text marked" },
         Item { id: "snippets-import", title: "Import Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Open Command", icon: "glyph:import" },
         Item { id: "snippets-export", title: "Export Snippets", subtitle: "Snippets", kind: "Command", section: "Commands", verb: "Export", icon: "glyph:export" },
         Item { id: "notes", title: "Notes", subtitle: "Notes", kind: "Command", section: "Commands", verb: "Open Notes", icon: "glyph:note", words: "floating markdown" },

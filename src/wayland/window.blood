@@ -67,6 +67,8 @@ pub struct Window {
     /// A small window that stays while the person works elsewhere, at this place from the top and
     /// the right side of the screen.
     pub floating: bool = false
+    /// One that only says something: at the bottom, above everything, and never with the keyboard.
+    pub passing: bool = false
     pub top: i32 = 0
     pub right: i32 = 0
     priv socket: Socket
@@ -507,7 +509,7 @@ priv fn Window.hear_pointer(mut w: Window, mut m: Message) {
 priv fn Window.layer(mut w: Window, name: str) -> Layer {
     let l = Layer { surface: w.id(), role: w.id(), viewport: w.id() }
     w.socket.request(w.compositor, 0, [.U(l.surface)])
-    w.socket.request(w.layers, 0, [.U(l.role), .U(l.surface), .U(0), .U(if w.floating { TOP } else { OVERLAY }), .S(name.clone())])
+    w.socket.request(w.layers, 0, [.U(l.role), .U(l.surface), .U(0), .U(if w.floating && !w.passing { TOP } else { OVERLAY }), .S(name.clone())])
     w.socket.request(w.viewporter, 1, [.U(l.viewport), .U(l.surface)])
     // Ignore the space bars reserve.
     w.socket.request(l.role, 2, [.I(-1)])
@@ -552,11 +554,15 @@ pub fn Window.show(mut w: Window, wide: i32, high: i32, margin: i32) -> bool nee
         w.socket.request(w.outside.role, 1, [.U(15)])
         w.socket.request(w.outside.surface, 6, [])
     }
-    w.panel = w.layer(if w.floating { "bloodcast-notes" } else { "bloodcast" })
+    w.panel = w.layer(if w.passing { "bloodcast-pill" } else if w.floating { "bloodcast-notes" } else { "bloodcast" })
     w.socket.request(w.panel.role, 0, [.U(wide.to_u32()), .U(high.to_u32())])
     // A floating window gets the keyboard as it appears, and gives it up to a click elsewhere.
-    w.socket.request(w.panel.role, 4, [.U(if w.floating { KEYBOARD_ON_CLICK } else { KEYBOARD_EXCLUSIVE })])
-    if w.floating {
+    w.socket.request(w.panel.role, 4, [.U(if w.passing { 0 } else if w.floating { KEYBOARD_ON_CLICK } else { KEYBOARD_EXCLUSIVE })])
+    if w.passing {
+        // The middle of the bottom edge.
+        w.socket.request(w.panel.role, 1, [.U(2)])
+        w.socket.request(w.panel.role, 3, [.I(0), .I(0), .I(64 - margin), .I(0)])
+    } else if w.floating {
         // The top right corner.
         w.socket.request(w.panel.role, 1, [.U(9)])
         w.put(margin)

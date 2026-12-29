@@ -32,6 +32,8 @@ pub fn main() -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Env, 
                 let which = std.sys.Env.arg(1) ?? ""
                 if bloodcast.sys.control_send("bloodcast-notes", 'x', which) { 0 } else { bloodcast.notes.serve(which) }
             }
+            // Our own note about something saved, started by us.
+            "pill" => bloodcast.snippets.show_pill(std.sys.Env.arg(1) ?? "")
             "toggle" | "show" => {
                 let page = std.sys.Env.arg(1) ?? ""
                 let letter: u8 = match page {
@@ -136,6 +138,10 @@ priv struct App {
     /// nothing moves.
     unsaved: bool = false
     quit: bool = false
+    /// The name and text of the snippet saved last, and until when the same key takes it back.
+    saved_name: str = ""
+    saved_text: str = ""
+    saved_until: u64 = 0
 }
 
 priv struct Returning { program: bloodcast.sources.Program, until: u64 }
@@ -362,6 +368,10 @@ priv fn App.follow_keys(mut a: App) needs { Host } {
 
 /// Do what Enter does on an item, opening the panel only if there is something to see.
 priv fn App.run_id(mut a: App, id: str) needs { Host } {
+    if id == "snippet-save" || id == "snippet-unsave" {
+        a.save_marked(id == "snippet-unsave")
+        return
+    }
     if !a.open {
         let _ = a.prepare()
     }
@@ -442,7 +452,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     // The notes window needs a desktop with layers.
     if !(std.os.target() is .Linux) || a.window.panel_x.on() {
-        items.retain(|i| !i.id.starts_with("notes") && i.id != "note-new" && i.id != "note-daily")
+        items.retain(|i| !i.id.starts_with("notes") && i.id != "note-new" && i.id != "note-daily" && i.id != "snippet-save")
     } else {
         for n in bloodcast.notes.items() { items.push(n.clone()) }
     }
@@ -1145,6 +1155,11 @@ priv fn App.run(mut a: App, item: bloodcast.sources.Item) needs { Host } {
         a.switch_to(item.id[7..item.id.len()].clone())
         return
     }
+    if item.id == "snippet-save" {
+        a.usage.add(item.id, seconds(), hour())
+        a.save_marked(false)
+        return
+    }
     if item.id.starts_with("snippet") {
         a.usage.add(item.id, seconds(), hour())
         a.launcher.now = seconds()
@@ -1265,6 +1280,52 @@ priv fn App.use_clip(mut a: App, id: str, paste: bool) needs { Host } {
 }
 
 // ---- snippets
+
+/// Save the text highlighted in any window, or take back what was saved last.
+priv fn App.save_marked(mut a: App, back: bool) needs { Host } {
+    if !(std.os.target() is .Linux) || a.window.panel_x.on() {
+        std.sys.Stdio.eprintln("bloodcast: saving the selection needs a Wayland desktop with layers")
+        return
+    }
+    // The rows of an open page count on the library as it is.
+    if a.open {
+        a.launcher.clear()
+        a.hide()
+    }
+    let marked = a.window.marked_text()
+    let (name, text) = (a.saved_name.clone(), a.saved_text.clone())
+    a.launcher.library = bloodcast.snippets.Library.load()
+    let again = std.sys.Clock.now() < a.saved_until && marked.trim() == text.trim()
+    if !name.is_empty() && (back || again) {
+        a.saved_name = ""
+        if a.launcher.library.take_back(name, text) {
+            a.note(if a.launcher.library.save() { bloodcast.snippets.pill_words("trash", false, "Removed") } else { bloodcast.snippets.pill_words("warning", false, UNREADABLE) })
+        }
+        return
+    }
+    if back { return }
+    a.note(match a.launcher.library.keep(marked, seconds()) {
+        .Nothing => bloodcast.snippets.pill_words("warning", false, "Select some text first")
+        .Known(i) => {
+            let s = a.launcher.library.list[i].clone()
+            bloodcast.snippets.pill_words(s.icon(), false, if s.group.is_empty() { "Already saved as ${s.name}" } else { "Already in ${s.group}" })
+        }
+        .New(i) => {
+            let s = a.launcher.library.list[i].clone()
+            if a.launcher.library.save() {
+                a.saved_name = s.name.clone()
+                a.saved_text = s.text.clone()
+                a.saved_until = std.sys.Clock.now() + bloodcast.snippets.STAY_MS * 1_000_000
+                bloodcast.snippets.pill_words(s.icon(), true, if s.group.is_empty() { "Saved as ${s.name}" } else { "Saved to ${s.group}" })
+            } else {
+                bloodcast.snippets.pill_words("warning", false, UNREADABLE)
+            }
+        }
+    })
+}
+
+/// A few words at the bottom of the screen, over whatever is open.
+priv fn App.note(a: App, words: str) needs { Host } { launch([std.sys.Fs.read_link("/proc/self/exe") ?? "bloodcast", "pill", words.clone()]) }
 
 priv const UNREADABLE: str = "snippets.json has a mistake in it, so nothing was saved"
 
