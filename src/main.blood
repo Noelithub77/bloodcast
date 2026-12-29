@@ -451,7 +451,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     }
     if s.show_snippets {
         for n in a.launcher.library.list {
-            items.push(bloodcast.sources.Item { id: "snip:${n.name}", title: n.name.clone(), subtitle: n.keyword.clone(), kind: "Snippet", section: "Snippets", verb: "Paste", icon: "glyph:snippet", words: "${n.keyword} ${n.group}", quiet: true })
+            items.push(bloodcast.sources.Item { id: "snip:${n.name}", title: n.name.clone(), subtitle: n.keyword.clone(), kind: "Snippet", section: "Snippets", verb: "Paste", icon: "glyph:${n.icon()}", words: "${n.keyword} ${n.group}", quiet: true })
         }
     }
     items

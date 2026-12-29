@@ -117,3 +117,11 @@ test "changing a snippet keeps its group, which stays open on it" {
     assert l.key(RETURN, bloodcast.wayland.CTRL, "") == .Save("Snippet Updated")
     assert l.library.list[0].group == "Email" && l.view.rows[l.view.selected].title == "a@x.org"
 }
+
+test "a group has the icon of its snippets only while they are all alike" {
+    let l = mails()
+    assert l.view.rows[0].icon == "quiet:mail"
+    l.library.list[2].text = "https://x.org"
+    l.show_snippets()
+    assert l.view.rows[0].icon == "quiet:layers"
+}

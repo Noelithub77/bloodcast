@@ -1,0 +1,23 @@
+namespace bloodcast.snippets
+
+priv fn kind(name: str, text: str) -> str { Snippet { name: name.clone(), text: text.clone() }.kind() }
+
+test "an address is an email, but not a text, a server or a template that has an @" {
+    assert kind("me", " first.last+tag@mail.example.org\n") == "Email"
+    for text in ["write to a@x.org", "git@github.com:a/b", "https://a@x.org/b", "a@localhost", "@x.org", "a@b@x.org", "{clipboard}@x.org", "a@x.org\nb@x.org"] {
+        assert kind("me", text) != "Email"
+    }
+}
+
+test "bare digits are a phone only when the name says so" {
+    assert kind("Mobile no.", "5550101234") == "Phone"
+    assert kind("home", "+1 (555) 010-1234") == "Phone"
+    assert kind("account", "5550101234") == "Text"
+    assert kind("phone", "12") == "Text"
+}
+
+test "a secret is known by a whole word of its name" {
+    assert kind("Some API key", "abc123") == "Secret"
+    assert kind("keyboard", "abc123") == "Text"
+    assert kind("key points", "one and two") == "Text"
+}

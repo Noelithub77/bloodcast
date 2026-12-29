@@ -14,21 +14,25 @@ pub fn Launcher.add_snippets(mut l: Launcher, order: Vec<u64>, folded: bool) {
         if l.last_heading() == heading { heading = "" }
         if !folded || s.group.is_empty() {
             l.found.push(i)
-            l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:snippet", title: s.name, kind: s.keyword })
+            l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:${s.icon()}", title: s.name, kind: s.keyword })
             continue
         }
         done.push(s.group.clone())
         let inside: Vec<u64> = []
         for k in order { if l.library.list[k].group == s.group { inside.push(k) } }
         inside.sort()
+        // The icon of what is inside, when all of it is alike.
+        let icon = s.icon()
+        for k in inside { if icon != l.library.list[k].icon() { icon = "layers" } }
+        if icon == "snippet" { icon = "layers" }
         let open = l.opened == s.group
         l.found.push(SNIPPET_GROUP + i)
-        l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:layers", title: s.group.clone(), kind: "${inside.len()}", group: if open { "open" } else { "closed" } })
+        l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:$icon", title: s.group.clone(), kind: "${inside.len()}", group: if open { "open" } else { "closed" } })
         if !open { continue }
         for k in 0..inside.len() {
             let one = l.library.list[inside[k]].clone()
             l.found.push(inside[k])
-            l.view.rows.push(bloodcast.draw.Row { icon: "quiet:snippet", title: one.name, kind: one.keyword, inside: if k + 1 == inside.len() { "last" } else { "more" } })
+            l.view.rows.push(bloodcast.draw.Row { icon: "quiet:${one.icon()}", title: one.name, kind: one.keyword, inside: if k + 1 == inside.len() { "last" } else { "more" } })
         }
     }
 }

@@ -1,0 +1,51 @@
+/// What a snippet holds, worked out from its text so that nobody has to set an icon.
+namespace bloodcast.snippets
+
+/// Email, Link, Phone, Secret or Text.
+pub fn Snippet.kind(s: Snippet) -> str {
+    let t = s.text.trim().clone()
+    if t.is_empty() || t.contains("\n") { return "Text" }
+    // Ten digits may as well be an account, so without a "+" the name has to say it.
+    if is_number(t) && (t.starts_with("+") || s.named(["mobile", "mob", "phone", "tel", "telephone", "whatsapp"])) { return "Phone" }
+    if t.contains(" ") || t.contains("\t") { return "Text" }
+    if t.starts_with("http://") || t.starts_with("https://") { return "Link" }
+    if is_email(t) { return "Email" }
+    if s.named(["password", "passcode", "passphrase", "secret", "token", "key"]) { "Secret" } else { "Text" }
+}
+
+/// The name of its icon in `src/draw/shapes.blood`.
+pub fn Snippet.icon(s: Snippet) -> str {
+    match s.kind() {
+        "Email" => "mail"
+        "Link" => "globe"
+        "Phone" => "phone"
+        "Secret" => "key"
+        _ => "snippet"
+    }
+}
+
+/// Whether the name has one of these as a whole word, so "keyboard" is no key.
+priv fn Snippet.named(s: Snippet, any: Vec<str>) -> bool {
+    for w in s.name.lower().replace(".", " ").replace("-", " ").replace("_", " ").replace(":", " ").split(" ") {
+        if any.contains(w) { return true }
+    }
+    false
+}
+
+priv fn is_email(t: str) -> bool {
+    let p: Vec<str> = t.split("@")
+    if p.len() != 2 || p[0].is_empty() { return false }
+    for c in ["{", "}", "/", ":", "<", ">", "(", ")", ",", ";", "\"", "="] {
+        if t.contains(c) { return false }
+    }
+    p[1].contains(".") && !p[1].starts_with(".") && !p[1].ends_with(".") && !p[1].contains("..")
+}
+
+priv fn is_number(t: str) -> bool {
+    let digits: u64 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b >= '0' && b <= '9' { digits += 1 } else if !(b == ' ' || b == '-' || b == '(' || b == ')' || (b == '+' && i == 0)) { return false }
+    }
+    digits >= 7 && digits <= 15
+}

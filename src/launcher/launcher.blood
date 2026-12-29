@@ -814,6 +814,8 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
         }
         0xff08 if l.view.field.text.is_empty() && !(l.page is .Root) => return l.back()
         LEFT | RIGHT if held == 0 && l.view.grid => return l.step(sym == RIGHT, 1)
+        // Through the tabs, once the caret has nowhere left to go.
+        LEFT | RIGHT if held == 0 && !l.view.tabs.is_empty() && l.at_edge(sym == RIGHT) => return l.next_choice(sym == LEFT)
         UP | DOWN if held == 0 && l.view.grid => {
             let to = l.view.beside(sym == DOWN)
             if to == l.view.selected { return .None }
@@ -854,6 +856,12 @@ pub fn Launcher.key(mut l: Launcher, sym: u32, mods: u32, typed: str) -> Act {
     if l.view.field.text != was { l.recalled = 0 }
     if !typed.is_empty() { l.to_sidebar(false) }
     l.edited(done)
+}
+
+/// Whether the caret is at the end of what was typed, or at its start, with nothing selected.
+priv fn Launcher.at_edge(l: Launcher, end: bool) -> bool {
+    let f = l.view.field.clone()
+    f.selected().is_empty() && f.caret == (if end { f.text.len() } else { 0 })
 }
 
 // ---- pointer

@@ -30,3 +30,19 @@ test "a page opened straight from the settings or the emoji shows nothing of the
     l.show_clips()
     assert !l.view.grid
 }
+
+test "Left and Right turn the tabs of the killer, but first move through what was typed" {
+    let l = Launcher.new()
+    l.show_programs()
+    let _ = l.key(LEFT, 0, "")
+    assert l.view.tab == l.view.tabs.len() - 1
+    let _ = l.key(RIGHT, 0, "")
+    assert l.view.tab == 0
+    let _ = l.key(0, 0, "ab")
+    let _ = l.key(LEFT, 0, "")
+    assert l.view.tab == 0 && l.view.field.caret == 1
+    let _ = l.key(RIGHT, 0, "")
+    assert l.view.tab == 0
+    let _ = l.key(RIGHT, 0, "")
+    assert l.view.tab == 1 && l.view.field.text == "ab"
+}

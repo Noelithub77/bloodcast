@@ -98,6 +98,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - A command shows the keys that open it. Hyprland does not say what a key set from Lua runs, so `src/sys/bindings.blood` reads its files for that and asks it only which keys exist.
 - **[chosen]** Convergence is the theme of whoever chose none, also on Omarchy.
 - **[chosen]** Snippets are filled in from their own page, opened with a key such as Alt+Shift+Space. Those of one `group` are one entry that unfolds. Each stays a snippet of its own, so keywords, pins and older files keep working.
+- The icon of a snippet follows from what it holds: an email address, a link, a phone number or a secret (`src/snippets/kinds.blood`). A group takes the icon its snippets share.
 
 ## Services
 

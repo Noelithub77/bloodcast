@@ -138,7 +138,7 @@ pub fn Launcher.describe(mut l: Launcher) {
         return
     }
     let s = l.library.list[l.found[l.view.selected]].clone()
-    let facts: Vec<(str, str)> = [("Name", s.name), ("Content Type", "Text")]
+    let facts: Vec<(str, str)> = [("Name", s.name.clone()), ("Content Type", s.kind())]
     if !s.keyword.is_empty() {
         facts.push(("Keyword", s.keyword))
     }

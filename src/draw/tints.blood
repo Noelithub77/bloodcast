@@ -6,8 +6,8 @@ namespace bloodcast.draw
 priv const TINTS: str = "red|paste text power logout trash warning
 orange|pulse snippet import export speaker layers
 yellow|up refresh folder smile star bolt reset
-green|plug play lock check shield database
-blue|search find file globe open wifi window link cloud docker network
+green|key phone plug play lock check shield database
+blue|mail search find file globe open wifi window link cloud docker network
 purple|bluetooth menu command moon image wallpaper screen
 magenta|note pencil drop microphone"
 
