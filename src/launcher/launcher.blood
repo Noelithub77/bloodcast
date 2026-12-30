@@ -188,6 +188,7 @@ pub fn Launcher.search(mut l: Launcher) {
             }
         }
     }
+    if l.found.is_empty() && l.page is .Snippets { l.offer_new() }
     l.add_group()
     l.view.scroll = 0
     l.pick(0)

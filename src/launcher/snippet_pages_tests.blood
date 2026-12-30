@@ -139,3 +139,22 @@ test "the marked text can be saved from a group and an empty list, but only wher
     l.show_snippets()
     assert l.key(0xff63, bloodcast.wayland.SUPER, "") == .Do { action: "run", id: "snippet-save" }
 }
+
+test "a search in vain offers a new snippet with what was typed, which no key can delete" {
+    let l = mails()
+    let _ = l.key(0, 0, "zz@new.org")
+    assert names(l) == "Create Snippet"
+    let _ = l.key('d', bloodcast.wayland.CTRL, "")
+    assert l.view.confirm.is_none() && l.library.list.len() == 3
+    let _ = l.key(RETURN, 0, "")
+    assert l.key(RETURN, bloodcast.wayland.CTRL, "") == .Save("Snippet Created")
+    assert l.library.list[3].name == "zz@new.org" && l.library.list[3].text == "zz@new.org"
+}
+
+test "a new snippet starts empty while the search still finds something" {
+    let l = mails()
+    let _ = l.key(0, 0, "lab")
+    let _ = l.key('n', bloodcast.wayland.CTRL, "")
+    let .Some(f) = l.view.form.clone() else { assert false; return }
+    assert f.fields[0].field.text.is_empty() && f.fields[1].field.text.is_empty()
+}

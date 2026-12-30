@@ -135,6 +135,7 @@ pub fn Painter.detail(mut p: Painter, d: Detail) needs { Disk } {
         p.names(d.names, left, wide)
         return
     }
+    if d.text.is_empty() && d.picture.is_empty() && d.facts.is_empty() { return }
     let info = bottom - 38 - FACT * d.facts.len().to_i32()
     p.clip(HEADER + 1, info)
     let lines = if d.picture.is_empty() { p.wrap(d.text, 14.0, wide.to_f32(), 24) } else { [] }

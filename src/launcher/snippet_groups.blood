@@ -38,6 +38,21 @@ pub fn Launcher.add_snippets(mut l: Launcher, order: Vec<u64>, folded: bool) {
     }
 }
 
+/// Instead of "No Results", what Enter does then. The row stands for no snippet, so `found` stays empty.
+pub fn Launcher.offer_new(mut l: Launcher) {
+    l.view.rows.push(bloodcast.draw.Row { icon: "quiet:plus", title: "Create Snippet", kind: "" })
+}
+
+/// A new snippet with what was searched for in vain: as its name, and as its text when it is an address, a link or a number.
+pub fn Launcher.sought(l: Launcher) -> bloodcast.snippets.Snippet {
+    let s = bloodcast.snippets.Snippet { name: "", text: "" }
+    if !l.found.is_empty() { return s }
+    s.name = l.view.field.text.trim().clone()
+    s.text = s.name.clone()
+    if s.kind() == "Text" || s.kind() == "Secret" { s.text = "" }
+    s
+}
+
 /// Where the domain starts in the name of an address, or 0.
 priv fn domain_at(s: bloodcast.snippets.Snippet) -> u64 { if s.kind() == "Email" { (try s.name.find("@")).ok() ?? 0 } else { 0 } }
 

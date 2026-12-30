@@ -168,7 +168,7 @@ pub fn Launcher.said_date(l: Launcher, seconds: u64) -> str {
 pub fn Launcher.snippet_act(mut l: Launcher, action: str, at: u64) -> Act {
     match action {
         "snippet-new" => {
-            l.write(.None, bloodcast.snippets.Snippet { name: "", text: "" })
+            l.write(.None, l.sought())
             return .Redraw
         }
         "snippets-import" => {
