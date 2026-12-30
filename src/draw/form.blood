@@ -110,6 +110,9 @@ pub struct Detail {
     pub picture: str = ""
     /// Shown as a page of its own: a large icon, a title, `text` below it, then the facts.
     pub head: Option<Head> = .None
+    /// Names in rows like those of the list beside them, each with where its dim end starts, in place of
+    /// everything else.
+    pub names: Vec<(str, u64)> = []
     /// The last lines of a program's output, in place of everything else.
     pub log: Vec<str> = []
 }
@@ -126,6 +129,10 @@ pub fn Painter.detail(mut p: Painter, d: Detail) needs { Disk } {
     }
     if d.head is .Some(h) {
         p.head(h, d)
+        return
+    }
+    if !d.names.is_empty() {
+        p.names(d.names, left, wide)
         return
     }
     let info = bottom - 38 - FACT * d.facts.len().to_i32()
@@ -151,6 +158,19 @@ pub fn Painter.detail(mut p: Painter, d: Detail) needs { Disk } {
         let most = (wide - 130).to_f32()
         let w = p.width(value, 13.5, 400)
         p.text(value, (left + wide).to_f32() - (if w > most { most } else { w }), cy, 13.5, 400, p.look.text, most)
+    }
+}
+
+/// As many names as there is room for, then how many more there are.
+priv fn Painter.names(mut p: Painter, names: Vec<(str, u64)>, left: i32, wide: i32) needs { Disk } {
+    let fit = ((LIST_HEIGHT - EDGE) / ROW).to_u64()
+    let shown = if names.len() > fit { fit - 1 } else { names.len() }
+    for i in 0..shown {
+        let (name, dim) = names[i].clone()
+        p.title(name, dim, left.to_f32(), HEADER + EDGE + i.to_i32() * ROW + ROW / 2, p.look.text, wide.to_f32())
+    }
+    if shown < names.len() {
+        p.text("${names.len() - shown} more", left.to_f32(), HEADER + EDGE + shown.to_i32() * ROW + ROW / 2, 14.5, 400, p.look.muted, 0.0)
     }
 }
 

@@ -11,10 +11,11 @@ pub fn Launcher.add_snippets(mut l: Launcher, order: Vec<u64>, folded: bool) {
         let s = l.library.list[i].clone()
         let heading = if s.pinned { "Pinned" } else { "Snippets" }
         if done.contains(s.group) { continue }
-        if l.last_heading() == heading { heading = "" }
+        // Without pinned ones there is nothing to tell apart.
+        if l.last_heading() == heading || (!s.pinned && l.last_heading().is_empty()) { heading = "" }
         if !folded || s.group.is_empty() {
             l.found.push(i)
-            l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:${s.icon()}", title: s.name, kind: s.keyword })
+            l.view.rows.push(bloodcast.draw.Row { heading, icon: "quiet:${s.icon()}", title: s.name.clone(), dim: domain_at(s), kind: "", word: s.keyword })
             continue
         }
         done.push(s.group.clone())
@@ -32,10 +33,13 @@ pub fn Launcher.add_snippets(mut l: Launcher, order: Vec<u64>, folded: bool) {
         for k in 0..inside.len() {
             let one = l.library.list[inside[k]].clone()
             l.found.push(inside[k])
-            l.view.rows.push(bloodcast.draw.Row { icon: "quiet:${one.icon()}", title: one.name, kind: one.keyword, inside: if k + 1 == inside.len() { "last" } else { "more" } })
+            l.view.rows.push(bloodcast.draw.Row { icon: "quiet:${one.icon()}", title: one.name.clone(), dim: domain_at(one), kind: "", word: one.keyword, inside: if k + 1 == inside.len() { "last" } else { "more" } })
         }
     }
 }
+
+/// Where the domain starts in the name of an address, or 0.
+priv fn domain_at(s: bloodcast.snippets.Snippet) -> u64 { if s.kind() == "Email" { (try s.name.find("@")).ok() ?? 0 } else { 0 } }
 
 /// The group whose row is selected, or empty.
 pub fn Launcher.on_group(l: Launcher) -> str {
@@ -76,13 +80,9 @@ pub fn Launcher.turn_group(mut l: Launcher) -> Act {
 
 /// What is in a group, shown beside its row.
 pub fn Launcher.describe_group(mut l: Launcher, group: str) {
-    let names = ""
-    let n: u64 = 0
+    let names: Vec<(str, u64)> = []
     for s in l.library.list {
-        if s.group == group {
-            names = if names.is_empty() { s.name.clone() } else { "$names\n${s.name}" }
-            n += 1
-        }
+        if s.group == group { names.push((s.name.clone(), domain_at(s))) }
     }
-    l.view.detail = .Some(bloodcast.draw.Detail { text: names, facts: [("Name", group.clone()), ("Snippets", "$n")] })
+    l.view.detail = .Some(bloodcast.draw.Detail { text: "", names })
 }

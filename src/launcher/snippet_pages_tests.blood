@@ -125,3 +125,17 @@ test "a group has the icon of its snippets only while they are all alike" {
     l.show_snippets()
     assert l.view.rows[0].icon == "quiet:layers"
 }
+
+test "the marked text can be saved from a group and an empty list, but only where the desktop can" {
+    let l = mails()
+    l.bound.insert("snippet-save", "Super Insert")
+    assert l.key(0xff63, bloodcast.wayland.SUPER, "") == .None
+    l.open([bloodcast.sources.Item { id: "snippet-save", title: "Save", kind: "Command", section: "Commands", verb: "Save" }], [0], [])
+    l.show_snippets()
+    // Insert is not the letter it starts with.
+    assert l.key('i', bloodcast.wayland.SUPER, "") == .None
+    assert l.key(0xff63, bloodcast.wayland.SUPER, "") == .Do { action: "run", id: "snippet-save" }
+    l.library.list = []
+    l.show_snippets()
+    assert l.key(0xff63, bloodcast.wayland.SUPER, "") == .Do { action: "run", id: "snippet-save" }
+}

@@ -135,6 +135,28 @@ pub fn Painter.caps(mut p: Painter, keys: str, right: f32, cy: i32) -> f32 needs
     x + 4.0
 }
 
+/// One word on a cap that ends at `right`. Returns where it starts.
+priv fn Painter.word(mut p: Painter, word: str, right: f32, cy: i32) -> f32 needs { Disk } {
+    if word.is_empty() { return right }
+    let w = p.width(word, 11.5, 500)
+    let x = (right - w - 13.0).to_i32()
+    p.box(x, cy - 11, (w + 13.0).to_i32(), 22, 6, p.look.cap)
+    p.text(word, x.to_f32() + 6.5, cy, 11.5, 500, p.look.soft, 0.0)
+    x.to_f32()
+}
+
+/// A title whose end from `dim` on is less important, such as the domain of an address; 0 for none.
+pub fn Painter.title(mut p: Painter, s: str, dim: u64, x: f32, cy: i32, color: u32, room: f32) needs { Disk } {
+    if dim == 0 {
+        p.text(s, x, cy, 14.5, 500, color, room)
+        return
+    }
+    let first = s[0..dim].clone()
+    p.text(first, x, cy, 14.5, 500, color, room)
+    let w = p.width(first, 14.5, 500)
+    if w + 24.0 < room { p.text(s[dim..s.len()].clone(), x + w, cy, 14.5, 400, p.look.muted, room - w) }
+}
+
 /// An edited line `room` wide: its text or else `hint`, the selection, and the caret if `live`.
 pub fn Painter.input(mut p: Painter, f: bloodcast.edit.Field, hint: str, x: f32, cy: i32, room: f32, size: f32, live: bool) needs { Disk } {
     if f.text.is_empty() {
@@ -359,10 +381,10 @@ priv fn Painter.row(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk } 
     }
     let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
     let left: f32 = 55.0
-    let end = if r.keys.is_empty() { right } else { p.caps(r.keys, right - 12.0, cy) }
+    let end = if !r.word.is_empty() { p.word(r.word, right, cy) } else if r.keys.is_empty() { right } else { p.caps(r.keys, right - 12.0, cy) }
     let title = p.width(r.title, 14.5, 500)
     let room = end - (if !r.light.is_empty() { 40.0 } else if r.mark.is_empty() { 24.0 } else { 44.0 }) - left
-    p.text(r.title, left, cy, 14.5, 500, p.look.text, room)
+    p.title(r.title, r.dim, left, cy, p.look.text, room)
     if !r.alias.is_empty() && title + 90.0 < room {
         let w = p.width(r.alias, 11.5, 500)
         p.box((left + title + 10.0).to_i32(), cy - 10, (w + 13.0).to_i32(), 20, 6, p.look.cap)
@@ -398,8 +420,8 @@ priv fn Painter.entry(mut p: Painter, r: Row, top: i32, wide: i32) needs { Disk 
     let x = INSET + ENTRY_IN + 12
     p.glyph(r.icon.replace("quiet:", ""), x, cy - 8, 16, p.look.soft)
     let left = (x + 28).to_f32()
-    let right = (wide - 20).to_f32() - p.width(r.kind, 14.0, 400)
-    p.text(r.title, left, cy, 14.5, 500, if r.off { p.look.muted } else { p.look.text }, right - left - 24.0)
+    let right = p.word(r.word, (wide - 20).to_f32() - p.width(r.kind, 14.0, 400), cy)
+    p.title(r.title, r.dim, left, cy, if r.off { p.look.muted } else { p.look.text }, right - left - (if r.word.is_empty() { 24.0 } else { 12.0 }))
     let title = p.width(r.title, 14.5, 500)
     if !r.subtitle.is_empty() && left + title + 60.0 < right {
         p.text(r.subtitle, left + title + 10.0, cy, 14.0, 400, p.look.muted, right - left - title - 34.0)

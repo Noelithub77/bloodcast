@@ -176,6 +176,7 @@ pub fn Launcher.snippet_act(mut l: Launcher, action: str, at: u64) -> Act {
             return .Redraw
         }
         "snippet-group" => return l.turn_group()
+        "snippet-save" => return .Do { action: "run", id: "snippet-save" }
         _ => {}
     }
     if at >= l.library.list.len() {

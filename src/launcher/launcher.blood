@@ -350,7 +350,7 @@ pub fn Launcher.add(mut l: Launcher, at: u64, section: str) {
         live: !i.open.is_empty()
         group: if i.tray.is_empty() { "" } else { "closed" }
         alias: l.settings.aliases.get(i.id) ?? ""
-        keys: l.settings.hotkeys.get(i.id) ?? (l.bound.get(i.id) ?? "")
+        keys: l.keys_of(i.id)
     })
 }
 
@@ -448,6 +448,22 @@ priv fn Launcher.section(mut l: Launcher, down: bool) -> Act {
 
 // ---- actions
 
+/// The keys that do this from anywhere, or empty.
+priv fn Launcher.keys_of(l: Launcher, id: str) -> str { l.settings.hotkeys.get(id) ?? (l.bound.get(id) ?? "") }
+
+/// Saving the text marked in another window, after making a snippet by hand, where the desktop can.
+priv fn Launcher.offer_save(l: Launcher, list: Vec<Action>) -> Vec<Action> {
+    let out = list.clone()
+    if l.item("snippet-save").is_none() { return out }
+    for i in 0..out.len() {
+        if out[i].id == "snippet-new" {
+            let _ = out.insert(i + 1, Action { id: "snippet-save", title: "Save Selection as Snippet", icon: "snippet", keys: l.keys_of("snippet-save") }) ?? ()
+            break
+        }
+    }
+    out
+}
+
 /// Everything that can be done with the selected item.
 priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
     if l.page is .Snippets {
@@ -457,11 +473,11 @@ priv fn Launcher.possible(l: Launcher) -> Vec<Action> {
             let rest = snippet_actions(false, false)
             let _ = rest.insert(0, Action { id: "snippet-group", title: if group == l.opened { "Close Group" } else { "Open Group" }, icon: "layers", keys: "↵" }) ?? ()
             rest[1].divider = true
-            return rest
+            return l.offer_save(rest)
         }
         let all = snippet_actions(some, some && l.library.list[l.found[l.view.selected]].pinned)
         if l.in_group() { let _ = all.insert(2, Action { id: "snippet-group", title: "Close Group", icon: "layers", keys: "Shift ↵" }) ?? () }
-        return all
+        return l.offer_save(all)
     }
     if l.page is .Updates {
         return l.update_actions()

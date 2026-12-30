@@ -27,6 +27,8 @@ pub struct Row {
     pub heading: str = ""
     pub icon: str = ""
     pub title: str
+    /// Where the less important end of the title starts, or 0.
+    pub dim: u64 = 0
     pub subtitle: str = ""
     pub kind: str
     /// It has a window open.
@@ -41,6 +43,8 @@ pub struct Row {
     pub alias: str = ""
     /// The keys that open it from anywhere, such as "Super K".
     pub keys: str = ""
+    /// What is typed anywhere to get it, on one cap at the right.
+    pub word: str = ""
     /// How an update of it goes, at the right: "done", "now", "failed", or empty.
     pub mark: str = ""
     /// A dot before `kind`: "on", "off", "busy", "bad", or empty.
