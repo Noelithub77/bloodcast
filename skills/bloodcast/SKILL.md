@@ -13,7 +13,7 @@ Bloodcast has no extension store and no plug-in runtime. To change it, change it
 
 ## Build and run
 
-Blood 0.0.23 is required, plus Clang.
+Blood 0.0.28 is required, plus Clang.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang
@@ -23,7 +23,7 @@ blood build bloodcast.main --release -o out/bloodcast
 out/bloodcast quit; out/bloodcast show
 ```
 
-A newer Blood on the machine refuses this older pin: set `BLOOD_TOOLCHAIN=0.0.23`. If `~/.cache/blood` is a link, Blood ignores it and then misses its packages: set `BLOOD_CACHE_DIR` to the folder it points to.
+If `~/.cache/blood` is a link, Blood ignores it and then misses its packages: set `BLOOD_CACHE_DIR` to the folder it points to.
 
 `show` keeps running, so start it detached. Read `blood guide language` and `blood guide traps` before writing Blood; do not guess its syntax.
 

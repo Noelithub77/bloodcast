@@ -7,7 +7,7 @@ A keyboard launcher for Linux, macOS and Windows, written in Blood, with Raycast
 - **Logo:** blood thrown like a comet, in `assets/icon.svg`. The same shape is the `mark` glyph in the search bar.
 - **Own code, GPL-3.0-only.** Do not copy code from other launchers. Third-party packages keep their own licence notices.
 - **Full Raycast parity** in layout, behaviour and shortcuts, with our own name, mark and icons. Raycast is the design, so new screens follow it rather than a mockup round.
-- **Blood 0.0.23, pinned.** Blood is pre-alpha and makes no compatibility promise.
+- **Blood 0.0.28, pinned.** Blood is pre-alpha and makes no compatibility promise.
 - **All Blood, no unsafe code.** No C files, no C libraries beyond libc, no `std.Unsafe`. We read keyboard layouts and fonts ourselves, with every read bounds-checked.
 - **No extension marketplace or runtime.** Anyone's agent extends or forks the source directly, guided by a skill in this repository.
 - **Snippets are plain, portable data** that agents can write, import and convert, with all of Raycast's placeholders.

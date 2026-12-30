@@ -13,7 +13,7 @@ Something only you need may be better in your own fork. [`skills/bloodcast/SKILL
 
 ## Set up
 
-You need Linux or Windows, [Blood](https://github.com/anomalyco/blood) 0.0.23 and Clang. Windows also needs the Visual Studio Build Tools.
+You need Linux or Windows, [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang. Windows also needs the Visual Studio Build Tools.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang

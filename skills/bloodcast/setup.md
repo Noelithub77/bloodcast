@@ -79,7 +79,7 @@ mkdir -p ~/.local/bin && install -m755 /tmp/bloodcast/bloodcast ~/.local/bin/blo
 
 ### From source
 
-Install Blood 0.0.23 from <https://github.com/anomalyco/blood> and read its skill, then follow "Build and run" in [`SKILL.md`](SKILL.md). Windows also needs LLVM and the Visual Studio Build Tools. Keep the person's copy in a folder of its own, or in a fork.
+Install Blood 0.0.28 from <https://github.com/anomalyco/blood> and read its skill, then follow "Build and run" in [`SKILL.md`](SKILL.md). Windows also needs LLVM and the Visual Studio Build Tools. Keep the person's copy in a folder of its own, or in a fork.
 
 ## 3. Make it theirs
 

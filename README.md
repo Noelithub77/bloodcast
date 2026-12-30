@@ -92,7 +92,7 @@ On Windows and macOS, start it and press `Alt Space`, which a Mac calls `Option 
 | Windows 11 | Tried on ARM. No tray menus, window layouts or notes. Not signed, so Windows may warn |
 | macOS 15 and 26 | New, and tried only on GitHub's Macs. No tray menus, window layouts, notes, dead keys or input methods. Not signed, so macOS asks before it opens |
 
-To build it yourself you need Blood 0.0.23 and Clang:
+To build it yourself you need Blood 0.0.28 and Clang:
 
 ```sh
 blood pkg fetch
