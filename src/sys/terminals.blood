@@ -1,0 +1,17 @@
+/// Which windows are terminals, because those paste with other keys.
+namespace bloodcast.sys
+
+priv const TERMINALS: str = "foot footclient ghostty kitty alacritty wezterm wezterm-gui konsole yakuake ptyxis ptyxis-agent kgx tilix guake tilda terminator terminology urxvt rxvt st rio contour hyper tabby warp warp-terminal wave termite emacs"
+
+/// `class` is what the window calls itself and `program` the file that runs in it. A terminal opened
+/// for one tool often has the name of the tool, so either is enough.
+pub fn is_terminal(class: str, program: str) -> bool {
+    let known: Vec<str> = TERMINALS.split(" ")
+    for given in [class.clone(), program.clone()] {
+        let parts: Vec<str> = given.lower().split(if given.contains("/") { "/" } else { "." })
+        let name = parts[parts.len() - 1].clone()
+        // xterm, gnome-terminal-server, cosmic-term, xfce4-terminal.
+        if known.contains(name) || name.ends_with("term") || name.contains("terminal") { return true }
+    }
+    false
+}

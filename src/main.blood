@@ -1439,17 +1439,12 @@ priv fn App.use_clip(mut a: App, id: str, paste: bool) needs { Host } {
     let _ = a.window.press_paste(picture || pastes_with_v(), 0)
 }
 
-/// Whether the window in use is Firefox or made from it. Those miss about one in ten of our
-/// Shift+Inserts, and never Ctrl+V.
+/// Whether the window in use wants Ctrl+V. Programs made with egui know no Shift+Insert, and Firefox
+/// and its relatives miss some of ours. Terminals know nothing else, and get it when we cannot tell.
 priv fn pastes_with_v() -> bool needs { Host } {
     if !(std.os.target() is .Linux) { return false }
     let .Some(w) = bloodcast.sys.active_window() else { return false }
-    let class = w.class.lower()
-    if class == "zen" || class.starts_with("zen-") { return true }
-    for name in ["firefox", "zen_browser", "librewolf", "floorp", "waterfox", "thunderbird"] {
-        if class.contains(name) { return true }
-    }
-    false
+    !bloodcast.sys.is_terminal(w.class, std.sys.Fs.read_link("/proc/${w.pid}/exe") ?? "")
 }
 
 // ---- snippets

@@ -28,6 +28,7 @@ pub struct HyprWindow {
     pub title: str = ""
     pub mapped: bool = true
     pub hidden: bool = false
+    pub pid: i64 = 0
     /// 0 is the window in use, 1 the one before it.
     @std.Json(rename: "focusHistoryID") pub order: i64 = 0
 }

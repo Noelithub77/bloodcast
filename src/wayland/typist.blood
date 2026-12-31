@@ -15,9 +15,7 @@ xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; 
 };
 "
 
-/// Press Shift+Insert, which pastes text in terminals and everywhere else, and then Left `back`
-/// times. `with_v` presses Ctrl+V instead, for pictures: terminals would paste the
-/// highlighted text.
+/// Press Ctrl+V, or the Shift+Insert of terminals, and then Left `back` times.
 /// `false` when the compositor does not let us.
 pub fn Window.press_paste(mut w: Window, with_v: bool, back: u64) -> bool needs { System } {
     if std.os.target() is .Windows {
