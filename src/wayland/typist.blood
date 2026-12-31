@@ -16,20 +16,21 @@ xkb_symbols \"bloodcast\" { key <LCTL> { [ Control_L ] }; key <V> { [ v, V ] }; 
 "
 
 /// Press Shift+Insert, which pastes text in terminals and everywhere else, and then Left `back`
-/// times. Pictures need Ctrl+V: terminals would paste the highlighted text instead.
+/// times. `with_v` presses Ctrl+V instead, for pictures: terminals would paste the
+/// highlighted text.
 /// `false` when the compositor does not let us.
-pub fn Window.press_paste(mut w: Window, picture: bool, back: u64) -> bool needs { System } {
+pub fn Window.press_paste(mut w: Window, with_v: bool, back: u64) -> bool needs { System } {
     if std.os.target() is .Windows {
         return bloodcast.win32.press_paste(back)
     }
     if std.os.target() is .MacOs {
         return bloodcast.mac.press_paste(back)
     }
-    if w.panel_x.on() { return w.panel_x.press_paste(picture, back) }
+    if w.panel_x.on() { return w.panel_x.press_paste(with_v, back) }
     let .Some(board) = w.board() else { return false }
     // 1 is Shift, 4 is Ctrl.
-    w.socket.request(board, 2, [.U(if picture { 4 } else { 1 }), .U(0), .U(0), .U(0)])
-    w.tap(board, if picture { V_KEY } else { INSERT })
+    w.socket.request(board, 2, [.U(if with_v { 4 } else { 1 }), .U(0), .U(0), .U(0)])
+    w.tap(board, if with_v { V_KEY } else { INSERT })
     w.socket.request(board, 2, [.U(0), .U(0), .U(0), .U(0)])
     for _ in 0..back {
         w.tap(board, LEFT_KEY)

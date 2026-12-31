@@ -1436,7 +1436,20 @@ priv fn App.use_clip(mut a: App, id: str, paste: bool) needs { Host } {
     }
     let _ = a.window.settle()
     std.sys.Clock.sleep(std.time.millis(60))
-    let _ = a.window.press_paste(picture, 0)
+    let _ = a.window.press_paste(picture || pastes_with_v(), 0)
+}
+
+/// Whether the window in use is Firefox or made from it. Those miss about one in ten of our
+/// Shift+Inserts, and never Ctrl+V.
+priv fn pastes_with_v() -> bool needs { Host } {
+    if !(std.os.target() is .Linux) { return false }
+    let .Some(w) = bloodcast.sys.active_window() else { return false }
+    let class = w.class.lower()
+    if class == "zen" || class.starts_with("zen-") { return true }
+    for name in ["firefox", "zen_browser", "librewolf", "floorp", "waterfox", "thunderbird"] {
+        if class.contains(name) { return true }
+    }
+    false
 }
 
 // ---- snippets
@@ -1570,7 +1583,7 @@ priv fn App.use_snippet(mut a: App, text: str, answers: Vec<(str, str)>, paste: 
     // The window below needs a moment to get the keyboard back.
     let _ = a.window.settle()
     if over { std.sys.Clock.sleep(std.time.millis(60)) }
-    if a.window.press_paste(false, done.back) {
+    if a.window.press_paste(pastes_with_v(), done.back) {
         a.before = old
         a.before_id = old_id
         a.window.wake_in(700)

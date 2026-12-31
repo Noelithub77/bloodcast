@@ -147,7 +147,7 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 - `{calculator}` and `{browser-tab}` stay as written, and dates ignore `locale`.
 - `{selection}` is the highlighted text Wayland calls the primary selection. Some programs do not set it.
 
-Pasting puts the text on the clipboard, presses Shift+Insert through a virtual keyboard, and puts the old text back after 0.7 seconds.
+Pasting puts the text on the clipboard, presses Shift+Insert through a virtual keyboard (Ctrl+V for pictures and in Firefox and its relatives, which miss some of our Shift+Inserts), and puts the old text back after 0.7 seconds.
 
 ## Traps
 
