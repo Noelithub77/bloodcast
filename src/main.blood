@@ -105,6 +105,12 @@ priv struct App {
     shown_files: u64 = 0
     /// The tray has to be asked again, once the first picture is on the screen.
     look: bool = false
+    /// What was installed when we looked last. The panel opens with this, because reading hundreds
+    /// of files takes long when the disk is busy.
+    installed: Option<Installed> = .None
+    /// They have to be read again, and whether that is happening now.
+    stale: bool = true
+    reading: bool = false
     sample: bloodcast.sources.Sample = bloodcast.sources.Sample {}
     /// Programs that start again as soon as their old processes are gone.
     returning: Vec<Returning> = []
@@ -192,17 +198,24 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     let answers: std.sync.Channel<(str, str)> = std.sync.Channel.unbounded()
     let wanted: std.sync.Channel<bloodcast.files.Ask> = std.sync.Channel.unbounded()
     let found: std.sync.Channel<bloodcast.files.Batch> = std.sync.Channel.unbounded()
+    let looks: std.sync.Channel<Errand> = std.sync.Channel.unbounded()
+    let seen: std.sync.Channel<Seen> = std.sync.Channel.unbounded()
     let ended = scope {
+        // The real ones may not be read from beside the window.
+        let variables = std.sys.Env.snapshot()
+        let scout = fork { provide { std.sys.Env.Fixed(variables.clone()) } { run_errands(looks, seen) } }
         let reader = fork { bloodcast.files.answer(wanted, found) }
         let hand = fork { make_pictures(jobs, made) }
         let other = fork { run_scripts(asks, answers) }
-        let well = a.stay(jobs, made, asks, answers, wanted, found)
+        let well = a.stay(jobs, made, asks, answers, wanted, found, looks, seen)
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(asks)
         std.sync.Channel.close(wanted)
+        std.sync.Channel.close(looks)
         std.tasks.Task.join_ok(move hand)
         std.tasks.Task.join_ok(move other)
         std.tasks.Task.join_ok(move reader)
+        std.tasks.Task.join_ok(move scout)
         well
     }
     std.sync.Channel.release(move asks)
@@ -211,6 +224,8 @@ priv fn serve(open: u8, id: str) -> u8 needs { Host } {
     std.sync.Channel.release(move made)
     std.sync.Channel.release(move wanted)
     std.sync.Channel.release(move found)
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move seen)
     if !ended {
         std.sys.Stdio.eprintln("bloodcast: the compositor went away")
         return 1
@@ -225,6 +240,61 @@ priv fn make_pictures(jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync
         let next = (try std.sync.Channel.recv(jobs)).ok()
         let .Some(job) = next else { return }
         let _ = std.sync.Channel.send(made, bloodcast.draw.make(job))
+    }
+}
+
+/// What takes hundreds of files to find out.
+priv struct Installed {
+    apps: Vec<bloodcast.sources.Item> = []
+    projects: Vec<bloodcast.sources.Item> = []
+    notes: Vec<bloodcast.sources.Item> = []
+    themes: Vec<bloodcast.themes.Theme> = []
+}
+
+priv fn installed() -> Installed needs { bloodcast.sources.Disk } {
+    Installed {
+        apps: bloodcast.sources.apps()
+        projects: bloodcast.sources.projects()
+        notes: if std.os.target() is .Linux { bloodcast.notes.items() } else { [] }
+        themes: bloodcast.themes.load()
+    }
+}
+
+/// Work with the disk that the panel must never wait for.
+priv enum Errand {
+    /// See what is installed, and what runs too if this is true.
+    Look(bool)
+    /// Write down a habit: its name and its lines.
+    Write(str, str)
+}
+
+/// What is on the disk and, if that was asked for, what runs.
+priv struct Seen {
+    installed: Installed
+    running: bool
+    ports: Vec<(u64, u64)> = []
+    programs: Vec<bloodcast.sources.Program> = []
+}
+
+/// Does the errands in their order until there are no more.
+priv fn run_errands(looks: std.sync.Channel<Errand>, seen: std.sync.Channel<Seen>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    while true {
+        let next = (try std.sync.Channel.recv(looks)).ok()
+        let .Some(errand) = next else { return }
+        let running = match errand {
+            .Look(too) => too
+            .Write(name, text) => {
+                bloodcast.launcher.write_habit(name, text)
+                continue
+            }
+        }
+        let s = Seen { installed: installed(), running }
+        if running {
+            s.ports = linux_ports()
+            let sample = bloodcast.sources.Sample {}
+            s.programs = bloodcast.sources.linux_programs(mut sample, s.ports)
+        }
+        let _ = std.sync.Channel.send(seen, move s)
     }
 }
 
@@ -245,7 +315,7 @@ priv fn run_scripts(asks: std.sync.Channel<(str, str)>, answers: std.sync.Channe
 }
 
 /// `false` when the window is gone.
-priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>, asks: std.sync.Channel<(str, str)>, answers: std.sync.Channel<(str, str)>, wanted: std.sync.Channel<bloodcast.files.Ask>, found: std.sync.Channel<bloodcast.files.Batch>) -> bool needs { Host } {
+priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: std.sync.Channel<bloodcast.draw.Made>, asks: std.sync.Channel<(str, str)>, answers: std.sync.Channel<(str, str)>, wanted: std.sync.Channel<bloodcast.files.Ask>, found: std.sync.Channel<bloodcast.files.Batch>, looks: std.sync.Channel<Errand>, seen: std.sync.Channel<Seen>) -> bool needs { Host } {
     while !a.quit {
         a.follow_files(wanted, found)
         while std.sync.Channel.try_recv(made).ok() is .Some(m) {
@@ -260,6 +330,10 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
             }
             a.dirty = true
         }
+        while std.sync.Channel.try_recv(seen).ok() is .Some(s) {
+            a.reading = false
+            a.take_seen(s)
+        }
         for q in std.mem.take(mut a.launcher.questions) {
             a.asking += 1
             let _ = std.sync.Channel.send(asks, q.clone())
@@ -270,12 +344,21 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
         if a.open {
             for j in a.painter.pictures.next() { let _ = std.sync.Channel.send(jobs, j.clone()) }
         }
-        a.window.expecting = a.painter.pictures.waiting() || a.asking > 0 || a.finding
+        a.window.expecting = a.painter.pictures.waiting() || a.asking > 0 || a.finding || a.reading
         if a.unsaved && a.moved == 0 {
             a.save_settings()
         }
         if a.open && a.look && a.moved == 0 {
-            a.read_tray()
+            a.look = false
+            // On Linux the tray is asked together with the rest.
+            if std.os.target() is .Linux { a.stale = true } else { a.read_tray() }
+        }
+        a.write_habits(looks)
+        if a.stale && !a.reading && a.moved == 0 {
+            a.stale = false
+            a.reading = true
+            a.window.expecting = true
+            let _ = std.sync.Channel.send(looks, Errand.Look(a.open && std.os.target() is .Linux && a.launcher.letter() != 'p'))
         }
         if a.tidy && !a.open {
             a.tidy = false
@@ -287,7 +370,19 @@ priv fn App.stay(mut a: App, jobs: std.sync.Channel<bloodcast.draw.Job>, made: s
             a.launcher.seek()
         }
     }
+    a.write_habits(looks)
     true
+}
+
+priv fn App.write_habits(mut a: App, errands: std.sync.Channel<Errand>) needs { std.tasks.Tasks } {
+    if a.usage.unsaved {
+        a.usage.unsaved = false
+        let _ = std.sync.Channel.send(errands, Errand.Write("usage", a.usage.lines()))
+    }
+    if a.launcher.picks.unsaved {
+        a.launcher.picks.unsaved = false
+        let _ = std.sync.Channel.send(errands, Errand.Write("picks", a.launcher.picks.lines()))
+    }
 }
 
 /// Ask for the files the page needs now, and take in what was found.
@@ -337,6 +432,7 @@ priv fn App.show(mut a: App) needs { Host } {
     a.follow_keys()
     a.open = a.window.show(bloodcast.draw.WIDTH + 2 * m, bloodcast.draw.HEIGHT + 2 * m, m)
     a.look = true
+    a.stale = true
     a.dirty = true
     a.light_caret()
     let glass = a.launcher.material() == "glass" || a.launcher.material() == "acrylic"
@@ -375,6 +471,11 @@ priv fn App.run_id(mut a: App, id: str) needs { Host } {
     if !a.open {
         let _ = a.prepare()
     }
+    if a.launcher.item(id).is_none() && !a.open {
+        // It may be newer than what we remember.
+        a.installed = .None
+        let _ = a.prepare()
+    }
     let .Some(item) = a.launcher.item(id) else {
         std.sys.Stdio.eprintln("bloodcast: there is no item $id")
         return
@@ -390,7 +491,8 @@ priv fn App.run_id(mut a: App, id: str) needs { Host } {
 
 /// Read everything again. `false` when the settings have a mistake in them.
 priv fn App.prepare(mut a: App) -> bool needs { Host } {
-    // Read again on every opening, so that new apps and projects are there at once.
+    // A few small files are read again on every opening. Whatever takes more follows in the
+    // background, so nothing slow may be added here.
     let readable = a.read_settings()
     a.launcher.links = bloodcast.quicklinks.Links.load()
     a.launcher.library = bloodcast.snippets.Library.load()
@@ -410,15 +512,24 @@ priv fn App.prepare(mut a: App) -> bool needs { Host } {
     a.launcher.now = now_ns().to_u64() / 1_000_000_000
     a.favorites = bloodcast.launcher.Favorites.load()
     let weights = a.weigh(items)
-    a.launcher.themes = bloodcast.themes.load()
+    a.launcher.themes = bloodcast.themes.with_desktop(a.there().themes)
     a.launcher.in_front = bloodcast.sources.in_front(items, a.front)
     a.launcher.open(move items, move weights, a.favorites.ids)
     readable
 }
 
-priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
+/// What is installed as far as we know; read here only if nobody has looked yet.
+priv fn App.there(mut a: App) -> Installed needs { Host } {
+    if a.installed.clone() is .Some(known) { return known }
+    let fresh = installed()
+    a.installed = .Some(fresh.clone())
+    fresh
+}
+
+priv fn App.gather(mut a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     let s = a.launcher.settings.clone()
-    let items = bloodcast.sources.all(s.commands, s.web)
+    let there = a.there()
+    let items = bloodcast.sources.all(s.commands, s.web, there.apps, there.projects)
     // Other desktops do not tell which windows there are.
     if std.os.target() is .Linux && !bloodcast.sys.blurs() { items.retain(|i| i.id != "windows") }
     // Only Hyprland is asked to move them so far.
@@ -454,7 +565,7 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     if !(std.os.target() is .Linux) || a.window.panel_x.on() {
         items.retain(|i| !i.id.starts_with("notes") && i.id != "note-new" && i.id != "note-daily" && i.id != "snippet-save")
     } else {
-        for n in bloodcast.notes.items() { items.push(n.clone()) }
+        for n in there.notes { items.push(n.clone()) }
     }
     for q in a.launcher.links.list {
         items.push(bloodcast.sources.Item { id: "quicklink:${q.name}", title: q.name.clone(), kind: "Quicklink", section: bloodcast.sources.QUICKLINKS, verb: "Open Quicklink", icon: "glyph:link", words: q.link.clone() })
@@ -467,9 +578,45 @@ priv fn App.gather(a: App) -> Vec<bloodcast.sources.Item> needs { Host } {
     items
 }
 
-/// Ask the tray what is in it. Until then the menus from the last time are shown.
+/// Draw the panel once where nobody sees it, so that the first opening finds the fonts and icons read.
+priv fn App.rehearse(mut a: App) needs { Host } {
+    let _ = a.prepare()
+    a.draw()
+    a.painter.rest()
+    bloodcast.sys.give_back()
+}
+
+/// Take in what was read beside the window. Until then the panel shows what it had the last time.
+priv fn App.take_seen(mut a: App, s: Seen) needs { Host } {
+    let first = a.installed.is_none()
+    a.installed = .Some(s.installed.clone())
+    if !a.open {
+        if first { a.rehearse() }
+        return
+    }
+    // The page of themes counts on their order.
+    if a.launcher.letter() != 'k' { a.launcher.themes = bloodcast.themes.with_desktop(s.installed.themes) }
+    if !(std.os.target() is .Linux) {
+        let items = a.gather()
+        let weights = a.weigh(items)
+        a.launcher.renew(move items, move weights)
+        // There may be new icons to ask for.
+        a.look = true
+        a.dirty = true
+        return
+    }
+    // The page of programs reads them itself.
+    if s.running && a.launcher.letter() != 'p' {
+        a.ports = s.ports.clone()
+        let list = s.programs.clone()
+        bloodcast.sources.dress(mut list, a.launcher.all())
+        a.launcher.fresh_programs(move list)
+    }
+    a.read_tray()
+}
+
+/// Ask the tray what is in it, or the system for what runs and its icons outside Linux.
 priv fn App.read_tray(mut a: App) needs { Host } {
-    a.look = false
     if !(std.os.target() is .Linux) {
         if !a.running_known {
             a.running_known = true
@@ -481,7 +628,6 @@ priv fn App.read_tray(mut a: App) needs { Host } {
         a.read_icons()
         return
     }
-    a.read_running()
     a.launcher.bound = Map.new()
     for (id, keys) in bloodcast.sys.page_keys() { a.launcher.bound.insert(id.clone(), keys.clone()) }
     let now = bloodcast.sources.tray(mut a.bus)
@@ -645,11 +791,20 @@ priv fn open_ports() -> Vec<(u64, u64)> needs { std.sys.Process, bloodcast.win32
     if std.os.target() is .Windows {
         return bloodcast.win32.ports()
     }
-    let mac = std.os.target() is .MacOs
-    let c = std.sys.command(if mac { "/usr/sbin/lsof" } else { "ss" })
-    c.args = if mac { ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"] } else { ["-Hltnp"] }
+    if std.os.target() is .Linux { return linux_ports() }
+    let c = std.sys.command("/usr/sbin/lsof")
+    c.args = ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]
     match (try std.sys.Process.run_status(c)).ok() {
-        .Some(out) => if mac { bloodcast.sources.listed_ports(out.stdout) } else { bloodcast.sources.listeners(out.stdout) }
+        .Some(out) => bloodcast.sources.listed_ports(out.stdout)
+        .None => []
+    }
+}
+
+priv fn linux_ports() -> Vec<(u64, u64)> needs { std.sys.Process } {
+    let c = std.sys.command("ss")
+    c.args = ["-Hltnp"]
+    match (try std.sys.Process.run_status(c)).ok() {
+        .Some(out) => bloodcast.sources.listeners(out.stdout)
         .None => []
     }
 }
@@ -769,22 +924,27 @@ priv fn App.paint(mut a: App) needs { Host } {
     // A late picture must not make things jump, and the first one already shows a step.
     let since: f32 = if a.moved == 0 { 0.006 } else { (now - a.moved).to_f32() / 1_000_000_000.0 }
     a.painter.moves.on = a.launcher.settings.animations
-    a.painter.icons.prefer_own(!a.launcher.themed_icons())
     a.launcher.show_island()
     let (depth, screen) = a.launcher.place()
     a.launcher.view.depth = depth
     a.launcher.view.screen = screen
     a.painter.follow(a.launcher.view)
     a.moved = if a.painter.advance(if since > 0.1 { 0.1 } else { since }) { now } else { 0 }
+    a.draw()
+    a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
+}
+
+/// The picture itself, not on the screen yet.
+priv fn App.draw(mut a: App) needs { Host } {
+    a.painter.icons.prefer_own(!a.launcher.themed_icons())
     let material = a.launcher.material()
     // Without blur, sharp things behind glass would shine through the words, so it gets the soft
     // colours of the wallpaper instead.
     let blurs = bloodcast.sys.blurs()
     if material != "solid" && !blurs { material = "mica" }
     a.painter.wear(a.launcher.theme(), material, blurs, if material == "mica" { bloodcast.sys.wallpaper() } else { "" })
-    a.window.glass(blurs && (material == "glass" || material == "acrylic"), (a.painter.look.text >> 16) & 255 > 128, bloodcast.draw.MARGIN)
+    if a.open { a.window.glass(blurs && (material == "glass" || material == "acrylic"), (a.painter.look.text >> 16) & 255 > 128, bloodcast.draw.MARGIN) }
     a.launcher.view.buttons = a.painter.paint(a.launcher.view, a.window.scale120)
-    a.window.present(a.painter.canvas.px, a.painter.canvas.w, a.painter.canvas.h)
 }
 
 /// The first lines of a text file; nothing of any other.
@@ -1010,7 +1170,7 @@ priv fn App.act(mut a: App, act: bloodcast.launcher.Act) needs { Host } {
 /// Carry out one of the actions in `launcher/actions.blood`.
 priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
     let .Some(item) = a.launcher.item(id) else { return }
-    if action == "run" && a.launcher.at_root() && a.launcher.picks.learn(a.launcher.view.field.text, id) { a.launcher.picks.save() }
+    if action == "run" && a.launcher.at_root() && a.launcher.picks.learn(a.launcher.view.field.text, id) { a.launcher.picks.unsaved = true }
     match action {
         "run" => a.run(item)
         "tray-group" => {
@@ -1040,7 +1200,7 @@ priv fn App.carry(mut a: App, action: str, id: str) needs { Host } {
         "forget" => {
             a.usage.forget(id)
             a.launcher.picks.forget(id)
-            a.launcher.picks.save()
+            a.launcher.picks.unsaved = true
             a.tell("Ranking Reset")
         }
         _ => {}

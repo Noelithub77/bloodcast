@@ -133,6 +133,8 @@ All threads share one heap (`mallopt`), because `malloc_trim` cannot empty the o
 
 ## Animation
 
+- The panel never waits for the disk before its first picture. Apps, projects, notes and themes are shown as they were the last time and read again beside the window (`run_errands` in `src/main.blood`), and so is what runs. With those files out of memory the first picture came after 40 to 100 ms; now it takes 6. Projects on a network drive are not looked up at all.
+
 `motion`, Blood's own package, holds the springs. A page fades out fully before the next one comes, because two pages on top of each other cannot be read. Settings are saved when nothing moves, since writing them to disk can take 100 ms.
 
 ## Web page and releases

@@ -79,3 +79,9 @@ test "what an app or a terminal starts does not pass for the app" {
         assert p.title == name && p.icon.is_empty()
     }
 }
+
+test "a project on a network drive is known by its mount, also with a space in it" {
+    let far = far_folders("/dev/sda1 /home btrfs rw 0 0\ngdrive: /home/me/My\\040Drive fuse.rclone rw 0 0\nx.appimage /tmp/x fuse.x.appimage ro 0 0")
+    assert is_far("/home/me/My Drive/thesis", far)
+    assert !is_far("/home/me/My Drives", far) && !is_far("/home/me/code", far) && !is_far("/tmp/x/a", far)
+}

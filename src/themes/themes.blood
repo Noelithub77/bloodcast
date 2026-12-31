@@ -100,6 +100,21 @@ pub fn load() -> Vec<Theme> needs { std.sys.Fs, std.sys.Env } {
     out
 }
 
+/// Themes loaded before, with the desktop's own as it is now: it changes under us, the others do not.
+pub fn with_desktop(list: Vec<Theme>) -> Vec<Theme> needs { std.sys.Fs, std.sys.Env } {
+    let out = list.clone()
+    let text = std.sys.Fs.read_text("${bloodcast.sys.state_dir()}/omarchy/current/theme/colors.toml") ?? ""
+    if text.is_empty() { return out }
+    for i in 0..out.len() {
+        if out[i].name == DESKTOP {
+            out[i] = from_desktop(text)
+            return out
+        }
+    }
+    out.push(from_desktop(text))
+    out
+}
+
 /// "tokyo-night" is "Tokyo Night".
 priv fn title_of(name: str) -> str {
     let out = ""

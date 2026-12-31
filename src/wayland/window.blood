@@ -800,6 +800,8 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
         let ready: Vec<std.sys.PollEvent> = []
         // A signal ends the wait early, which does no harm.
         let _ = std.sys.Poll.wait(mut w.poller, mut ready, limit) ?? 0
+        // Heard out before the next one is let in, so that no press of a key is lost.
+        for e in ready { if e.token == CALLER { w.hear_caller() } }
         for e in ready {
             if e.token == COMPOSITOR {
                 if w.panel_x.on() {
@@ -811,8 +813,6 @@ pub fn Window.wait(mut w: Window) -> Option<Vec<Event>> needs { System } {
                 }
             } else if e.token == CONTROL {
                 w.answer()
-            } else if e.token == CALLER {
-                w.hear_caller()
             } else if e.token == INCOMING {
                 w.keep_on()
             } else if e.token == KEYBOARDS {

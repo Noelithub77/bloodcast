@@ -10,6 +10,8 @@ Windsurf:windsurf:Windsurf"
 
 pub const PROJECTS: str = "Recent Projects"
 priv const MOST: u64 = 40
+/// Kinds of mounts that ask another computer.
+priv const NETWORK: str = " fuse.rclone fuse.sshfs fuse.gvfsd-fuse fuse.davfs davfs cifs smb3 9p nfs nfs4 "
 
 /// Undo the `%20` way of writing a path in a link.
 pub fn plain(link: str) -> str {
@@ -54,6 +56,7 @@ pub fn projects() -> Vec<Item> needs { Disk } {
     let home = bloodcast.sys.home()
     let config = bloodcast.sys.config_dir()
     let items: Vec<Item> = []
+    let far = far_folders(std.sys.Fs.read_text("/proc/self/mounts") ?? "")
     for editor in EDITORS.split("\n") {
         let parts: Vec<str> = editor.split(":")
         let base = "$config/${parts[0]}/User/workspaceStorage"
@@ -67,7 +70,8 @@ pub fn projects() -> Vec<Item> needs { Disk } {
             if link.is_empty() {
                 continue
             }
-            if link.starts_with("file://") && !(std.sys.Fs.exists(local_path(link)) ?? false) {
+            // A network drive may take seconds to answer, so what is on one counts as there.
+            if link.starts_with("file://") && !is_far(local_path(link), far) && !(std.sys.Fs.exists(local_path(link)) ?? false) {
                 continue
             }
             // The editor writes this file whenever the project is open.
@@ -82,6 +86,22 @@ pub fn projects() -> Vec<Item> needs { Disk } {
         }
     }
     items
+}
+
+/// Where other computers are mounted, from the list the kernel keeps.
+pub fn far_folders(mounts: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in mounts.split("\n") {
+        let p: Vec<str> = line.split(" ")
+        if p.len() < 3 { continue }
+        if NETWORK.contains(" ${p[2]} ") { out.push(p[1].replace("\\040", " ")) }
+    }
+    out
+}
+
+pub fn is_far(path: str, far: Vec<str>) -> bool {
+    for f in far { if path == f || path.starts_with("$f/") { return true } }
+    false
 }
 
 /// "file:///c%3A/x" is "c:/x".

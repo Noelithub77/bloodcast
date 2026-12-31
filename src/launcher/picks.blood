@@ -5,6 +5,8 @@ namespace bloodcast.launcher
 pub struct Picks {
     /// What was typed and the id that was chosen, the newest last.
     priv list: Vec<(str, str)> = []
+    /// As with `Usage`.
+    pub unsaved: bool = false
 }
 
 priv const MOST_PICKS: u64 = 400
@@ -38,10 +40,10 @@ pub fn Picks.learn(mut p: Picks, typed: str, id: str) -> bool {
 
 pub fn Picks.forget(mut p: Picks, id: str) { p.list.retain(|k| k.1 != id) }
 
-pub fn Picks.save(p: Picks) needs { std.sys.Fs, std.sys.Env } {
+pub fn Picks.lines(p: Picks) -> str {
     let text = ""
     for (typed, id) in p.list { text.push("$typed\t$id\n") }
-    replace_file(usage_dir(), "picks", text)
+    text
 }
 
 /// The id chosen for exactly this, and the one chosen last for something that starts with it.

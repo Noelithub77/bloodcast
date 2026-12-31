@@ -9,7 +9,11 @@ pub struct Used {
     pub parts: [u64; 4] = [0; 4]
 }
 
-pub struct Usage { priv used: Map<str, Used> = Map.new() }
+pub struct Usage {
+    priv used: Map<str, Used> = Map.new()
+    /// It changed and has to be written down with `write_habit`, not by the one who answers the keys.
+    pub unsaved: bool = false
+}
 
 priv fn usage_dir() -> str needs { std.sys.Env } { "${bloodcast.sys.state_dir()}/bloodcast" }
 
@@ -43,14 +47,14 @@ priv fn count(s: str) -> u64 {
 }
 
 /// `hour` is the local one.
-pub fn Usage.add(mut u: Usage, id: str, now: u64, hour: u64) needs { std.sys.Fs, std.sys.Env } {
+pub fn Usage.add(mut u: Usage, id: str, now: u64, hour: u64) {
     u.count(id, now, hour)
-    u.save()
+    u.unsaved = true
 }
 
 /// These were in front of the person when the launcher opened, however they were started. Long work
 /// in one program counts once in a while, not every time.
-pub fn Usage.seen(mut u: Usage, ids: Vec<str>, now: u64, hour: u64) needs { std.sys.Fs, std.sys.Env } {
+pub fn Usage.seen(mut u: Usage, ids: Vec<str>, now: u64, hour: u64) {
     let news = false
     for id in ids {
         if u.of(id).last + 1800 < now {
@@ -58,7 +62,7 @@ pub fn Usage.seen(mut u: Usage, ids: Vec<str>, now: u64, hour: u64) needs { std.
             news = true
         }
     }
-    if news { u.save() }
+    if news { u.unsaved = true }
 }
 
 pub fn Usage.count(mut u: Usage, id: str, now: u64, hour: u64) {
@@ -72,18 +76,21 @@ pub fn Usage.count(mut u: Usage, id: str, now: u64, hour: u64) {
     u.used.insert(id.clone(), used)
 }
 
-priv fn Usage.save(u: Usage) needs { std.sys.Fs, std.sys.Env } {
+pub fn Usage.lines(u: Usage) -> str {
     let text = ""
     for key in u.used.keys() {
         let used = u.of(key)
         text.push("${used.times}\t${used.last}\t$key\t${used.parts[0]},${used.parts[1]},${used.parts[2]},${used.parts[3]}\n")
     }
-    replace_file(usage_dir(), "usage", text)
+    text
 }
 
-pub fn Usage.forget(mut u: Usage, id: str) needs { std.sys.Fs, std.sys.Env } {
+/// Keep the lines of the usage or the picks. A busy disk can make this take a tenth of a second.
+pub fn write_habit(name: str, text: str) needs { std.sys.Fs, std.sys.Env } { replace_file(usage_dir(), name, text) }
+
+pub fn Usage.forget(mut u: Usage, id: str) {
     let _ = u.used.remove(id)
-    u.save()
+    u.unsaved = true
 }
 
 pub fn Usage.of(u: Usage, id: str) -> Used { u.used.get(id) ?? Used { times: 0, last: 0 } }
